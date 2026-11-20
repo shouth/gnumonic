@@ -198,6 +198,31 @@ fn check_capture(cxx: &Path) {
         );
     }
 
+    // The report follows the build on stderr, and summary.json is written.
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("Slowest translation units"), "{stderr}");
+    assert!(stderr.contains("b.cc"), "{stderr}");
+    let summary: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("session/summary.json")).unwrap()).unwrap();
+    assert_eq!(summary["build"]["compiler_runs"], 3);
+    let share: u64 = summary["units"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|u| u["attributed_ns"].as_u64().unwrap())
+        .sum();
+    // Shares are rounded per unit.
+    let busy = summary["build"]["compiler_busy_ns"].as_u64().unwrap();
+    assert!(share.abs_diff(busy) <= 3, "shares {share} vs busy {busy}");
+
+    let report = run(gnumonic(&dir.join("cache"))
+        .current_dir(dir)
+        .args(["report", "--top", "2", "session"]));
+    assert!(report.status.success());
+    let text = String::from_utf8_lossy(&report.stdout);
+    assert!(text.contains("Compile time by phase"), "{text}");
+    assert!(text.contains("frontend"), "{text}");
+
     let session = session_json(&dir.join("session"));
     assert_eq!(session["exit"]["code"], 0);
     assert!(session["end_ns"].as_u64().unwrap() > session["start_ns"].as_u64().unwrap());

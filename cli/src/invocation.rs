@@ -19,6 +19,8 @@ pub struct Invocation {
     pub time: TimeInfo,
     pub memory: MemoryInfo,
     #[serde(default)]
+    pub gc: GcStats,
+    #[serde(default)]
     pub phase_marks: PhaseMarks,
     pub timevars: Option<RawTimevars>,
     pub passes: Vec<PassStat>,
@@ -77,6 +79,14 @@ impl TimeInfo {
 pub struct MemoryInfo {
     /// Peak resident set size of the compiler process (getrusage ru_maxrss).
     pub peak_rss_bytes: u64,
+}
+
+/// Garbage collections of GCC's GC heap. Their time is excluded from pass
+/// and function times.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct GcStats {
+    pub count: u64,
+    pub wall_ns: u64,
 }
 
 /// Timestamps (CLOCK_MONOTONIC) of compilation milestones, absent when not

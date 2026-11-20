@@ -10,6 +10,8 @@
 //   - GCC's own timevar report (the data behind -ftime-report)
 //   - per optimization pass: execution count, inclusive and self wall time
 //   - the functions with the most optimization pass time
+//   - garbage collection time, which is excluded from pass and function times
+//     (GCC collects at the end of arbitrary passes)
 //   - timestamps of compilation milestones, from which the CLI derives a
 //     coarse phase breakdown that is available with every GCC version
 //
@@ -151,6 +153,10 @@ std::vector<ParseFrame> parse_stack;
 std::unordered_map<unsigned, FunctionStat> function_stats;
 
 std::uint64_t markers_without_pass;
+
+std::uint64_t gc_ns;
+std::uint64_t gc_count;
+std::uint64_t gc_start;
 
 // Milestones (0 = not reached). See the "phase_marks" output.
 struct Marks
@@ -413,6 +419,30 @@ void on_finish_parse_function(void *gcc_data, void *)
 }
 
 // ---------------------------------------------------------------------------
+// Garbage collection
+//
+// ggc_collect() runs at the end of passes, so a large collection would be
+// charged to whichever pass and function happened to trigger it. Count it as
+// a child of the running pass instead, which removes it from that pass's self
+// time, and report it separately.
+
+void on_ggc_start(void *, void *) { gc_start = now_ns(); }
+
+void on_ggc_end(void *, void *)
+{
+  if (!gc_start) {
+    return;
+  }
+  std::uint64_t dt = now_ns() - gc_start;
+  gc_start = 0;
+  gc_ns += dt;
+  ++gc_count;
+  if (!pass_stack.empty()) {
+    pass_stack.back().children_ns += dt;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Milestones
 
 void on_start_unit(void *, void *) { set_once(marks.start_unit, now_ns()); }
@@ -639,6 +669,11 @@ void on_finish(void *, void *)
   w.field("peak_rss_bytes", static_cast<std::uint64_t>(usage.ru_maxrss) * 1024u);
   w.end_object();
 
+  w.key("gc").begin_object();
+  w.field("count", gc_count);
+  w.field("wall_ns", gc_ns);
+  w.end_object();
+
   w.key("phase_marks").begin_object();
   write_mark(w, "start_unit", marks.start_unit);
   write_mark(w, "first_pass", marks.first_pass);
@@ -761,6 +796,8 @@ int plugin_init(plugin_name_args *args, plugin_gcc_version *version)
   register_callback(name, PLUGIN_OVERRIDE_GATE, on_override_gate, nullptr);
   register_callback(name, PLUGIN_START_PARSE_FUNCTION, on_start_parse_function, nullptr);
   register_callback(name, PLUGIN_FINISH_PARSE_FUNCTION, on_finish_parse_function, nullptr);
+  register_callback(name, PLUGIN_GGC_START, on_ggc_start, nullptr);
+  register_callback(name, PLUGIN_GGC_END, on_ggc_end, nullptr);
   register_callback(name, PLUGIN_START_UNIT, on_start_unit, nullptr);
   register_callback(name, PLUGIN_ALL_IPA_PASSES_START, on_all_ipa_passes_start, nullptr);
   register_callback(name, PLUGIN_ALL_IPA_PASSES_END, on_all_ipa_passes_end, nullptr);

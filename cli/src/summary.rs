@@ -1,0 +1,501 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// Aggregation of a session: the build as a whole, translation units ranked by
+// cost, and where compile time goes across the build.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+
+use crate::invocation::{Invocation, Phase};
+
+pub const SUMMARY_SCHEMA: &str = "gnumonic.summary/1";
+
+/// What the CLI records about the build itself (session.json).
+#[derive(Debug, Clone, Deserialize)]
+pub struct SessionInfo {
+    pub command: Vec<String>,
+    pub cwd: String,
+    pub start_ns: u64,
+    pub end_ns: Option<u64>,
+    pub exit: Option<SessionExit>,
+    pub timevars: String,
+    #[serde(default)]
+    pub unmeasured_compilers: Vec<UnmeasuredCompiler>,
+    pub host: SessionHost,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionExit {
+    Code(i32),
+    Signal(i32),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnmeasuredCompiler {
+    pub version: String,
+    pub target: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SessionHost {
+    pub cpus: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Summary {
+    pub schema: &'static str,
+    pub command: Vec<String>,
+    pub exit: Option<SessionExit>,
+    pub build: BuildStats,
+    pub units: Vec<UnitStats>,
+    pub phases: Vec<Share>,
+    pub passes: Vec<PassTotal>,
+    /// GCC timevars summed over the units that reported them. Categories
+    /// overlap (e.g. name lookup happens during template instantiation).
+    pub timevars: Vec<TimevarTotal>,
+    pub timevar_units: usize,
+    pub functions: Vec<FunctionCost>,
+    pub unmeasured_compilers: Vec<UnmeasuredCompiler>,
+    /// Records that could not be read (e.g. truncated by a crash).
+    pub unreadable_records: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BuildStats {
+    /// Wall time of the whole build command.
+    pub wall_ns: u64,
+    pub cpus: usize,
+    pub compiler_runs: usize,
+    pub failed_runs: usize,
+    /// Sum of compiler process wall times.
+    pub compiler_wall_ns: u64,
+    /// Sum of compiler process CPU (user + system) times.
+    pub compiler_cpu_ns: u64,
+    /// Time spent in GCC's garbage collector, summed over compiler processes.
+    pub gc_ns: u64,
+    /// Time during which at least one compiler process was running.
+    pub compiler_busy_ns: u64,
+    /// Average number of compiler processes running while any was running.
+    pub average_parallelism: f64,
+    pub max_parallelism: usize,
+    /// Largest peak RSS of a single compiler process.
+    pub max_peak_rss_bytes: u64,
+    /// Largest sum of the peak RSS of compiler processes running at the same
+    /// time. An upper bound: their peaks need not coincide.
+    pub max_concurrent_rss_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UnitStats {
+    /// Main input, relative to the build's directory when possible.
+    pub source: String,
+    pub frontend: String,
+    pub wall_ns: u64,
+    pub cpu_ns: u64,
+    /// Estimated share of the build's wall time: the unit's running time with
+    /// each instant divided among the compiler processes running then.
+    pub attributed_ns: u64,
+    pub peak_rss_bytes: u64,
+    pub gc_ns: u64,
+    pub phases: Vec<(String, u64)>,
+    pub top_pass: Option<(String, u64)>,
+    pub errors: bool,
+    pub start_ns: u64,
+    pub end_ns: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Share {
+    pub name: String,
+    pub ns: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PassTotal {
+    pub name: String,
+    pub kind: String,
+    pub list: String,
+    pub self_ns: u64,
+    pub count: u64,
+    pub units: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TimevarTotal {
+    pub name: String,
+    pub wall_ns: u64,
+    pub ggc_bytes: u64,
+    pub units: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FunctionCost {
+    pub name: String,
+    pub location: String,
+    pub source: String,
+    pub passes_ns: u64,
+}
+
+/// Load a session directory: session.json and every record in inv/.
+pub fn load(dir: &Path) -> Result<(SessionInfo, Vec<Invocation>, Vec<PathBuf>)> {
+    let path = dir.join("session.json");
+    let session: SessionInfo = serde_json::from_slice(
+        &fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?,
+    )
+    .with_context(|| format!("invalid {}", path.display()))?;
+
+    let mut records = Vec::new();
+    let mut unreadable = Vec::new();
+    let inv = dir.join("inv");
+    let mut paths: Vec<PathBuf> = fs::read_dir(&inv)
+        .with_context(|| format!("cannot read {}", inv.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    paths.sort();
+    for path in paths {
+        match Invocation::read(&path) {
+            Ok(record) => records.push(record),
+            Err(_) => unreadable.push(path),
+        }
+    }
+    Ok((session, records, unreadable))
+}
+
+pub fn summarize(
+    session: &SessionInfo,
+    records: &[Invocation],
+    unreadable: Vec<PathBuf>,
+) -> Summary {
+    let cwd = Path::new(&session.cwd);
+    let end_ns = session
+        .end_ns
+        .or_else(|| records.iter().map(|r| r.time.end_ns).max())
+        .unwrap_or(session.start_ns);
+
+    let sweep = sweep(records);
+
+    let mut units: Vec<UnitStats> = records
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let top_pass = r
+                .passes
+                .iter()
+                .max_by_key(|p| p.self_ns)
+                .filter(|p| p.self_ns > 0)
+                .map(|p| (p.name.clone(), p.self_ns));
+            UnitStats {
+                source: source_name(r, cwd),
+                frontend: r.gcc.frontend.clone().unwrap_or_default(),
+                wall_ns: r.time.wall_ns(),
+                cpu_ns: r.time.user_ns + r.time.sys_ns,
+                attributed_ns: sweep.attributed[i],
+                peak_rss_bytes: r.memory.peak_rss_bytes,
+                gc_ns: r.gc.wall_ns,
+                phases: r
+                    .phases()
+                    .into_iter()
+                    .map(|(p, ns)| (p.name().to_owned(), ns))
+                    .collect(),
+                top_pass,
+                errors: r.status.errors,
+                start_ns: r.time.start_ns,
+                end_ns: r.time.end_ns,
+            }
+        })
+        .collect();
+    units.sort_by_key(|u| std::cmp::Reverse(u.wall_ns));
+
+    let mut phase_totals: HashMap<Phase, u64> = HashMap::new();
+    for r in records {
+        for (phase, ns) in r.phases() {
+            *phase_totals.entry(phase).or_default() += ns;
+        }
+    }
+    let phases = Phase::ALL
+        .iter()
+        .map(|p| Share {
+            name: p.name().to_owned(),
+            ns: phase_totals.get(p).copied().unwrap_or(0),
+        })
+        .collect();
+
+    let mut passes: HashMap<(String, String), PassTotal> = HashMap::new();
+    for r in records {
+        for p in &r.passes {
+            let entry = passes
+                .entry((p.name.clone(), p.kind.clone()))
+                .or_insert_with(|| PassTotal {
+                    name: p.name.clone(),
+                    kind: p.kind.clone(),
+                    list: p.list.clone(),
+                    self_ns: 0,
+                    count: 0,
+                    units: 0,
+                });
+            entry.self_ns += p.self_ns;
+            entry.count += p.count;
+            entry.units += 1;
+        }
+    }
+    let mut passes: Vec<PassTotal> = passes.into_values().collect();
+    passes.sort_by(|a, b| b.self_ns.cmp(&a.self_ns).then(a.name.cmp(&b.name)));
+
+    let mut timevars: HashMap<String, TimevarTotal> = HashMap::new();
+    let mut timevar_units = 0;
+    for r in records {
+        let Ok(tv) = r.timevars() else { continue };
+        if tv.is_empty() {
+            continue;
+        }
+        timevar_units += 1;
+        for t in tv {
+            if t.name == "TOTAL" || t.name.starts_with("phase ") {
+                continue;
+            }
+            let entry = timevars
+                .entry(t.name.clone())
+                .or_insert_with(|| TimevarTotal {
+                    name: t.name.clone(),
+                    wall_ns: 0,
+                    ggc_bytes: 0,
+                    units: 0,
+                });
+            entry.wall_ns += t.wall_ns;
+            entry.ggc_bytes += t.ggc_bytes;
+            entry.units += 1;
+        }
+    }
+    let mut timevars: Vec<TimevarTotal> = timevars.into_values().collect();
+    timevars.sort_by(|a, b| b.wall_ns.cmp(&a.wall_ns).then(a.name.cmp(&b.name)));
+
+    let mut functions: Vec<FunctionCost> = records
+        .iter()
+        .flat_map(|r| {
+            let source = source_name(r, cwd);
+            r.functions_topk.iter().map(move |f| FunctionCost {
+                name: f.name.clone(),
+                location: f.location.clone(),
+                source: source.clone(),
+                passes_ns: f.passes_ns,
+            })
+        })
+        .collect();
+    functions.sort_by_key(|f| std::cmp::Reverse(f.passes_ns));
+    functions.truncate(100);
+
+    let compiler_wall_ns: u64 = records.iter().map(|r| r.time.wall_ns()).sum();
+    let build = BuildStats {
+        wall_ns: end_ns.saturating_sub(session.start_ns),
+        cpus: session.host.cpus,
+        compiler_runs: records.len(),
+        failed_runs: records.iter().filter(|r| r.status.errors).count(),
+        compiler_wall_ns,
+        compiler_cpu_ns: records.iter().map(|r| r.time.user_ns + r.time.sys_ns).sum(),
+        gc_ns: records.iter().map(|r| r.gc.wall_ns).sum(),
+        compiler_busy_ns: sweep.busy_ns,
+        average_parallelism: if sweep.busy_ns > 0 {
+            compiler_wall_ns as f64 / sweep.busy_ns as f64
+        } else {
+            0.0
+        },
+        max_parallelism: sweep.max_parallelism,
+        max_peak_rss_bytes: records
+            .iter()
+            .map(|r| r.memory.peak_rss_bytes)
+            .max()
+            .unwrap_or(0),
+        max_concurrent_rss_bytes: sweep.max_concurrent_rss,
+    };
+
+    Summary {
+        schema: SUMMARY_SCHEMA,
+        command: session.command.clone(),
+        exit: session.exit.clone(),
+        build,
+        units,
+        phases,
+        passes,
+        timevars,
+        timevar_units,
+        functions,
+        unmeasured_compilers: session.unmeasured_compilers.clone(),
+        unreadable_records: unreadable,
+    }
+}
+
+/// The main input as given to the compiler, made relative to the build's
+/// directory when it lies below it.
+fn source_name(r: &Invocation, build_cwd: &Path) -> String {
+    let Some(input) = r.unit.main_input.as_deref().filter(|s| !s.is_empty()) else {
+        return format!(
+            "<{} pid {}>",
+            r.gcc.frontend.as_deref().unwrap_or("?"),
+            r.process.pid
+        );
+    };
+    let path = Path::new(&r.process.cwd).join(input);
+    let normalized = normalize(&path);
+    normalized
+        .strip_prefix(normalize(build_cwd))
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| normalized.display().to_string())
+}
+
+/// Lexically resolve "." and ".." (the files may no longer exist).
+fn normalize(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+struct Sweep {
+    attributed: Vec<u64>,
+    busy_ns: u64,
+    max_parallelism: usize,
+    max_concurrent_rss: u64,
+}
+
+/// Walk the compiler processes' start and end times in order. Each instant is
+/// shared equally among the processes running at that instant.
+fn sweep(records: &[Invocation]) -> Sweep {
+    let mut events: Vec<(u64, bool, usize)> = Vec::with_capacity(records.len() * 2);
+    for (i, r) in records.iter().enumerate() {
+        // Ends sort before starts at the same instant.
+        events.push((r.time.start_ns, true, i));
+        events.push((r.time.end_ns.max(r.time.start_ns), false, i));
+    }
+    events.sort_by_key(|&(t, is_start, i)| (t, is_start, i));
+
+    let mut attributed = vec![0f64; records.len()];
+    let mut active: Vec<usize> = Vec::new();
+    let mut busy_ns = 0;
+    let mut max_parallelism = 0;
+    let mut max_concurrent_rss = 0;
+    let mut last_t = events.first().map_or(0, |e| e.0);
+    for (t, is_start, i) in events {
+        if !active.is_empty() && t > last_t {
+            let dt = (t - last_t) as f64;
+            let share = dt / active.len() as f64;
+            for &a in &active {
+                attributed[a] += share;
+            }
+            busy_ns += t - last_t;
+        }
+        last_t = t;
+        if is_start {
+            active.push(i);
+            max_parallelism = max_parallelism.max(active.len());
+            let rss: u64 = active
+                .iter()
+                .map(|&a| records[a].memory.peak_rss_bytes)
+                .sum();
+            max_concurrent_rss = max_concurrent_rss.max(rss);
+        } else if let Some(pos) = active.iter().position(|&a| a == i) {
+            active.swap_remove(pos);
+        }
+    }
+    Sweep {
+        attributed: attributed.into_iter().map(|a| a.round() as u64).collect(),
+        busy_ns,
+        max_parallelism,
+        max_concurrent_rss,
+    }
+}
+
+/// The most recent session in `<dir>/.gnumonic`.
+pub fn latest_session(dir: &Path) -> Result<PathBuf> {
+    let root = dir.join(".gnumonic");
+    let mut sessions: Vec<(std::time::SystemTime, PathBuf)> = fs::read_dir(&root)
+        .with_context(|| format!("no sessions in {}", root.display()))?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.join("session.json").is_file())
+        .filter_map(|p| {
+            Some((
+                fs::metadata(p.join("session.json")).ok()?.modified().ok()?,
+                p,
+            ))
+        })
+        .collect();
+    sessions.sort();
+    sessions
+        .pop()
+        .map(|(_, p)| p)
+        .with_context(|| format!("no sessions in {}", root.display()))
+}
+
+pub fn write(dir: &Path, summary: &Summary) -> Result<()> {
+    let path = dir.join("summary.json");
+    let tmp = dir.join("summary.json.tmp");
+    fs::write(&tmp, serde_json::to_vec_pretty(summary)?)
+        .with_context(|| format!("cannot write {}", tmp.display()))?;
+    fs::rename(&tmp, &path).with_context(|| format!("cannot write {}", path.display()))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(start: u64, end: u64, rss: u64) -> Invocation {
+        let value = serde_json::json!({
+            "schema": crate::invocation::SCHEMA,
+            "gcc": {"version": "16.2.0", "frontend": "cc1plus"},
+            "process": {"pid": 1, "ppid": 0, "cwd": "/src/build", "argv": []},
+            "unit": {"main_input": "../a.cc"},
+            "time": {"start_ns": start, "end_ns": end, "user_ns": 0, "sys_ns": 0},
+            "memory": {"peak_rss_bytes": rss},
+            "timevars": null,
+            "passes": [],
+            "functions_topk": [],
+            "functions_total": 0,
+            "status": {"errors": false},
+            "diagnostics": {"markers_without_pass": 0, "stale_pass_frames": 0, "timer_owned": false, "finish_ns": 0}
+        });
+        Invocation::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn sweep_shares_overlapping_time() {
+        // a: [0, 100), b: [50, 150), c: [200, 300)
+        let records = [record(0, 100, 10), record(50, 150, 20), record(200, 300, 5)];
+        let s = sweep(&records);
+        assert_eq!(s.attributed, [75, 75, 100]);
+        assert_eq!(s.busy_ns, 250);
+        assert_eq!(s.max_parallelism, 2);
+        assert_eq!(s.max_concurrent_rss, 30);
+        assert_eq!(s.attributed.iter().sum::<u64>(), s.busy_ns);
+    }
+
+    #[test]
+    fn back_to_back_runs_do_not_overlap() {
+        let records = [record(0, 100, 10), record(100, 200, 20)];
+        let s = sweep(&records);
+        assert_eq!(s.max_parallelism, 1);
+        assert_eq!(s.max_concurrent_rss, 20);
+    }
+
+    #[test]
+    fn source_names_are_relative_to_the_build() {
+        let r = record(0, 1, 0);
+        assert_eq!(source_name(&r, Path::new("/src")), "a.cc");
+        assert_eq!(source_name(&r, Path::new("/other")), "/src/a.cc");
+    }
+}

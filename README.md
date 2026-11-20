@@ -13,8 +13,13 @@ writes one record per process into a session directory
 (`.gnumonic/<timestamp>-<pid>/` by default). The build itself runs unchanged:
 same output, environment, signals and exit status.
 
-> Status: early development. Builds can be measured; reports are not
-> implemented yet.
+After the build, a report on stderr shows the slowest translation units (with
+their estimated share of the build's wall time, accounting for parallel
+compiles), compile time by phase, GCC's timevars where available, the hottest
+optimization passes and the most expensive functions. `gnumonic report` shows
+it again (`--json` for the machine-readable summary).
+
+> Status: early development. An HTML report is planned.
 
 Options:
 
@@ -24,6 +29,7 @@ Options:
   it roughly doubles compile times
 - `--compiler PATH`: a compiler driver the build uses that is neither on `PATH`
   nor recorded in a `CMakeCache.txt`
+- `--no-report`: do not print the report after the build
 
 Requirements: Linux with glibc, GCC 11 or later with its plugin headers (e.g.
 `gcc-13-plugin-dev` on Debian/Ubuntu). The plugin is built for each GCC on

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use gnumonic::run::{RunArgs, TimevarsMode};
-use gnumonic::{doctor, run, setup};
+use gnumonic::{doctor, report, run, setup, summary};
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -31,6 +31,10 @@ struct Cli {
     /// (repeatable).
     #[arg(long = "compiler", value_name = "PATH")]
     compilers: Vec<PathBuf>,
+
+    /// Do not print the report after the build.
+    #[arg(long)]
+    no_report: bool,
 
     /// Build command to run under measurement, e.g. `make -j8`.
     #[arg(
@@ -63,6 +67,17 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
+    /// Show the report of a measured build.
+    Report {
+        /// Session directory (default: the latest in ./.gnumonic).
+        session: Option<PathBuf>,
+        /// Rows per section.
+        #[arg(long, default_value_t = 10)]
+        top: usize,
+        /// Print the machine-readable summary (JSON) instead.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -78,6 +93,7 @@ fn main() -> ExitCode {
             host_cxx,
             force,
         }),
+        Some(Cmd::Report { session, top, json }) => report_command(session, top, json),
         None if cli.build.is_empty() => {
             use clap::CommandFactory;
             Cli::command().print_help().ok();
@@ -89,6 +105,7 @@ fn main() -> ExitCode {
             out: cli.out,
             timevars: cli.timevars,
             compilers: cli.compilers,
+            report: !cli.no_report,
         })
         .map(|never| match never {}),
     };
@@ -99,4 +116,20 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn report_command(session: Option<PathBuf>, top: usize, json: bool) -> anyhow::Result<()> {
+    let dir = match session {
+        Some(dir) => dir,
+        None => summary::latest_session(&std::env::current_dir()?)?,
+    };
+    let (info, records, unreadable) = summary::load(&dir)?;
+    let summary = summary::summarize(&info, &records, unreadable);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&summary)?);
+    } else {
+        print!("{}", report::render(&summary, &report::Options { top }));
+        println!("\nSession: {}", dir.display());
+    }
+    Ok(())
 }

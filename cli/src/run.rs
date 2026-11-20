@@ -23,6 +23,7 @@ use sha2::{Digest, Sha256};
 use crate::compiler::{self, GccInstall};
 use crate::embedded;
 use crate::plugin_cache::{self, BuildOptions};
+use crate::{report, summary};
 
 pub const SESSION_SCHEMA: &str = "gnumonic.session/1";
 
@@ -41,6 +42,8 @@ pub struct RunArgs {
     pub out: Option<PathBuf>,
     pub timevars: TimevarsMode,
     pub compilers: Vec<PathBuf>,
+    /// Print the report after the build.
+    pub report: bool,
 }
 
 #[derive(Serialize)]
@@ -200,19 +203,38 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
         note(&format!("{err:#}"));
     }
 
-    let records = fs::read_dir(session_dir.join("inv"))
-        .map(|d| {
-            d.filter_map(|e| e.ok())
-                .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-                .count()
-        })
-        .unwrap_or(0);
+    // The report goes to stderr, keeping the build's stdout clean. Failing to
+    // produce it must not change the exit status.
+    if args.report {
+        match summarize_session(&session_dir) {
+            Ok(Some(text)) => {
+                eprintln!();
+                eprint!("{text}");
+            }
+            // Nothing compiled (e.g. up to date): a one-line hint instead.
+            Ok(None) => note(
+                "no compiler runs were recorded (nothing to compile, a GCC not found \
+                 by gnumonic, or an environment that does not reach the compiler)",
+            ),
+            Err(err) => note(&format!("cannot summarize the session: {err:#}")),
+        }
+    }
     note(&format!(
-        "{records} compiler run(s) recorded in {}",
+        "session saved in {} (show again with `gnumonic report`)",
         display_relative(&session_dir, &cwd)
     ));
 
     exit_like(status)
+}
+
+fn summarize_session(dir: &Path) -> Result<Option<String>> {
+    let (session, records, unreadable) = summary::load(dir)?;
+    let summary = summary::summarize(&session, &records, unreadable);
+    summary::write(dir, &summary)?;
+    if summary.build.compiler_runs == 0 && summary.unreadable_records.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(report::render(&summary, &report::Options { top: 5 })))
 }
 
 fn note(message: &str) {

@@ -8,5 +8,7 @@ pub mod doctor;
 pub mod embedded;
 pub mod invocation;
 pub mod plugin_cache;
+pub mod report;
 pub mod run;
 pub mod setup;
+pub mod summary;
