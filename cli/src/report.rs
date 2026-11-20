@@ -188,9 +188,13 @@ pub fn render(summary: &Summary, options: &Options) -> String {
     );
 
     // Functions.
-    if !summary.functions.is_empty() {
-        let _ = writeln!(out, "\nMost expensive functions (optimization pass time)");
-        let rows: Vec<Vec<String>> = summary
+    let fs = &summary.functions;
+    if !fs.functions.is_empty() {
+        let _ = writeln!(
+            out,
+            "\nMost expensive functions (optimization pass time, all units)"
+        );
+        let rows: Vec<Vec<String>> = fs
             .functions
             .iter()
             .take(top)
@@ -198,15 +202,60 @@ pub fn render(summary: &Summary, options: &Options) -> String {
                 vec![
                     abbreviate_templates(&f.name, MAX_NAME),
                     duration(f.passes_ns),
-                    format!("{} ({})", short_location(&f.location), f.source),
+                    f.units.to_string(),
+                    short_location(&f.location).to_owned(),
                 ]
             })
             .collect();
         table(
             &mut out,
-            &["function", "time", "defined at (unit)"],
-            &[false, true, false],
+            &["function", "time", "units", "defined at"],
+            &[false, true, true, false],
             &rows,
+        );
+    }
+
+    // Repeated compilation of the same functions.
+    let mut repeated: Vec<_> = fs.groups.iter().filter(|g| g.repeated_ns > 0).collect();
+    repeated.sort_by_key(|t| std::cmp::Reverse(t.repeated_ns));
+    let repeated_total: u64 = fs.functions.iter().map(|f| f.repeated_ns).sum();
+    if repeated_total > 0 {
+        let _ = writeln!(
+            out,
+            "\nCompiled again and again: {} of optimization time ({}) repeats work done in another unit",
+            duration(repeated_total),
+            percent(repeated_total, b.compiler_wall_ns),
+        );
+        let rows: Vec<Vec<String>> = repeated
+            .iter()
+            .take(top)
+            .map(|t| {
+                vec![
+                    abbreviate_templates(&t.name, MAX_NAME),
+                    duration(t.repeated_ns),
+                    t.units.to_string(),
+                    t.instances.to_string(),
+                    short_location(&t.file).to_owned(),
+                ]
+            })
+            .collect();
+        table(
+            &mut out,
+            &[
+                "function or template",
+                "repeated",
+                "units",
+                "instances",
+                "defined in",
+            ],
+            &[false, true, true, true, false],
+            &rows,
+        );
+        let _ = writeln!(
+            out,
+            "  inline functions and template instances are compiled by every unit using them; \
+             explicit instantiation (extern template) or moving definitions out of headers \
+             compiles them once"
         );
     }
 
@@ -226,51 +275,22 @@ pub fn render(summary: &Summary, options: &Options) -> String {
 }
 
 fn render_causes(out: &mut String, summary: &Summary, top: usize) {
-    let c = &summary.causes;
+    let fs = &summary.functions;
     let b = &summary.build;
     let _ = writeln!(
         out,
-        "\n=== Shared causes (experimental) ===\n\nHeaders by optimization time of the code they define (all units)"
+        "\n=== Experimental ===\n\nTemplates by optimization time of their instances (all units)"
     );
-    let rows: Vec<Vec<String>> = c
-        .headers
+    let rows: Vec<Vec<String>> = fs
+        .groups
         .iter()
-        .take(top)
-        .map(|h| {
-            vec![
-                h.path.clone(),
-                duration(h.backend_ns),
-                percent(h.backend_impact_ns, b.wall_ns),
-                format!("{}/{}", h.units_compiling, h.units_including),
-                h.functions.to_string(),
-                h.bytes.map(bytes_short).unwrap_or_default(),
-            ]
-        })
-        .collect();
-    table(
-        out,
-        &["header", "time", "impact*", "units**", "functions", "size"],
-        &[false, true, true, true, true, true],
-        &rows,
-    );
-    let _ = writeln!(
-        out,
-        "  * share of the build's wall time    ** compiling its functions / including it"
-    );
-
-    let _ = writeln!(
-        out,
-        "\nTemplates by optimization time of their instances (all units)"
-    );
-    let rows: Vec<Vec<String>> = c
-        .templates
-        .iter()
+        .filter(|g| g.is_template)
         .take(top)
         .map(|t| {
             vec![
-                abbreviate_templates(&t.template, MAX_NAME),
-                duration(t.backend_ns),
-                percent(t.backend_impact_ns, b.wall_ns),
+                abbreviate_templates(&t.name, MAX_NAME),
+                duration(t.passes_ns),
+                percent(t.impact_ns, b.wall_ns),
                 t.units.to_string(),
                 t.instances.to_string(),
                 short_location(&t.file).to_owned(),
@@ -288,6 +308,33 @@ fn render_causes(out: &mut String, summary: &Summary, top: usize) {
             "defined in",
         ],
         &[false, true, true, true, true, false],
+        &rows,
+    );
+    let _ = writeln!(out, "  * share of the build's wall time");
+
+    let _ = writeln!(
+        out,
+        "\nMost included headers (preprocessing time; run `gnumonic headers` to measure their cost)"
+    );
+    let rows: Vec<Vec<String>> = summary
+        .causes
+        .includes
+        .iter()
+        .filter(|h| h.included_by_project)
+        .take(top)
+        .map(|h| {
+            vec![
+                h.path.clone(),
+                h.units_including.to_string(),
+                duration(h.preprocess_ns),
+                h.bytes.map(bytes_short).unwrap_or_default(),
+            ]
+        })
+        .collect();
+    table(
+        out,
+        &["header", "units", "preprocessing", "size"],
+        &[false, true, true, true],
         &rows,
     );
 }

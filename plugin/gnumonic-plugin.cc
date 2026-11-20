@@ -9,8 +9,8 @@
 //   - process information and resource usage (CPU time, peak RSS)
 //   - GCC's own timevar report (the data behind -ftime-report)
 //   - per optimization pass: execution count, inclusive and self wall time
-//   - the functions with the most optimization pass time, and pass time
-//     aggregated by where functions are defined (file, template)
+//   - every function that was parsed or optimized: names, definition site,
+//     linkage, and its parse and optimization pass times
 //   - the include tree of C-family translation units
 //   - garbage collection time, which is excluded from pass and function times
 //     (GCC collects at the end of arbitrary passes)
@@ -81,7 +81,6 @@ using gnumonic::JsonWriter;
 
 constexpr const char *kSchema = "gnumonic.invocation/1";
 constexpr const char *kMarkerName = "*gnumonic_marker";
-constexpr std::size_t kTopFunctions = 20;
 
 std::uint64_t now_ns()
 {
@@ -122,8 +121,16 @@ struct PassStat
 struct FunctionStat
 {
   std::string name;
+  // Assembler (mangled) name; identifies the same function across units.
+  // Empty when GCC had not assigned it (reading it would mangle the name).
+  std::string asm_name;
   std::string file;
   int line = 0;
+  // Linkage, for telling functions that every user compiles (inline
+  // functions, template instances) from functions defined once.
+  bool comdat = false;
+  bool is_public = false;
+  bool declared_inline = false;
   // Self time of optimization passes run on this function.
   std::uint64_t passes_ns = 0;
   // PLUGIN_START_PARSE_FUNCTION to PLUGIN_FINISH_PARSE_FUNCTION. The C++ front
@@ -319,37 +326,16 @@ FunctionStat &function_stat(tree decl)
   return function_stats.emplace(uid, std::move(stat)).first->second;
 }
 
-// Group template instances by collapsing template argument lists:
-// "std::vector<Item<0> >::_M_realloc_insert" -> "std::vector<...>::_M_realloc_insert".
-// Returns false for names without template arguments. The '<' of operator<,
-// operator<<, operator<= and operator<=> is not an argument list.
-bool template_key(const std::string &name, std::string &key)
+// Linkage and the assembler name are settled once the function is in the
+// symbol table, i.e. by the time passes run on it.
+void update_linkage(FunctionStat &stat, tree decl)
 {
-  key.clear();
-  int depth = 0;
-  bool templated = false;
-  for (std::size_t i = 0; i < name.size(); ++i) {
-    char c = name[i];
-    if (c == '<' && depth == 0 && key.size() >= 8 && key.compare(key.size() - 8, 8, "operator") == 0) {
-      while (i < name.size() && (name[i] == '<' || name[i] == '=' || name[i] == '>')) {
-        key += name[i++];
-      }
-      --i;
-      continue;
-    }
-    if (c == '<') {
-      if (depth == 0) {
-        key += "<...>";
-        templated = true;
-      }
-      ++depth;
-    } else if (c == '>' && depth > 0) {
-      --depth;
-    } else if (depth == 0) {
-      key += c;
-    }
+  if (stat.asm_name.empty() && DECL_ASSEMBLER_NAME_SET_P(decl)) {
+    stat.asm_name = IDENTIFIER_POINTER(DECL_ASSEMBLER_NAME_RAW(decl));
   }
-  return templated;
+  stat.comdat = DECL_COMDAT(decl);
+  stat.is_public = TREE_PUBLIC(decl);
+  stat.declared_inline = DECL_DECLARED_INLINE_P(decl);
 }
 
 // ---------------------------------------------------------------------------
@@ -456,7 +442,9 @@ void close_frame(std::uint64_t t)
     pass_stack.back().children_ns += inclusive;
   }
   if (frame.fn && frame.fn->decl) {
-    function_stat(frame.fn->decl).passes_ns += self;
+    FunctionStat &stat = function_stat(frame.fn->decl);
+    stat.passes_ns += self;
+    update_linkage(stat, frame.fn->decl);
   }
 }
 
@@ -724,66 +712,48 @@ bool write_file_atomically(const std::string &path, const std::string &contents)
   return true;
 }
 
-struct OriginStat
+// Every function, in a compact form: file paths are listed once, and each
+// function is [name, assembler name or null, file index or -1, line,
+// passes_ns, parse_ns, flags] with flags 1 = comdat, 2 = public,
+// 4 = declared inline.
+void write_functions(JsonWriter &w)
 {
-  std::uint64_t functions = 0;
-  std::uint64_t passes_ns = 0;
-  std::string file;
-};
-
-// Pass time by the file that defines each function and by template. For
-// instantiated functions the defining file is the template's.
-void write_origins(JsonWriter &w)
-{
-  std::unordered_map<std::string, OriginStat> by_file;
-  std::unordered_map<std::string, OriginStat> by_template;
-  std::string key;
+  std::vector<std::string> files;
+  std::unordered_map<std::string, std::size_t> file_index;
+  w.key("functions").begin_object();
+  w.key("list").begin_array();
   for (const auto &entry : function_stats) {
     const FunctionStat &f = entry.second;
-    OriginStat &file = by_file[f.file];
-    file.functions += 1;
-    file.passes_ns += f.passes_ns;
-    if (template_key(f.name, key)) {
-      OriginStat &t = by_template[key];
-      t.functions += 1;
-      t.passes_ns += f.passes_ns;
-      if (t.file.empty()) {
-        t.file = f.file;
-      }
+    w.begin_array();
+    w.value(f.name);
+    if (f.asm_name.empty()) {
+      w.null();
+    } else {
+      w.value(f.asm_name);
     }
-  }
-
-  w.key("functions_by_file").begin_array();
-  for (const auto &entry : by_file) {
-    w.begin_object();
-    w.field("file", entry.first);
-    w.field("functions", entry.second.functions);
-    w.field("passes_ns", entry.second.passes_ns);
-    w.end_object();
-  }
-  w.end_array();
-
-  // Templates can be numerous; keep the costly ones.
-  constexpr std::size_t kTopTemplates = 200;
-  std::vector<std::pair<const std::string *, const OriginStat *>> templates;
-  for (const auto &entry : by_template) {
-    templates.emplace_back(&entry.first, &entry.second);
-  }
-  std::size_t top = std::min(templates.size(), kTopTemplates);
-  std::partial_sort(templates.begin(), templates.begin() + top, templates.end(),
-    [](const std::pair<const std::string *, const OriginStat *> &a,
-      const std::pair<const std::string *, const OriginStat *> &b) { return a.second->passes_ns > b.second->passes_ns; });
-  w.key("functions_by_template").begin_array();
-  for (std::size_t i = 0; i < top; ++i) {
-    w.begin_object();
-    w.field("template", *templates[i].first);
-    w.field("file", templates[i].second->file);
-    w.field("instances", templates[i].second->functions);
-    w.field("passes_ns", templates[i].second->passes_ns);
-    w.end_object();
+    if (f.file.empty()) {
+      w.value(-1);
+    } else {
+      auto it = file_index.find(f.file);
+      if (it == file_index.end()) {
+        it = file_index.emplace(f.file, files.size()).first;
+        files.push_back(f.file);
+      }
+      w.value(static_cast<std::uint64_t>(it->second));
+    }
+    w.value(f.line);
+    w.value(f.passes_ns);
+    w.value(f.parse_ns);
+    w.value((f.comdat ? 1 : 0) | (f.is_public ? 2 : 0) | (f.declared_inline ? 4 : 0));
+    w.end_array();
   }
   w.end_array();
-  w.field("templates_total", static_cast<std::uint64_t>(by_template.size()));
+  w.key("files").begin_array();
+  for (const std::string &file : files) {
+    w.value(file);
+  }
+  w.end_array();
+  w.end_object();
 }
 
 void write_includes(JsonWriter &w)
@@ -905,30 +875,7 @@ void on_finish(void *, void *)
   }
   w.end_array();
 
-  std::vector<const FunctionStat *> functions;
-  functions.reserve(function_stats.size());
-  for (const auto &entry : function_stats) {
-    functions.push_back(&entry.second);
-  }
-  std::size_t top = std::min(functions.size(), kTopFunctions);
-  std::partial_sort(functions.begin(), functions.begin() + top, functions.end(),
-    [](const FunctionStat *a, const FunctionStat *b) { return a->passes_ns > b->passes_ns; });
-  w.key("functions_topk").begin_array();
-  for (std::size_t i = 0; i < top; ++i) {
-    w.begin_object();
-    w.field("name", functions[i]->name);
-    std::string location = functions[i]->file;
-    if (!location.empty()) {
-      location += ":" + std::to_string(functions[i]->line);
-    }
-    w.field("location", location);
-    w.field("passes_ns", functions[i]->passes_ns);
-    w.field("parse_ns", functions[i]->parse_ns);
-    w.end_object();
-  }
-  w.end_array();
-  w.field("functions_total", static_cast<std::uint64_t>(function_stats.size()));
-  write_origins(w);
+  write_functions(w);
   write_includes(w);
 
   w.key("status").begin_object();

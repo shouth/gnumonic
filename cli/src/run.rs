@@ -234,6 +234,9 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
             Err(err) => note(&format!("cannot summarize the session: {err:#}")),
         }
     }
+    if let Err(err) = summary::compress_records(&session_dir) {
+        note(&format!("cannot compress the records: {err:#}"));
+    }
     note(&format!(
         "session saved in {} (show again with `gnumonic report`)",
         display_relative(&session_dir, &cwd)

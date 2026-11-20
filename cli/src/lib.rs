@@ -7,6 +7,7 @@ pub mod causes;
 pub mod compiler;
 pub mod doctor;
 pub mod embedded;
+pub mod functions;
 pub mod include_cost;
 pub mod invocation;
 pub mod plugin_cache;

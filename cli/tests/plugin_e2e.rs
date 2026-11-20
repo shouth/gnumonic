@@ -240,7 +240,10 @@ fn check_compiler(cxx: &Path) {
         "{tag}: pass time exceeds wall time"
     );
     assert!(
-        cxx_rec.functions_topk.iter().any(|f| f.name == "main"),
+        cxx_rec
+            .functions
+            .iter()
+            .any(|f| f.name == "main" && f.passes_ns > 0),
         "{tag}: main not among top functions"
     );
 

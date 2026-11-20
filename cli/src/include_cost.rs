@@ -309,7 +309,7 @@ mod tests {
             "unit": {"main_input": "/p/src/a.cc"},
             "time": {"start_ns": 0, "end_ns": 1, "user_ns": 0, "sys_ns": 0},
             "memory": {"peak_rss_bytes": 0},
-            "timevars": null, "passes": [], "functions_topk": [], "functions_total": 0,
+            "timevars": null, "passes": [], "functions": {"list": [], "files": []},
             "status": {"errors": false},
             "diagnostics": {"markers_without_pass": 0, "stale_pass_frames": 0, "timer_owned": false, "finish_ns": 0}
         });

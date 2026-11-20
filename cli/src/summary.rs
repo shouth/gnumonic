@@ -11,6 +11,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::causes::{self, Causes};
+use crate::functions::{self, Functions};
 use crate::invocation::{Invocation, Phase};
 
 pub const SUMMARY_SCHEMA: &str = "gnumonic.summary/1";
@@ -66,7 +67,8 @@ pub struct Summary {
     /// overlap (e.g. name lookup happens during template instantiation).
     pub timevars: Vec<TimevarTotal>,
     pub timevar_units: usize,
-    pub functions: Vec<FunctionCost>,
+    /// Every function, template and defining file by optimization time.
+    pub functions: Functions,
     /// Experimental: headers and templates shared across units.
     pub causes: Causes,
     pub unmeasured_compilers: Vec<UnmeasuredCompiler>,
@@ -145,14 +147,6 @@ pub struct TimevarTotal {
     pub units: usize,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct FunctionCost {
-    pub name: String,
-    pub location: String,
-    pub source: String,
-    pub passes_ns: u64,
-}
-
 /// Load a session directory: session.json and every record in inv/.
 pub fn load(dir: &Path) -> Result<(SessionInfo, Vec<Invocation>, Vec<PathBuf>)> {
     let path = dir.join("session.json");
@@ -167,7 +161,7 @@ pub fn load(dir: &Path) -> Result<(SessionInfo, Vec<Invocation>, Vec<PathBuf>)> 
     let mut paths: Vec<PathBuf> = fs::read_dir(&inv)
         .with_context(|| format!("cannot read {}", inv.display()))?
         .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .filter(|p| is_record(p))
         .collect();
     paths.sort();
     for path in paths {
@@ -200,7 +194,7 @@ pub fn summarize(
             wall => sweep.attributed[i] as f64 / wall as f64,
         })
         .collect();
-    let causes = causes::analyze(records, cwd, &share_factor);
+    let causes = causes::analyze(records, cwd);
 
     let mut units: Vec<UnitStats> = records
         .iter()
@@ -297,20 +291,7 @@ pub fn summarize(
     let mut timevars: Vec<TimevarTotal> = timevars.into_values().collect();
     timevars.sort_by(|a, b| b.wall_ns.cmp(&a.wall_ns).then(a.name.cmp(&b.name)));
 
-    let mut functions: Vec<FunctionCost> = records
-        .iter()
-        .flat_map(|r| {
-            let source = source_name(r, cwd);
-            r.functions_topk.iter().map(move |f| FunctionCost {
-                name: f.name.clone(),
-                location: f.location.clone(),
-                source: source.clone(),
-                passes_ns: f.passes_ns,
-            })
-        })
-        .collect();
-    functions.sort_by_key(|f| std::cmp::Reverse(f.passes_ns));
-    functions.truncate(100);
+    let functions = functions::analyze(records, cwd, &share_factor);
 
     let compiler_wall_ns: u64 = records.iter().map(|r| r.time.wall_ns()).sum();
     let build = BuildStats {
@@ -471,6 +452,34 @@ fn sweep(records: &[Invocation]) -> Sweep {
     }
 }
 
+fn is_record(path: &Path) -> bool {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    name.ends_with(".json") || name.ends_with(".json.gz")
+}
+
+/// Compress the session's records in place (`x.json` -> `x.json.gz`). The
+/// plugin writes plain JSON so that a crash cannot leave a corrupt archive.
+pub fn compress_records(dir: &Path) -> Result<()> {
+    use std::io::Write;
+    let inv = dir.join("inv");
+    for entry in fs::read_dir(&inv).with_context(|| format!("cannot read {}", inv.display()))? {
+        let path = entry?.path();
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let data = fs::read(&path)?;
+        let gz = path.with_extension("json.gz");
+        let tmp = path.with_extension("json.gz.tmp");
+        let mut encoder =
+            flate2::write::GzEncoder::new(fs::File::create(&tmp)?, flate2::Compression::default());
+        encoder.write_all(&data)?;
+        encoder.finish()?;
+        fs::rename(&tmp, &gz)?;
+        fs::remove_file(&path)?;
+    }
+    Ok(())
+}
+
 /// The most recent session in `<dir>/.gnumonic`.
 pub fn latest_session(dir: &Path) -> Result<PathBuf> {
     let root = dir.join(".gnumonic");
@@ -516,8 +525,7 @@ mod tests {
             "memory": {"peak_rss_bytes": rss},
             "timevars": null,
             "passes": [],
-            "functions_topk": [],
-            "functions_total": 0,
+            "functions": {"list": [], "files": []},
             "status": {"errors": false},
             "diagnostics": {"markers_without_pass": 0, "stale_pass_frames": 0, "timer_owned": false, "finish_ns": 0}
         });

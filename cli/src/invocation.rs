@@ -24,14 +24,9 @@ pub struct Invocation {
     pub phase_marks: PhaseMarks,
     pub timevars: Option<RawTimevars>,
     pub passes: Vec<PassStat>,
-    pub functions_topk: Vec<FunctionStat>,
-    pub functions_total: u64,
+    /// Every function that was parsed or optimized.
     #[serde(default)]
-    pub functions_by_file: Vec<FileOrigin>,
-    #[serde(default)]
-    pub functions_by_template: Vec<TemplateOrigin>,
-    #[serde(default)]
-    pub templates_total: u64,
+    pub functions: FunctionTable,
     /// Include tree; absent for non-C-family compilers (e.g. lto1).
     #[serde(default)]
     pub includes: Option<Includes>,
@@ -192,31 +187,59 @@ pub struct PassStat {
     pub self_ns: u64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct FunctionStat {
-    pub name: String,
-    pub location: String,
+/// [name, assembler name, file index or -1, line, passes_ns, parse_ns, flags]
+pub type FunctionRow = (String, Option<String>, i64, i64, u64, u64, u8);
+
+/// Functions as written by the plugin: file paths once, then one row per
+/// function.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct FunctionTable {
+    /// [name, assembler name, file index or -1, line, passes_ns, parse_ns,
+    /// flags (1 comdat, 2 public, 4 declared inline)]
+    pub list: Vec<FunctionRow>,
+    pub files: Vec<String>,
+}
+
+/// One function of a unit.
+#[derive(Debug, Clone)]
+pub struct Function<'a> {
+    pub name: &'a str,
+    /// Mangled name, when GCC had assigned it.
+    pub asm_name: Option<&'a str>,
+    /// Defining file as the compiler saw it (for template instances, the
+    /// template's file).
+    pub file: Option<&'a str>,
+    pub line: i64,
+    /// Self time of the optimization passes run on it.
     pub passes_ns: u64,
+    /// Parse time; only known for some functions (see the plugin).
     pub parse_ns: u64,
+    /// Vague linkage (inline functions, template instances): every unit
+    /// using it compiles its own copy and the linker keeps one.
+    pub comdat: bool,
+    pub public: bool,
+    pub declared_inline: bool,
 }
 
-/// Pass time of the functions defined in one file (for instantiations, the
-/// file of the template).
-#[derive(Debug, Clone, Deserialize)]
-pub struct FileOrigin {
-    pub file: String,
-    pub functions: u64,
-    pub passes_ns: u64,
-}
-
-/// Pass time of the instances of one template, identified by its name with
-/// template arguments collapsed ("std::vector<...>::push_back").
-#[derive(Debug, Clone, Deserialize)]
-pub struct TemplateOrigin {
-    pub template: String,
-    pub file: String,
-    pub instances: u64,
-    pub passes_ns: u64,
+impl FunctionTable {
+    pub fn iter(&self) -> impl Iterator<Item = Function<'_>> {
+        self.list
+            .iter()
+            .map(|(name, asm, file, line, passes, parse, flags)| Function {
+                name,
+                asm_name: asm.as_deref(),
+                file: usize::try_from(*file)
+                    .ok()
+                    .and_then(|i| self.files.get(i))
+                    .map(String::as_str),
+                line: *line,
+                passes_ns: *passes,
+                parse_ns: *parse,
+                comdat: flags & 1 != 0,
+                public: flags & 2 != 0,
+                declared_inline: flags & 4 != 0,
+            })
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -269,9 +292,19 @@ impl Invocation {
         Ok(serde_json::from_value(value)?)
     }
 
+    /// Read a record, plain (`.json`, as the plugin writes it) or compressed
+    /// (`.json.gz`, after the CLI packed the session).
     pub fn read(path: &Path) -> Result<Self> {
-        let data =
+        let mut data =
             std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+        if path.extension().is_some_and(|e| e == "gz") {
+            use std::io::Read;
+            let mut plain = Vec::new();
+            flate2::read::GzDecoder::new(data.as_slice())
+                .read_to_end(&mut plain)
+                .with_context(|| format!("cannot decompress {}", path.display()))?;
+            data = plain;
+        }
         Self::from_slice(&data).with_context(|| format!("invalid record {}", path.display()))
     }
 
@@ -476,8 +509,7 @@ Time variable                                   usr           sys          wall 
             "phase_marks": marks,
             "timevars": null,
             "passes": [],
-            "functions_topk": [],
-            "functions_total": 0,
+            "functions": {"list": [], "files": []},
             "status": {"errors": false},
             "diagnostics": {"markers_without_pass": 0, "stale_pass_frames": 0, "timer_owned": false, "finish_ns": 0}
         });

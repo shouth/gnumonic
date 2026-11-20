@@ -2,11 +2,10 @@
 //
 // Causes shared across translation units: headers and templates.
 //
-// Experimental. Back-end cost is attributed exactly: each function's pass time
-// is charged to the file that defines it (for instantiations, the template's
-// file) and to its template. Front-end cost is only known per unit; the cost
-// of including a header is measured separately by compiling it alone
-// (`include_cost`).
+// Experimental. The include trees tell which units include which headers and
+// how long preprocessing them took; the cost of including a header is
+// measured separately by compiling it alone (`include_cost`). Optimization
+// time by function, template and defining file is in `functions`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -15,42 +14,12 @@ use serde::Serialize;
 
 use crate::invocation::Invocation;
 
-const MAX_ROWS: usize = 50;
-
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct Causes {
-    /// Files by the back-end cost of the code they define.
-    pub headers: Vec<HeaderCost>,
-    pub templates: Vec<TemplateCost>,
     /// Included headers by total preprocessing time across units.
     pub includes: Vec<IncludedHeader>,
     /// Units with an include tree (C and C++ compiles).
     pub units_with_includes: usize,
-}
-
-/// Back-end cost of the code a file defines, across the build.
-#[derive(Debug, Clone, Serialize)]
-pub struct HeaderCost {
-    pub path: String,
-    /// Units whose include tree contains the file.
-    pub units_including: usize,
-    /// Units that compiled functions defined in the file.
-    pub units_compiling: usize,
-    pub functions: u64,
-    pub backend_ns: u64,
-    /// backend_ns weighted by each unit's share of the build's wall time.
-    pub backend_impact_ns: u64,
-    pub bytes: Option<u64>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct TemplateCost {
-    pub template: String,
-    pub file: String,
-    pub units: usize,
-    pub instances: u64,
-    pub backend_ns: u64,
-    pub backend_impact_ns: u64,
 }
 
 /// A header as seen through the units' include trees.
@@ -71,47 +40,8 @@ pub struct IncludedHeader {
     pub example_unit: usize,
 }
 
-pub fn analyze(records: &[Invocation], root: &Path, share_factor: &[f64]) -> Causes {
+pub fn analyze(records: &[Invocation], root: &Path) -> Causes {
     let display = |r: &Invocation, path: &str| display_path(&r.process.cwd, path, root);
-
-    // Back end, by defining file and by template.
-    let mut headers: HashMap<String, HeaderCost> = HashMap::new();
-    let mut templates: HashMap<String, TemplateCost> = HashMap::new();
-    for (i, r) in records.iter().enumerate() {
-        let factor = share_factor[i];
-        for f in r.functions_by_file.iter().filter(|f| !f.file.is_empty()) {
-            let path = display(r, &f.file);
-            let h = headers.entry(path.clone()).or_insert_with(|| HeaderCost {
-                path,
-                units_including: 0,
-                units_compiling: 0,
-                functions: 0,
-                backend_ns: 0,
-                backend_impact_ns: 0,
-                bytes: None,
-            });
-            h.units_compiling += 1;
-            h.functions += f.functions;
-            h.backend_ns += f.passes_ns;
-            h.backend_impact_ns += (f.passes_ns as f64 * factor) as u64;
-        }
-        for t in &r.functions_by_template {
-            let entry = templates
-                .entry(t.template.clone())
-                .or_insert_with(|| TemplateCost {
-                    template: t.template.clone(),
-                    file: display(r, &t.file),
-                    units: 0,
-                    instances: 0,
-                    backend_ns: 0,
-                    backend_impact_ns: 0,
-                });
-            entry.units += 1;
-            entry.instances += t.instances;
-            entry.backend_ns += t.passes_ns;
-            entry.backend_impact_ns += (t.passes_ns as f64 * factor) as u64;
-        }
-    }
 
     // Include trees.
     let mains: HashSet<String> = records
@@ -174,30 +104,10 @@ pub fn analyze(records: &[Invocation], root: &Path, share_factor: &[f64]) -> Cau
         }
     }
 
-    // Units' own sources are already shown per unit.
-    let mut headers: Vec<HeaderCost> = headers
-        .into_values()
-        .filter(|h| h.backend_ns > 0 && !mains.contains(&h.path))
-        .map(|mut h| {
-            if let Some(inc) = includes.get(&h.path) {
-                h.units_including = inc.units_including;
-                h.bytes = inc.bytes;
-            }
-            h
-        })
-        .collect();
-    headers.sort_by_key(|h| std::cmp::Reverse(h.backend_impact_ns));
-    headers.truncate(MAX_ROWS);
-    let mut templates: Vec<TemplateCost> = templates.into_values().collect();
-    templates.sort_by_key(|t| std::cmp::Reverse(t.backend_impact_ns));
-    templates.truncate(MAX_ROWS);
     let mut includes: Vec<IncludedHeader> = includes.into_values().collect();
     includes.sort_by_key(|h| std::cmp::Reverse(h.preprocess_ns));
-    includes.truncate(200);
 
     Causes {
-        headers,
-        templates,
         includes,
         units_with_includes,
     }
