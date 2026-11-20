@@ -3,9 +3,11 @@
 // gnumonic library: everything except argument parsing, so that integration
 // tests can use the same code as the CLI.
 
+pub mod causes;
 pub mod compiler;
 pub mod doctor;
 pub mod embedded;
+pub mod include_cost;
 pub mod invocation;
 pub mod plugin_cache;
 pub mod report;

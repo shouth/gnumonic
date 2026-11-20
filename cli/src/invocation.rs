@@ -26,6 +26,15 @@ pub struct Invocation {
     pub passes: Vec<PassStat>,
     pub functions_topk: Vec<FunctionStat>,
     pub functions_total: u64,
+    #[serde(default)]
+    pub functions_by_file: Vec<FileOrigin>,
+    #[serde(default)]
+    pub functions_by_template: Vec<TemplateOrigin>,
+    #[serde(default)]
+    pub templates_total: u64,
+    /// Include tree; absent for non-C-family compilers (e.g. lto1).
+    #[serde(default)]
+    pub includes: Option<Includes>,
     pub status: Status,
     pub diagnostics: Diagnostics,
 }
@@ -189,6 +198,39 @@ pub struct FunctionStat {
     pub location: String,
     pub passes_ns: u64,
     pub parse_ns: u64,
+}
+
+/// Pass time of the functions defined in one file (for instantiations, the
+/// file of the template).
+#[derive(Debug, Clone, Deserialize)]
+pub struct FileOrigin {
+    pub file: String,
+    pub functions: u64,
+    pub passes_ns: u64,
+}
+
+/// Pass time of the instances of one template, identified by its name with
+/// template arguments collapsed ("std::vector<...>::push_back").
+#[derive(Debug, Clone, Deserialize)]
+pub struct TemplateOrigin {
+    pub template: String,
+    pub file: String,
+    pub instances: u64,
+    pub passes_ns: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Includes {
+    pub files: Vec<IncludedFile>,
+    /// (file index, parent node index or -1 for the main file, inclusive
+    /// preprocessing ns). In C++ this is preprocessing and lexing only.
+    pub nodes: Vec<(usize, i64, u64)>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct IncludedFile {
+    pub path: String,
+    pub bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

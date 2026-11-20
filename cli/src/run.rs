@@ -249,7 +249,13 @@ fn summarize_session(dir: &Path) -> Result<Option<String>> {
     if summary.build.compiler_runs == 0 && summary.unreadable_records.is_empty() {
         return Ok(None);
     }
-    Ok(Some(report::render(&summary, &report::Options { top: 5 })))
+    Ok(Some(report::render(
+        &summary,
+        &report::Options {
+            top: 5,
+            causes: false,
+        },
+    )))
 }
 
 fn note(message: &str) {

@@ -67,6 +67,18 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
+    /// Measure what including each header costs, by compiling it alone with
+    /// a recorded compiler command (experimental).
+    Headers {
+        /// Session directory (default: the latest in ./.gnumonic).
+        session: Option<PathBuf>,
+        /// Number of headers to measure, by total preprocessing time.
+        #[arg(long, default_value_t = 15)]
+        top: usize,
+        /// Compilations per measurement; the fastest is kept.
+        #[arg(long, default_value_t = 3)]
+        runs: usize,
+    },
     /// Show the report of a measured build.
     Report {
         /// Session directory (default: the latest in ./.gnumonic).
@@ -77,6 +89,10 @@ enum Cmd {
         /// Print the machine-readable summary (JSON) instead.
         #[arg(long)]
         json: bool,
+        /// Include experimental sections on causes shared across units
+        /// (headers, templates).
+        #[arg(long)]
+        causes: bool,
     },
 }
 
@@ -93,7 +109,15 @@ fn main() -> ExitCode {
             host_cxx,
             force,
         }),
-        Some(Cmd::Report { session, top, json }) => report_command(session, top, json),
+        Some(Cmd::Headers { session, top, runs }) => {
+            gnumonic::include_cost::run(gnumonic::include_cost::Args { session, top, runs })
+        }
+        Some(Cmd::Report {
+            session,
+            top,
+            json,
+            causes,
+        }) => report_command(session, top, json, causes),
         None if cli.build.is_empty() => {
             use clap::CommandFactory;
             Cli::command().print_help().ok();
@@ -118,7 +142,12 @@ fn main() -> ExitCode {
     }
 }
 
-fn report_command(session: Option<PathBuf>, top: usize, json: bool) -> anyhow::Result<()> {
+fn report_command(
+    session: Option<PathBuf>,
+    top: usize,
+    json: bool,
+    causes: bool,
+) -> anyhow::Result<()> {
     let dir = match session {
         Some(dir) => dir,
         None => summary::latest_session(&std::env::current_dir()?)?,
@@ -128,7 +157,10 @@ fn report_command(session: Option<PathBuf>, top: usize, json: bool) -> anyhow::R
     if json {
         println!("{}", serde_json::to_string_pretty(&summary)?);
     } else {
-        print!("{}", report::render(&summary, &report::Options { top }));
+        print!(
+            "{}",
+            report::render(&summary, &report::Options { top, causes })
+        );
         println!("\nSession: {}", dir.display());
     }
     Ok(())

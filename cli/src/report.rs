@@ -9,6 +9,8 @@ use crate::summary::{SessionExit, Summary};
 pub struct Options {
     /// Rows per section.
     pub top: usize,
+    /// Include the experimental shared-causes sections.
+    pub causes: bool,
 }
 
 pub fn render(summary: &Summary, options: &Options) -> String {
@@ -208,6 +210,10 @@ pub fn render(summary: &Summary, options: &Options) -> String {
         );
     }
 
+    if options.causes {
+        render_causes(&mut out, summary, top);
+    }
+
     unmeasured(&mut out, summary);
     if !summary.unreadable_records.is_empty() {
         let _ = writeln!(
@@ -217,6 +223,81 @@ pub fn render(summary: &Summary, options: &Options) -> String {
         );
     }
     out
+}
+
+fn render_causes(out: &mut String, summary: &Summary, top: usize) {
+    let c = &summary.causes;
+    let b = &summary.build;
+    let _ = writeln!(
+        out,
+        "\n=== Shared causes (experimental) ===\n\nHeaders by optimization time of the code they define (all units)"
+    );
+    let rows: Vec<Vec<String>> = c
+        .headers
+        .iter()
+        .take(top)
+        .map(|h| {
+            vec![
+                h.path.clone(),
+                duration(h.backend_ns),
+                percent(h.backend_impact_ns, b.wall_ns),
+                format!("{}/{}", h.units_compiling, h.units_including),
+                h.functions.to_string(),
+                h.bytes.map(bytes_short).unwrap_or_default(),
+            ]
+        })
+        .collect();
+    table(
+        out,
+        &["header", "time", "impact*", "units**", "functions", "size"],
+        &[false, true, true, true, true, true],
+        &rows,
+    );
+    let _ = writeln!(
+        out,
+        "  * share of the build's wall time    ** compiling its functions / including it"
+    );
+
+    let _ = writeln!(
+        out,
+        "\nTemplates by optimization time of their instances (all units)"
+    );
+    let rows: Vec<Vec<String>> = c
+        .templates
+        .iter()
+        .take(top)
+        .map(|t| {
+            vec![
+                abbreviate_templates(&t.template, MAX_NAME),
+                duration(t.backend_ns),
+                percent(t.backend_impact_ns, b.wall_ns),
+                t.units.to_string(),
+                t.instances.to_string(),
+                short_location(&t.file).to_owned(),
+            ]
+        })
+        .collect();
+    table(
+        out,
+        &[
+            "template",
+            "time",
+            "impact*",
+            "units",
+            "instances",
+            "defined in",
+        ],
+        &[false, true, true, true, true, false],
+        &rows,
+    );
+}
+
+fn bytes_short(n: u64) -> String {
+    if n >= 1024 * 1024 {
+        format!("{:.1} MiB", n as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{} KiB", n.div_ceil(1024))
+    }
 }
 
 fn unmeasured(out: &mut String, summary: &Summary) {

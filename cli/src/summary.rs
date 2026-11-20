@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::causes::{self, Causes};
 use crate::invocation::{Invocation, Phase};
 
 pub const SUMMARY_SCHEMA: &str = "gnumonic.summary/1";
@@ -53,6 +54,9 @@ pub struct SessionHost {
 pub struct Summary {
     pub schema: &'static str,
     pub command: Vec<String>,
+    /// Paths below this directory are shown relative to it: the deepest
+    /// directory containing every unit's source (or the build's directory).
+    pub project_root: PathBuf,
     pub exit: Option<SessionExit>,
     pub build: BuildStats,
     pub units: Vec<UnitStats>,
@@ -63,6 +67,8 @@ pub struct Summary {
     pub timevars: Vec<TimevarTotal>,
     pub timevar_units: usize,
     pub functions: Vec<FunctionCost>,
+    /// Experimental: headers and templates shared across units.
+    pub causes: Causes,
     pub unmeasured_compilers: Vec<UnmeasuredCompiler>,
     /// ccache appears to be in use: units served from its cache were not
     /// compiled and are missing.
@@ -178,13 +184,23 @@ pub fn summarize(
     records: &[Invocation],
     unreadable: Vec<PathBuf>,
 ) -> Summary {
-    let cwd = Path::new(&session.cwd);
+    let root = project_root(records, Path::new(&session.cwd));
+    let cwd = root.as_path();
     let end_ns = session
         .end_ns
         .or_else(|| records.iter().map(|r| r.time.end_ns).max())
         .unwrap_or(session.start_ns);
 
     let sweep = sweep(records);
+    let share_factor: Vec<f64> = records
+        .iter()
+        .enumerate()
+        .map(|(i, r)| match r.time.wall_ns() {
+            0 => 0.0,
+            wall => sweep.attributed[i] as f64 / wall as f64,
+        })
+        .collect();
+    let causes = causes::analyze(records, cwd, &share_factor);
 
     let mut units: Vec<UnitStats> = records
         .iter()
@@ -323,6 +339,7 @@ pub fn summarize(
     Summary {
         schema: SUMMARY_SCHEMA,
         command: session.command.clone(),
+        project_root: root.clone(),
         exit: session.exit.clone(),
         build,
         units,
@@ -331,14 +348,43 @@ pub fn summarize(
         timevars,
         timevar_units,
         functions,
+        causes,
         unmeasured_compilers: session.unmeasured_compilers.clone(),
         ccache: session.ccache,
         unreadable_records: unreadable,
     }
 }
 
-/// The main input as given to the compiler, made relative to the build's
-/// directory when it lies below it.
+/// The deepest directory that contains every unit's main input, so that a
+/// build directory outside the source tree (`../src/...`) still gives short
+/// names. Falls back to the build's directory when the sources share no
+/// meaningful prefix.
+fn project_root(records: &[Invocation], build_cwd: &Path) -> PathBuf {
+    let mut root: Option<PathBuf> = None;
+    for r in records {
+        let Some(input) = r.unit.main_input.as_deref().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let path = normalize(&Path::new(&r.process.cwd).join(input));
+        let Some(dir) = path.parent() else { continue };
+        root = Some(match root {
+            None => dir.to_path_buf(),
+            Some(current) => current
+                .components()
+                .zip(dir.components())
+                .take_while(|(a, b)| a == b)
+                .map(|(a, _)| a)
+                .collect(),
+        });
+    }
+    match root {
+        Some(root) if root.components().count() > 2 => root,
+        _ => normalize(build_cwd),
+    }
+}
+
+/// The main input as given to the compiler, made relative to the project root
+/// when it lies below it.
 fn source_name(r: &Invocation, build_cwd: &Path) -> String {
     let Some(input) = r.unit.main_input.as_deref().filter(|s| !s.is_empty()) else {
         return format!(
@@ -356,7 +402,7 @@ fn source_name(r: &Invocation, build_cwd: &Path) -> String {
 }
 
 /// Lexically resolve "." and ".." (the files may no longer exist).
-fn normalize(path: &Path) -> PathBuf {
+pub(crate) fn normalize(path: &Path) -> PathBuf {
     use std::path::Component;
     let mut out = PathBuf::new();
     for c in path.components() {
@@ -496,6 +542,24 @@ mod tests {
         let s = sweep(&records);
         assert_eq!(s.max_parallelism, 1);
         assert_eq!(s.max_concurrent_rss, 20);
+    }
+
+    #[test]
+    fn project_root_is_the_common_source_directory() {
+        let mut a = record(0, 1, 0);
+        a.unit.main_input = Some("/work/proj/src/a.cc".into());
+        let mut b = record(0, 1, 0);
+        b.unit.main_input = Some("/work/proj/test/b.cc".into());
+        assert_eq!(
+            project_root(&[a.clone(), b], Path::new("/work/build")),
+            PathBuf::from("/work/proj")
+        );
+        let mut c = record(0, 1, 0);
+        c.unit.main_input = Some("/other/c.cc".into());
+        assert_eq!(
+            project_root(&[a, c], Path::new("/work/build")),
+            PathBuf::from("/work/build")
+        );
     }
 
     #[test]

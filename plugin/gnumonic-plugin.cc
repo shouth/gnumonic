@@ -9,7 +9,9 @@
 //   - process information and resource usage (CPU time, peak RSS)
 //   - GCC's own timevar report (the data behind -ftime-report)
 //   - per optimization pass: execution count, inclusive and self wall time
-//   - the functions with the most optimization pass time
+//   - the functions with the most optimization pass time, and pass time
+//     aggregated by where functions are defined (file, template)
+//   - the include tree of C-family translation units
 //   - garbage collection time, which is excluded from pass and function times
 //     (GCC collects at the end of arbitrary passes)
 //   - timestamps of compilation milestones, from which the CLI derives a
@@ -59,6 +61,14 @@
 #include <timevar.h>
 #include <tree-pass.h>
 #include <tree.h>
+
+#include <c-family/c-pragma.h>
+#include <cpplib.h>
+#include <line-map.h>
+
+// parse_in only exists in the C-family front ends; lto1 loads the plugin too,
+// so the reference must not be required to resolve.
+extern cpp_reader *parse_in __attribute__((weak));
 #if GCCPLUGIN_VERSION_MAJOR >= 14
 #include <json.h>
 #endif
@@ -112,7 +122,8 @@ struct PassStat
 struct FunctionStat
 {
   std::string name;
-  std::string location;
+  std::string file;
+  int line = 0;
   // Self time of optimization passes run on this function.
   std::uint64_t passes_ns = 0;
   // PLUGIN_START_PARSE_FUNCTION to PLUGIN_FINISH_PARSE_FUNCTION. The C++ front
@@ -302,9 +313,103 @@ FunctionStat &function_stat(tree decl)
   stat.name = name ? name : "<anonymous>";
   expanded_location loc = expand_location(DECL_SOURCE_LOCATION(decl));
   if (loc.file) {
-    stat.location = std::string(loc.file) + ":" + std::to_string(loc.line);
+    stat.file = loc.file;
+    stat.line = loc.line;
   }
   return function_stats.emplace(uid, std::move(stat)).first->second;
+}
+
+// Group template instances by collapsing template argument lists:
+// "std::vector<Item<0> >::_M_realloc_insert" -> "std::vector<...>::_M_realloc_insert".
+// Returns false for names without template arguments. The '<' of operator<,
+// operator<<, operator<= and operator<=> is not an argument list.
+bool template_key(const std::string &name, std::string &key)
+{
+  key.clear();
+  int depth = 0;
+  bool templated = false;
+  for (std::size_t i = 0; i < name.size(); ++i) {
+    char c = name[i];
+    if (c == '<' && depth == 0 && key.size() >= 8 && key.compare(key.size() - 8, 8, "operator") == 0) {
+      while (i < name.size() && (name[i] == '<' || name[i] == '=' || name[i] == '>')) {
+        key += name[i++];
+      }
+      --i;
+      continue;
+    }
+    if (c == '<') {
+      if (depth == 0) {
+        key += "<...>";
+        templated = true;
+      }
+      ++depth;
+    } else if (c == '>' && depth > 0) {
+      --depth;
+    } else if (depth == 0) {
+      key += c;
+    }
+  }
+  return templated;
+}
+
+// ---------------------------------------------------------------------------
+// Include tree
+//
+// LC_ENTER / LC_LEAVE line map changes from the preprocessor. In C++ the
+// whole unit is lexed before parsing, so the time inside a header is its
+// preprocessing and lexing time only, not the cost of parsing it.
+
+struct IncludeNode
+{
+  std::size_t file;
+  int parent;
+  std::uint64_t enter;
+  std::uint64_t leave;
+};
+
+std::vector<std::string> include_files;
+std::unordered_map<std::string, std::size_t> include_file_index;
+std::vector<IncludeNode> include_nodes;
+std::vector<int> include_stack;
+void (*previous_file_change)(cpp_reader *, const line_map_ordinary *);
+
+void on_file_change(cpp_reader *reader, const line_map_ordinary *map)
+{
+  if (map) {
+    if (map->reason == LC_ENTER) {
+      std::string name = ORDINARY_MAP_FILE_NAME(map);
+      auto it = include_file_index.find(name);
+      std::size_t file;
+      if (it != include_file_index.end()) {
+        file = it->second;
+      } else {
+        file = include_files.size();
+        include_files.push_back(name);
+        include_file_index.emplace(name, file);
+      }
+      int parent = include_stack.empty() ? -1 : include_stack.back();
+      include_stack.push_back(static_cast<int>(include_nodes.size()));
+      include_nodes.push_back(IncludeNode { file, parent, now_ns(), 0 });
+    } else if (map->reason == LC_LEAVE && !include_stack.empty()) {
+      include_nodes[include_stack.back()].leave = now_ns();
+      include_stack.pop_back();
+    }
+  }
+  if (previous_file_change) {
+    previous_file_change(reader, map);
+  }
+}
+
+void hook_preprocessor()
+{
+  if (&parse_in == nullptr || !parse_in) {
+    return;
+  }
+  cpp_callbacks *callbacks = cpp_get_callbacks(parse_in);
+  if (callbacks && callbacks->file_change != on_file_change) {
+    previous_file_change = callbacks->file_change;
+    callbacks->file_change = on_file_change;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -445,7 +550,11 @@ void on_ggc_end(void *, void *)
 // ---------------------------------------------------------------------------
 // Milestones
 
-void on_start_unit(void *, void *) { set_once(marks.start_unit, now_ns()); }
+void on_start_unit(void *, void *)
+{
+  set_once(marks.start_unit, now_ns());
+  hook_preprocessor();
+}
 void on_all_ipa_passes_start(void *, void *) { set_once(marks.ipa_start, now_ns()); }
 void on_all_ipa_passes_end(void *, void *) { marks.ipa_end = now_ns(); }
 // ALL_PASSES_START/END bracket the per-function pipeline of each function.
@@ -615,6 +724,103 @@ bool write_file_atomically(const std::string &path, const std::string &contents)
   return true;
 }
 
+struct OriginStat
+{
+  std::uint64_t functions = 0;
+  std::uint64_t passes_ns = 0;
+  std::string file;
+};
+
+// Pass time by the file that defines each function and by template. For
+// instantiated functions the defining file is the template's.
+void write_origins(JsonWriter &w)
+{
+  std::unordered_map<std::string, OriginStat> by_file;
+  std::unordered_map<std::string, OriginStat> by_template;
+  std::string key;
+  for (const auto &entry : function_stats) {
+    const FunctionStat &f = entry.second;
+    OriginStat &file = by_file[f.file];
+    file.functions += 1;
+    file.passes_ns += f.passes_ns;
+    if (template_key(f.name, key)) {
+      OriginStat &t = by_template[key];
+      t.functions += 1;
+      t.passes_ns += f.passes_ns;
+      if (t.file.empty()) {
+        t.file = f.file;
+      }
+    }
+  }
+
+  w.key("functions_by_file").begin_array();
+  for (const auto &entry : by_file) {
+    w.begin_object();
+    w.field("file", entry.first);
+    w.field("functions", entry.second.functions);
+    w.field("passes_ns", entry.second.passes_ns);
+    w.end_object();
+  }
+  w.end_array();
+
+  // Templates can be numerous; keep the costly ones.
+  constexpr std::size_t kTopTemplates = 200;
+  std::vector<std::pair<const std::string *, const OriginStat *>> templates;
+  for (const auto &entry : by_template) {
+    templates.emplace_back(&entry.first, &entry.second);
+  }
+  std::size_t top = std::min(templates.size(), kTopTemplates);
+  std::partial_sort(templates.begin(), templates.begin() + top, templates.end(),
+    [](const std::pair<const std::string *, const OriginStat *> &a,
+      const std::pair<const std::string *, const OriginStat *> &b) { return a.second->passes_ns > b.second->passes_ns; });
+  w.key("functions_by_template").begin_array();
+  for (std::size_t i = 0; i < top; ++i) {
+    w.begin_object();
+    w.field("template", *templates[i].first);
+    w.field("file", templates[i].second->file);
+    w.field("instances", templates[i].second->functions);
+    w.field("passes_ns", templates[i].second->passes_ns);
+    w.end_object();
+  }
+  w.end_array();
+  w.field("templates_total", static_cast<std::uint64_t>(by_template.size()));
+}
+
+void write_includes(JsonWriter &w)
+{
+  w.key("includes");
+  if (include_nodes.empty()) {
+    w.null();
+    return;
+  }
+  w.begin_object();
+  w.key("files").begin_array();
+  for (const std::string &file : include_files) {
+    struct stat st;
+    w.begin_object();
+    w.field("path", file);
+    w.key("bytes");
+    if (stat(file.c_str(), &st) == 0) {
+      w.value(static_cast<std::uint64_t>(st.st_size));
+    } else {
+      w.null();
+    }
+    w.end_object();
+  }
+  w.end_array();
+  // [file index, parent node index or -1, inclusive preprocessing ns]
+  w.key("nodes").begin_array();
+  for (const IncludeNode &node : include_nodes) {
+    w.begin_array();
+    w.value(static_cast<std::uint64_t>(node.file));
+    w.value(node.parent);
+    w.value(node.leave > node.enter ? node.leave - node.enter : static_cast<std::uint64_t>(0));
+    w.end_array();
+  }
+  w.end_array();
+  w.end_object();
+}
+
 void on_finish(void *, void *)
 {
   std::uint64_t finish_start = now_ns();
@@ -711,13 +917,19 @@ void on_finish(void *, void *)
   for (std::size_t i = 0; i < top; ++i) {
     w.begin_object();
     w.field("name", functions[i]->name);
-    w.field("location", functions[i]->location);
+    std::string location = functions[i]->file;
+    if (!location.empty()) {
+      location += ":" + std::to_string(functions[i]->line);
+    }
+    w.field("location", location);
     w.field("passes_ns", functions[i]->passes_ns);
     w.field("parse_ns", functions[i]->parse_ns);
     w.end_object();
   }
   w.end_array();
   w.field("functions_total", static_cast<std::uint64_t>(function_stats.size()));
+  write_origins(w);
+  write_includes(w);
 
   w.key("status").begin_object();
   w.field("errors", seen_error());

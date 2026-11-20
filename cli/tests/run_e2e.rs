@@ -223,6 +223,25 @@ fn check_capture(cxx: &Path) {
     assert!(text.contains("Compile time by phase"), "{text}");
     assert!(text.contains("frontend"), "{text}");
 
+    // Standalone include cost: <vector> is included by every unit.
+    let before = fs::read(dir.join("a.o")).unwrap();
+    let headers = run(gnumonic(&dir.join("cache"))
+        .current_dir(dir)
+        .args(["headers", "--top", "3", "--runs", "1", "session"]));
+    let text = String::from_utf8_lossy(&headers.stdout);
+    assert!(
+        headers.status.success(),
+        "{}",
+        String::from_utf8_lossy(&headers.stderr)
+    );
+    assert!(text.contains("vector"), "{text}");
+    assert!(dir.join("session/include-cost.json").is_file());
+    assert_eq!(
+        fs::read(dir.join("a.o")).unwrap(),
+        before,
+        "headers touched build outputs"
+    );
+
     let session = session_json(&dir.join("session"));
     assert_eq!(session["exit"]["code"], 0);
     assert!(session["end_ns"].as_u64().unwrap() > session["start_ns"].as_u64().unwrap());
