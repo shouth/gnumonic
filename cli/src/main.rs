@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use gnumonic::{doctor, setup};
+use gnumonic::run::{RunArgs, TimevarsMode};
+use gnumonic::{doctor, run, setup};
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -17,13 +19,26 @@ struct Cli {
     #[command(subcommand)]
     command: Option<Cmd>,
 
+    /// Session directory to create (default: .gnumonic/<timestamp>-<pid>).
+    #[arg(long, value_name = "DIR")]
+    out: Option<PathBuf>,
+
+    /// Collect GCC's timevars (-ftime-report data).
+    #[arg(long, value_enum, default_value_t = TimevarsMode::Auto)]
+    timevars: TimevarsMode,
+
+    /// Compiler driver the build uses that is not on PATH or in a CMake cache
+    /// (repeatable).
+    #[arg(long = "compiler", value_name = "PATH")]
+    compilers: Vec<PathBuf>,
+
     /// Build command to run under measurement, e.g. `make -j8`.
     #[arg(
         trailing_var_arg = true,
         allow_hyphen_values = true,
         value_name = "BUILD-COMMAND"
     )]
-    build: Vec<String>,
+    build: Vec<OsString>,
 }
 
 #[derive(Subcommand)]
@@ -68,10 +83,14 @@ fn main() -> ExitCode {
             Cli::command().print_help().ok();
             return ExitCode::from(2);
         }
-        None => Err(anyhow::anyhow!(
-            "running builds is not implemented yet: {}",
-            cli.build.join(" ")
-        )),
+        // Only returns on failure to start: it exits with the build's status.
+        None => run::run(RunArgs {
+            command: cli.build,
+            out: cli.out,
+            timevars: cli.timevars,
+            compilers: cli.compilers,
+        })
+        .map(|never| match never {}),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

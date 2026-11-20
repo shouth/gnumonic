@@ -8,7 +8,26 @@ gnumonic make -j8
 gnumonic cmake --build build
 ```
 
-> Status: early development. Measurement is not functional yet.
+Every GCC compiler process the build starts loads a measurement plugin, which
+writes one record per process into a session directory
+(`.gnumonic/<timestamp>-<pid>/` by default). The build itself runs unchanged:
+same output, environment, signals and exit status.
+
+> Status: early development. Builds can be measured; reports are not
+> implemented yet.
+
+Options:
+
+- `--out DIR`: session directory to create
+- `--timevars auto|on|off`: collect GCC's `-ftime-report` data. `auto` (the
+  default) enables it from GCC 15, where it is cheap; with GCC 14 and earlier
+  it roughly doubles compile times
+- `--compiler PATH`: a compiler driver the build uses that is neither on `PATH`
+  nor recorded in a `CMakeCache.txt`
+
+Requirements: Linux with glibc, GCC 11 or later with its plugin headers (e.g.
+`gcc-13-plugin-dev` on Debian/Ubuntu). The plugin is built for each GCC on
+first use (`gnumonic setup` does it ahead of time).
 
 ## Development
 

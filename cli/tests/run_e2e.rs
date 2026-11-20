@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// End-to-end tests of `gnumonic <build-command>`: transparency of the wrapped
+// command and capture of compiler runs started in different ways.
+//
+// Compiler tests use GNUMONIC_TEST_COMPILERS / GNUMONIC_TEST_REQUIRE like
+// plugin_e2e.rs.
+
+use std::env;
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use gnumonic::invocation::Invocation;
+
+fn gnumonic(cache: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_gnumonic"));
+    cmd.env("GNUMONIC_CACHE_DIR", cache);
+    cmd
+}
+
+fn run(cmd: &mut Command) -> Output {
+    cmd.output()
+        .unwrap_or_else(|e| panic!("cannot run {cmd:?}: {e}"))
+}
+
+fn records(session: &Path) -> Vec<Invocation> {
+    let mut result: Vec<Invocation> = fs::read_dir(session.join("inv"))
+        .unwrap()
+        .map(|e| Invocation::read(&e.unwrap().path()).unwrap())
+        .collect();
+    result.sort_by(|a, b| a.unit.main_input.cmp(&b.unit.main_input));
+    result
+}
+
+fn session_json(session: &Path) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(session.join("session.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn exit_status_is_transparent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = tmp.path().join("cache");
+
+    let out = run(gnumonic(&cache).current_dir(tmp.path()).args([
+        "--out",
+        "s1",
+        "sh",
+        "-c",
+        "echo out; echo err >&2; exit 42",
+    ]));
+    assert_eq!(out.status.code(), Some(42));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "out\n");
+    // gnumonic's own notes are prefixed; the build's stderr is unchanged.
+    let build_stderr: Vec<_> = String::from_utf8_lossy(&out.stderr)
+        .lines()
+        .filter(|l| !l.starts_with("gnumonic: "))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(build_stderr, ["err"]);
+    assert_eq!(session_json(&tmp.path().join("s1"))["exit"]["code"], 42);
+
+    let out = run(gnumonic(&cache).current_dir(tmp.path()).args([
+        "--out",
+        "s2",
+        "sh",
+        "-c",
+        "kill -TERM $$",
+    ]));
+    assert_eq!(out.status.signal(), Some(libc::SIGTERM));
+    assert_eq!(
+        session_json(&tmp.path().join("s2"))["exit"]["signal"],
+        libc::SIGTERM
+    );
+
+    let out = run(gnumonic(&cache).current_dir(tmp.path()).args([
+        "--out",
+        "s3",
+        "gnumonic-no-such-command",
+    ]));
+    assert_eq!(out.status.code(), Some(127));
+    assert!(!tmp.path().join("s3").exists());
+}
+
+#[test]
+fn environment_is_preserved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = run(gnumonic(&tmp.path().join("cache"))
+        .current_dir(tmp.path())
+        .env("GNUMONIC_TEST_MARKER", "kept")
+        .env("LD_PRELOAD", "")
+        .args([
+            "--out",
+            "s",
+            "sh",
+            "-c",
+            "echo $GNUMONIC_TEST_MARKER; echo $LD_PRELOAD",
+        ]));
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut lines = stdout.lines();
+    assert_eq!(lines.next(), Some("kept"));
+    let preload = lines.next().unwrap();
+    assert!(preload.ends_with("libgnumonic-preload.so"), "{preload}");
+}
+
+fn compilers() -> Vec<PathBuf> {
+    env::var("GNUMONIC_TEST_COMPILERS")
+        .unwrap_or_else(|_| "g++".to_owned())
+        .split(':')
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
+fn resolve(cxx: &Path) -> Option<PathBuf> {
+    if cxx.components().count() > 1 {
+        return Some(cxx.to_path_buf());
+    }
+    env::split_paths(&env::var_os("PATH")?)
+        .map(|d| d.join(cxx))
+        .find(|p| p.is_file())
+}
+
+fn has_plugin_headers(cxx: &Path) -> bool {
+    let out = Command::new(cxx)
+        .arg("-print-file-name=plugin")
+        .output()
+        .unwrap();
+    Path::new(String::from_utf8_lossy(&out.stdout).trim())
+        .join("include/gcc-plugin.h")
+        .is_file()
+}
+
+/// Compilers started by absolute path, through a symlink with another name,
+/// and by relative path are all captured; preprocessing-only runs are not;
+/// objects are identical to a build without gnumonic.
+fn check_capture(cxx: &Path) {
+    let cxx = fs::canonicalize(cxx).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    for name in ["a", "b", "c"] {
+        fs::write(
+            dir.join(format!("{name}.cc")),
+            format!(
+                "#include <vector>\nint {name}() {{ std::vector<int> v(3); return v.size(); }}\n"
+            ),
+        )
+        .unwrap();
+    }
+    symlink(&cxx, dir.join("my-cxx")).unwrap();
+    let rel = pathdiff(&cxx, dir);
+
+    let script = format!(
+        "set -e\n\
+         '{abs}' -O2 -c a.cc -o a.o\n\
+         ./my-cxx -O2 -c b.cc -o b.o\n\
+         '{rel}' -O2 -c c.cc -o c.o\n\
+         '{abs}' -E a.cc -o a.ii\n",
+        abs = cxx.display(),
+        rel = rel.display()
+    );
+    let out = run(gnumonic(&dir.join("cache"))
+        .current_dir(dir)
+        .args(["--out", "session", "--compiler"])
+        .arg(&cxx)
+        .args(["sh", "-c", &script]));
+    assert!(
+        out.status.success(),
+        "{}: build failed:\n{}",
+        cxx.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let recs = records(&dir.join("session"));
+    let inputs: Vec<_> = recs
+        .iter()
+        .map(|r| r.unit.main_input.clone().unwrap_or_default())
+        .collect();
+    assert_eq!(inputs, ["a.cc", "b.cc", "c.cc"], "{}", cxx.display());
+
+    for name in ["a", "b", "c"] {
+        let plain = dir.join(format!("{name}-plain.o"));
+        let status = Command::new(&cxx)
+            .current_dir(dir)
+            .args(["-O2", "-c", &format!("{name}.cc"), "-o"])
+            .arg(&plain)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(
+            fs::read(dir.join(format!("{name}.o"))).unwrap(),
+            fs::read(&plain).unwrap(),
+            "{}: {name}.o differs",
+            cxx.display()
+        );
+    }
+
+    let session = session_json(&dir.join("session"));
+    assert_eq!(session["exit"]["code"], 0);
+    assert!(session["end_ns"].as_u64().unwrap() > session["start_ns"].as_u64().unwrap());
+    for rec in &recs {
+        assert!(rec.time.start_ns >= session["start_ns"].as_u64().unwrap());
+        assert!(rec.time.end_ns <= session["end_ns"].as_u64().unwrap());
+    }
+}
+
+/// `target` relative to `base` (both absolute).
+fn pathdiff(target: &Path, base: &Path) -> PathBuf {
+    let base = fs::canonicalize(base).unwrap();
+    let common = target
+        .components()
+        .zip(base.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut result = PathBuf::new();
+    for _ in base.components().skip(common) {
+        result.push("..");
+    }
+    for c in target.components().skip(common) {
+        result.push(c);
+    }
+    result
+}
+
+#[test]
+fn captures_compiler_runs() {
+    let require = env::var("GNUMONIC_TEST_REQUIRE").is_ok_and(|v| v == "1");
+    let mut tested = 0;
+    for cxx in compilers() {
+        let Some(cxx) = resolve(&cxx).filter(|c| has_plugin_headers(c)) else {
+            assert!(!require, "{}: not usable", cxx.display());
+            eprintln!("skipping {}", cxx.display());
+            continue;
+        };
+        check_capture(&cxx);
+        tested += 1;
+    }
+    assert!(tested > 0 || !require, "no compiler tested");
+}
