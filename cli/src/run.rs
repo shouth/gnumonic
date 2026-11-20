@@ -61,6 +61,9 @@ struct Session<'a> {
     timevars: &'a str,
     compilers: &'a [SessionCompiler],
     unmeasured_compilers: &'a [UnmeasuredCompiler],
+    /// ccache appears to be in use: cache hits are not compiled, so they are
+    /// not measured.
+    ccache: bool,
     host: Host,
 }
 
@@ -100,8 +103,15 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
     let cwd = env::current_dir().context("cannot determine the current directory")?;
 
     // Compilers the build may use: PATH, --compiler, and CMake caches.
+    let cmake = cmake_caches(&cwd, &args.command);
     let mut drivers = args.compilers.clone();
-    drivers.extend(cmake_compilers(&cwd, &args.command));
+    drivers.extend(cmake.compilers);
+    let ccache = cmake.ccache_launcher
+        || ccache_on_path()
+        || args
+            .command
+            .iter()
+            .any(|a| Path::new(a).file_name().is_some_and(|n| n == "ccache"));
     let installs = compiler::discover(&drivers);
 
     let mut measured = Vec::new();
@@ -159,6 +169,7 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
         timevars,
         compilers: &measured,
         unmeasured_compilers: &unmeasured,
+        ccache,
         host: Host {
             cpus: std::thread::available_parallelism()
                 .map(|n| n.get())
@@ -212,9 +223,13 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
                 eprint!("{text}");
             }
             // Nothing compiled (e.g. up to date): a one-line hint instead.
+            Ok(None) if ccache => note(
+                "no compiler runs were recorded; ccache may have served every unit from its \
+                 cache (CCACHE_DISABLE=1 measures every unit)",
+            ),
             Ok(None) => note(
-                "no compiler runs were recorded (nothing to compile, a GCC not found \
-                 by gnumonic, or an environment that does not reach the compiler)",
+                "no compiler runs were recorded (nothing to compile, a GCC not found by \
+                 gnumonic, or an environment that does not reach the compiler)",
             ),
             Err(err) => note(&format!("cannot summarize the session: {err:#}")),
         }
@@ -303,9 +318,15 @@ fn plugin_map(compilers: &[SessionCompiler]) -> Result<String> {
     Ok(lines.into_iter().collect::<Vec<_>>().join("\n"))
 }
 
-/// Compilers recorded in CMakeCache.txt of the current directory and of
-/// directories named by `-C DIR`, `--build DIR` or `-B DIR`.
-fn cmake_compilers(cwd: &Path, command: &[OsString]) -> Vec<PathBuf> {
+struct CmakeCaches {
+    compilers: Vec<PathBuf>,
+    ccache_launcher: bool,
+}
+
+/// Compilers (and whether ccache is the compiler launcher) recorded in
+/// CMakeCache.txt of the current directory and of directories named by
+/// `-C DIR`, `--build DIR` or `-B DIR`.
+fn cmake_caches(cwd: &Path, command: &[OsString]) -> CmakeCaches {
     let mut dirs = vec![cwd.to_path_buf()];
     for pair in command.windows(2) {
         if ["-C", "--build", "-B"].iter().any(|f| pair[0] == **f) {
@@ -313,11 +334,19 @@ fn cmake_compilers(cwd: &Path, command: &[OsString]) -> Vec<PathBuf> {
         }
     }
     let mut found = Vec::new();
+    let mut ccache_launcher = false;
     for dir in dirs {
         let Ok(text) = fs::read_to_string(dir.join("CMakeCache.txt")) else {
             continue;
         };
         for line in text.lines() {
+            for var in ["CMAKE_C_COMPILER_LAUNCHER:", "CMAKE_CXX_COMPILER_LAUNCHER:"] {
+                if let Some(rest) = line.strip_prefix(var)
+                    && rest.contains("ccache")
+                {
+                    ccache_launcher = true;
+                }
+            }
             for var in ["CMAKE_C_COMPILER:", "CMAKE_CXX_COMPILER:"] {
                 if let Some(rest) = line.strip_prefix(var)
                     && let Some((_, path)) = rest.split_once('=')
@@ -328,7 +357,24 @@ fn cmake_compilers(cwd: &Path, command: &[OsString]) -> Vec<PathBuf> {
             }
         }
     }
-    found
+    CmakeCaches {
+        compilers: found,
+        ccache_launcher,
+    }
+}
+
+/// Whether the first gcc/g++/cc/c++ on PATH is a ccache masquerade link.
+fn ccache_on_path() -> bool {
+    let Some(path) = env::var_os("PATH") else {
+        return false;
+    };
+    ["gcc", "g++", "cc", "c++"].iter().any(|name| {
+        env::split_paths(&path)
+            .map(|dir| dir.join(name))
+            .find(|p| p.is_file())
+            .and_then(|p| fs::canonicalize(p).ok())
+            .is_some_and(|real| real.file_name().is_some_and(|n| n == "ccache"))
+    })
 }
 
 fn create_session_dir(cwd: &Path, out: Option<&Path>) -> Result<PathBuf> {

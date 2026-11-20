@@ -282,6 +282,51 @@ fn check_asan_program(cxx: &Path) {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "7\n");
 }
 
+/// Through ccache: a cache miss is measured, a hit is not compiled (so not
+/// recorded), and the report says that ccache is in use.
+fn check_ccache(cxx: &Path) {
+    let Some(ccache) = resolve(Path::new("ccache")) else {
+        eprintln!("skipping ccache check: ccache not installed");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(
+        dir.join("a.cc"),
+        "#include <map>\nint a() { std::map<int, int> m; return m.size(); }\n",
+    )
+    .unwrap();
+    let build = |session: &str| {
+        run(gnumonic(&dir.join("cache"))
+            .current_dir(dir)
+            .env("CCACHE_DIR", dir.join("ccache"))
+            .args(["--out", session, "--compiler"])
+            .arg(cxx)
+            .arg(&ccache)
+            .arg(cxx)
+            .args(["-O2", "-c", "a.cc", "-o", "a.o"]))
+    };
+    let miss = build("miss");
+    assert!(
+        miss.status.success(),
+        "{}",
+        String::from_utf8_lossy(&miss.stderr)
+    );
+    assert_eq!(
+        records(&dir.join("miss")).len(),
+        1,
+        "ccache miss not measured"
+    );
+    assert!(String::from_utf8_lossy(&miss.stderr).contains("ccache is in use"));
+    let measured = fs::read(dir.join("a.o")).unwrap();
+
+    let hit = build("hit");
+    assert!(hit.status.success());
+    assert_eq!(records(&dir.join("hit")).len(), 0, "ccache hit recorded");
+    assert!(String::from_utf8_lossy(&hit.stderr).contains("ccache may have served"));
+    assert_eq!(fs::read(dir.join("a.o")).unwrap(), measured);
+}
+
 #[test]
 fn captures_compiler_runs() {
     let require = env::var("GNUMONIC_TEST_REQUIRE").is_ok_and(|v| v == "1");
@@ -294,6 +339,7 @@ fn captures_compiler_runs() {
         };
         check_capture(&cxx);
         check_asan_program(&cxx);
+        check_ccache(&cxx);
         tested += 1;
     }
     assert!(tested > 0 || !require, "no compiler tested");

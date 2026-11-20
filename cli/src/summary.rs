@@ -25,6 +25,8 @@ pub struct SessionInfo {
     pub timevars: String,
     #[serde(default)]
     pub unmeasured_compilers: Vec<UnmeasuredCompiler>,
+    #[serde(default)]
+    pub ccache: bool,
     pub host: SessionHost,
 }
 
@@ -62,6 +64,9 @@ pub struct Summary {
     pub timevar_units: usize,
     pub functions: Vec<FunctionCost>,
     pub unmeasured_compilers: Vec<UnmeasuredCompiler>,
+    /// ccache appears to be in use: units served from its cache were not
+    /// compiled and are missing.
+    pub ccache: bool,
     /// Records that could not be read (e.g. truncated by a crash).
     pub unreadable_records: Vec<PathBuf>,
 }
@@ -327,6 +332,7 @@ pub fn summarize(
         timevar_units,
         functions,
         unmeasured_compilers: session.unmeasured_compilers.clone(),
+        ccache: session.ccache,
         unreadable_records: unreadable,
     }
 }

@@ -220,6 +220,13 @@ pub fn render(summary: &Summary, options: &Options) -> String {
 }
 
 fn unmeasured(out: &mut String, summary: &Summary) {
+    if summary.ccache {
+        let _ = writeln!(
+            out,
+            "\nccache is in use: units served from its cache were not compiled and are not in \
+             this report (CCACHE_DISABLE=1 measures every unit)"
+        );
+    }
     for u in &summary.unmeasured_compilers {
         let _ = writeln!(
             out,

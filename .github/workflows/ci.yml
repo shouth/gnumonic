@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install GCC plugin headers
-        run: sudo apt-get update && sudo apt-get install -y gcc-13-plugin-dev g++-14 gcc-14-plugin-dev
+        run: sudo apt-get update && sudo apt-get install -y gcc-13-plugin-dev g++-14 gcc-14-plugin-dev ccache
       - run: rustup component add rustfmt clippy
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings

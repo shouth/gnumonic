@@ -48,8 +48,11 @@ impl GccInstall {
                 .and_then(|n| n.to_str())
                 .is_some_and(|n| n.contains("g++") || n.contains("c++"))
         };
-        if let Some(found) = self.drivers.iter().find(|d| is_cxx(d)) {
-            return Some(found.clone());
+        // Prefer real drivers over wrappers (ccache) for building the plugin.
+        let mut candidates: Vec<&PathBuf> = self.drivers.iter().filter(|d| is_cxx(d)).collect();
+        candidates.sort_by_key(|d| !is_direct_driver(d));
+        if let Some(found) = candidates.first() {
+            return Some((*found).clone());
         }
         for driver in &self.drivers {
             let Some(name) = driver.file_name().and_then(|n| n.to_str()) else {
@@ -99,26 +102,26 @@ pub fn probe(driver: &Path) -> Option<GccInstall> {
 /// Probe the given drivers plus every GCC-like driver on PATH, merging drivers
 /// that belong to the same installation.
 pub fn discover(extra: &[PathBuf]) -> Vec<GccInstall> {
-    let mut seen_real = Vec::<PathBuf>::new();
+    let mut seen = Vec::<PathBuf>::new();
     let mut installs = BTreeMap::<String, GccInstall>::new();
 
     for driver in extra.iter().cloned().chain(drivers_on_path()) {
-        let Ok(real) = fs::canonicalize(&driver) else {
+        let Some(identity) = driver_identity(&driver) else {
             continue;
         };
-        if seen_real.contains(&real) {
+        if seen.contains(&identity) {
             // Same binary under another name: record the alias only.
             if let Some(install) = installs.values_mut().find(|i| {
                 i.drivers
                     .iter()
-                    .any(|d| fs::canonicalize(d).ok().as_ref() == Some(&real))
+                    .any(|d| driver_identity(d).as_ref() == Some(&identity))
             }) && !install.drivers.contains(&driver)
             {
                 install.drivers.push(driver);
             }
             continue;
         }
-        seen_real.push(real);
+        seen.push(identity);
 
         let Some(found) = probe(&driver) else {
             continue;
@@ -132,6 +135,29 @@ pub fn discover(extra: &[PathBuf]) -> Vec<GccInstall> {
         }
     }
     installs.into_values().collect()
+}
+
+/// What identifies a driver for de-duplication: the file it resolves to, so
+/// that `gcc` and `x86_64-linux-gnu-gcc-13` are probed once. Wrappers that
+/// pick the compiler by the name they are invoked as (ccache's masquerade
+/// links: `g++-13` and `g++-14` both resolve to `ccache`) are identified by
+/// their own path instead.
+fn driver_identity(driver: &Path) -> Option<PathBuf> {
+    let real = fs::canonicalize(driver).ok()?;
+    if real.file_name().is_some_and(is_driver_name) {
+        Some(real)
+    } else {
+        Some(driver.to_path_buf())
+    }
+}
+
+/// Whether the driver is a compiler driver itself rather than a link to a
+/// wrapper such as ccache.
+pub fn is_direct_driver(driver: &Path) -> bool {
+    fs::canonicalize(driver)
+        .ok()
+        .and_then(|real| real.file_name().map(is_driver_name))
+        .unwrap_or(false)
 }
 
 fn install_key(install: &GccInstall) -> String {
