@@ -18,6 +18,8 @@ pub struct Invocation {
     pub unit: UnitInfo,
     pub time: TimeInfo,
     pub memory: MemoryInfo,
+    #[serde(default)]
+    pub phase_marks: PhaseMarks,
     pub timevars: Option<RawTimevars>,
     pub passes: Vec<PassStat>,
     pub functions_topk: Vec<FunctionStat>,
@@ -75,6 +77,75 @@ impl TimeInfo {
 pub struct MemoryInfo {
     /// Peak resident set size of the compiler process (getrusage ru_maxrss).
     pub peak_rss_bytes: u64,
+}
+
+/// Timestamps (CLOCK_MONOTONIC) of compilation milestones, absent when not
+/// reached (e.g. no optimization passes run with -fsyntax-only).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct PhaseMarks {
+    /// PLUGIN_START_UNIT: set-up done, parsing begins.
+    pub start_unit: Option<u64>,
+    /// First optimization pass executed (lowering of the first function).
+    pub first_pass: Option<u64>,
+    /// PLUGIN_ALL_IPA_PASSES_START.
+    pub ipa_start: Option<u64>,
+    /// Last PLUGIN_ALL_IPA_PASSES_END.
+    pub ipa_end: Option<u64>,
+    /// First PLUGIN_ALL_PASSES_START (per-function pipeline of the first
+    /// function).
+    pub first_all_passes: Option<u64>,
+    /// Last PLUGIN_ALL_PASSES_END.
+    pub last_all_passes_end: Option<u64>,
+    /// PLUGIN_FINISH_UNIT: assembly output finished.
+    pub finish_unit: Option<u64>,
+}
+
+/// A coarse compilation phase derived from [`PhaseMarks`]. Available for every
+/// GCC version and nearly free, unlike timevars.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Phase {
+    /// Start of the compiler process to the start of parsing.
+    Setup,
+    /// Parsing, template instantiation and other front-end work.
+    Frontend,
+    /// Gimplification and lowering passes.
+    Lowering,
+    /// Early optimizations and interprocedural analysis.
+    Ipa,
+    /// Late interprocedural passes.
+    LateIpa,
+    /// Per-function optimization and RTL code generation.
+    OptimizeCodegen,
+    /// Writing the remaining assembly and debug information.
+    Output,
+    /// After the unit is finished.
+    Finish,
+}
+
+impl Phase {
+    pub const ALL: [Phase; 8] = [
+        Phase::Setup,
+        Phase::Frontend,
+        Phase::Lowering,
+        Phase::Ipa,
+        Phase::LateIpa,
+        Phase::OptimizeCodegen,
+        Phase::Output,
+        Phase::Finish,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Phase::Setup => "setup",
+            Phase::Frontend => "frontend",
+            Phase::Lowering => "lowering",
+            Phase::Ipa => "ipa",
+            Phase::LateIpa => "late_ipa",
+            Phase::OptimizeCodegen => "optimize_codegen",
+            Phase::Output => "output",
+            Phase::Finish => "finish",
+        }
+    }
 }
 
 /// GCC's timevar report as emitted by the plugin: GCC's own JSON (GCC 14+) or
@@ -150,6 +221,42 @@ impl Invocation {
         let data =
             std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
         Self::from_slice(&data).with_context(|| format!("invalid record {}", path.display()))
+    }
+
+    /// Wall time per coarse phase; the durations add up to the process's
+    /// measured wall time. A milestone that was not reached is taken to
+    /// coincide with the next one that was, so its phase has zero length and
+    /// the time goes to the phase before it.
+    pub fn phases(&self) -> Vec<(Phase, u64)> {
+        let m = &self.phase_marks;
+        let marks = [
+            Some(self.time.start_ns),
+            m.start_unit,
+            m.first_pass,
+            m.ipa_start,
+            m.ipa_end,
+            m.first_all_passes,
+            m.last_all_passes_end,
+            m.finish_unit,
+            Some(self.time.end_ns),
+        ];
+        let mut bounds = [0u64; 9];
+        let mut next = self.time.end_ns;
+        for i in (0..marks.len()).rev() {
+            if let Some(t) = marks[i] {
+                next = t.min(next);
+            }
+            bounds[i] = next;
+        }
+        // Clamp to non-decreasing order in case of reordered milestones.
+        for i in 1..bounds.len() {
+            bounds[i] = bounds[i].max(bounds[i - 1]);
+        }
+        Phase::ALL
+            .iter()
+            .enumerate()
+            .map(|(i, &phase)| (phase, bounds[i + 1] - bounds[i]))
+            .collect()
     }
 
     /// The timevar report, normalized. Empty when timevars were disabled.
@@ -304,6 +411,61 @@ Time variable                                   usr           sys          wall 
         assert_eq!(tv[0].wall_ns, 640_000_000);
         assert_eq!(tv[0].children[0].name, "template instantiation");
         assert_eq!(tv[1].name, "TOTAL");
+    }
+
+    fn record_with_marks(start: u64, end: u64, marks: serde_json::Value) -> Invocation {
+        let value = serde_json::json!({
+            "schema": SCHEMA,
+            "gcc": {"version": "16.2.0"},
+            "process": {"pid": 1, "ppid": 0, "cwd": "/", "argv": []},
+            "unit": {},
+            "time": {"start_ns": start, "end_ns": end, "user_ns": 0, "sys_ns": 0},
+            "memory": {"peak_rss_bytes": 0},
+            "phase_marks": marks,
+            "timevars": null,
+            "passes": [],
+            "functions_topk": [],
+            "functions_total": 0,
+            "status": {"errors": false},
+            "diagnostics": {"markers_without_pass": 0, "stale_pass_frames": 0, "timer_owned": false, "finish_ns": 0}
+        });
+        Invocation::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn phases_from_all_marks() {
+        let rec = record_with_marks(
+            100,
+            200,
+            serde_json::json!({"start_unit": 105, "first_pass": 140, "ipa_start": 150, "ipa_end": 160,
+                               "first_all_passes": 165, "last_all_passes_end": 190, "finish_unit": 195}),
+        );
+        let phases: Vec<u64> = rec.phases().into_iter().map(|(_, ns)| ns).collect();
+        assert_eq!(phases, [5, 35, 10, 10, 5, 25, 5, 5]);
+    }
+
+    #[test]
+    fn phases_without_passes() {
+        // -fsyntax-only: parsing runs until the unit is finished.
+        let rec = record_with_marks(
+            100,
+            200,
+            serde_json::json!({"start_unit": 110, "finish_unit": 190}),
+        );
+        let phases = rec.phases();
+        assert_eq!(phases[0], (Phase::Setup, 10));
+        assert_eq!(phases[1], (Phase::Frontend, 80));
+        assert!(phases[2..7].iter().all(|(_, ns)| *ns == 0));
+        assert_eq!(phases[7], (Phase::Finish, 10));
+        assert_eq!(phases.iter().map(|(_, ns)| ns).sum::<u64>(), 100);
+    }
+
+    #[test]
+    fn phases_without_marks() {
+        let rec = record_with_marks(100, 200, serde_json::json!({}));
+        let phases = rec.phases();
+        assert_eq!(phases[0], (Phase::Setup, 100));
+        assert_eq!(phases.iter().map(|(_, ns)| ns).sum::<u64>(), 100);
     }
 
     #[test]

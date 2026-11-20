@@ -10,6 +10,8 @@
 //   - GCC's own timevar report (the data behind -ftime-report)
 //   - per optimization pass: execution count, inclusive and self wall time
 //   - the functions with the most optimization pass time
+//   - timestamps of compilation milestones, from which the CLI derives a
+//     coarse phase breakdown that is available with every GCC version
 //
 // The plugin never writes to stdout/stderr and never changes code generation.
 // Measurement failures only lose data; they do not fail the compilation.
@@ -149,6 +151,26 @@ std::vector<ParseFrame> parse_stack;
 std::unordered_map<unsigned, FunctionStat> function_stats;
 
 std::uint64_t markers_without_pass;
+
+// Milestones (0 = not reached). See the "phase_marks" output.
+struct Marks
+{
+  std::uint64_t start_unit = 0;
+  std::uint64_t first_pass = 0;
+  std::uint64_t ipa_start = 0;
+  std::uint64_t ipa_end = 0;
+  std::uint64_t first_all_passes = 0;
+  std::uint64_t last_all_passes_end = 0;
+  std::uint64_t finish_unit = 0;
+};
+Marks marks;
+
+void set_once(std::uint64_t &mark, std::uint64_t t)
+{
+  if (!mark) {
+    mark = t;
+  }
+}
 std::uint64_t stale_pass_frames;
 
 // ---------------------------------------------------------------------------
@@ -342,6 +364,7 @@ void on_pass_execution(void *gcc_data, void *)
 {
   auto *pass = static_cast<opt_pass *>(gcc_data);
   std::uint64_t t = now_ns();
+  set_once(marks.first_pass, t);
   drop_stale_frames(cfun, t);
   pass_stack.push_back(Frame { pass, pass_stat_index(pass), cfun, t, 0 });
 }
@@ -386,6 +409,27 @@ void on_finish_parse_function(void *gcc_data, void *)
       parse_stack.erase(std::next(it).base(), parse_stack.end());
       return;
     }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Milestones
+
+void on_start_unit(void *, void *) { set_once(marks.start_unit, now_ns()); }
+void on_all_ipa_passes_start(void *, void *) { set_once(marks.ipa_start, now_ns()); }
+void on_all_ipa_passes_end(void *, void *) { marks.ipa_end = now_ns(); }
+// ALL_PASSES_START/END bracket the per-function pipeline of each function.
+void on_all_passes_start(void *, void *) { set_once(marks.first_all_passes, now_ns()); }
+void on_all_passes_end(void *, void *) { marks.last_all_passes_end = now_ns(); }
+void on_finish_unit(void *, void *) { marks.finish_unit = now_ns(); }
+
+void write_mark(JsonWriter &w, const char *name, std::uint64_t t)
+{
+  w.key(name);
+  if (t) {
+    w.value(t);
+  } else {
+    w.null();
   }
 }
 
@@ -595,6 +639,16 @@ void on_finish(void *, void *)
   w.field("peak_rss_bytes", static_cast<std::uint64_t>(usage.ru_maxrss) * 1024u);
   w.end_object();
 
+  w.key("phase_marks").begin_object();
+  write_mark(w, "start_unit", marks.start_unit);
+  write_mark(w, "first_pass", marks.first_pass);
+  write_mark(w, "ipa_start", marks.ipa_start);
+  write_mark(w, "ipa_end", marks.ipa_end);
+  write_mark(w, "first_all_passes", marks.first_all_passes);
+  write_mark(w, "last_all_passes_end", marks.last_all_passes_end);
+  write_mark(w, "finish_unit", marks.finish_unit);
+  w.end_object();
+
   write_timevars(w);
 
   w.key("passes").begin_array();
@@ -707,6 +761,12 @@ int plugin_init(plugin_name_args *args, plugin_gcc_version *version)
   register_callback(name, PLUGIN_OVERRIDE_GATE, on_override_gate, nullptr);
   register_callback(name, PLUGIN_START_PARSE_FUNCTION, on_start_parse_function, nullptr);
   register_callback(name, PLUGIN_FINISH_PARSE_FUNCTION, on_finish_parse_function, nullptr);
+  register_callback(name, PLUGIN_START_UNIT, on_start_unit, nullptr);
+  register_callback(name, PLUGIN_ALL_IPA_PASSES_START, on_all_ipa_passes_start, nullptr);
+  register_callback(name, PLUGIN_ALL_IPA_PASSES_END, on_all_ipa_passes_end, nullptr);
+  register_callback(name, PLUGIN_ALL_PASSES_START, on_all_passes_start, nullptr);
+  register_callback(name, PLUGIN_ALL_PASSES_END, on_all_passes_end, nullptr);
+  register_callback(name, PLUGIN_FINISH_UNIT, on_finish_unit, nullptr);
   register_callback(name, PLUGIN_FINISH, on_finish, nullptr);
   return 0;
 }

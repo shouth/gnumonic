@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use gnumonic::invocation::Invocation;
+use gnumonic::invocation::{Invocation, Phase, Timevar};
 
 const SAMPLE_CXX: &str = r#"
 #include <algorithm>
@@ -269,6 +269,7 @@ fn check_compiler(cxx: &Path) {
             .any(|t| t.name == "phase parsing" && t.wall_ns > 0),
         "{tag}: phase parsing timevar missing: {tv:?}"
     );
+    check_phases(&tag, &records[0], &tv);
 
     // A user-requested -ftime-report still reaches stderr.
     let report = f.compile("sample.cc", "tr.o", Some(&[]), &["-ftime-report"]);
@@ -287,6 +288,46 @@ fn check_compiler(cxx: &Path) {
     let records = f.take_records();
     assert_eq!(records.len(), 1);
     assert!(records[0].status.errors);
+}
+
+/// The coarse phases cover the whole process and agree with GCC's own phase
+/// timevars, which use nearly the same boundaries.
+fn check_phases(tag: &str, rec: &Invocation, tv: &[Timevar]) {
+    let phases = rec.phases();
+    let total: u64 = phases.iter().map(|(_, ns)| ns).sum();
+    assert_eq!(total, rec.time.wall_ns(), "{tag}: phases do not add up");
+    for phase in [Phase::Frontend, Phase::OptimizeCodegen] {
+        assert!(
+            phases.iter().any(|&(p, ns)| p == phase && ns > 0),
+            "{tag}: empty phase {phase:?}: {phases:?}"
+        );
+    }
+
+    let phase = |p: Phase| phases.iter().find(|(q, _)| *q == p).unwrap().1;
+    let timevar = |name: &str| tv.iter().find(|t| t.name == name).map_or(0, |t| t.wall_ns);
+    let close = |what: &str, ours: u64, gcc: u64| {
+        let diff = ours.abs_diff(gcc);
+        let allowed = (gcc * 15 / 100).max(20_000_000);
+        assert!(
+            diff <= allowed,
+            "{tag}: {what}: phases {}ms vs timevars {}ms",
+            ours / 1_000_000,
+            gcc / 1_000_000
+        );
+    };
+    close(
+        "front end",
+        phase(Phase::Frontend),
+        timevar("phase parsing") + timevar("phase lang. deferred"),
+    );
+    close(
+        "optimization and code generation",
+        phase(Phase::Lowering)
+            + phase(Phase::Ipa)
+            + phase(Phase::LateIpa)
+            + phase(Phase::OptimizeCodegen),
+        timevar("phase opt and generate"),
+    );
 }
 
 #[test]
