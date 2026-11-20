@@ -225,6 +225,38 @@ fn pathdiff(target: &Path, base: &Path) -> PathBuf {
     result
 }
 
+/// Programs built with AddressSanitizer, run during the build, still work
+/// (ASan otherwise aborts because the preload library is loaded first).
+fn check_asan_program(cxx: &Path) {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(
+        dir.join("t.cc"),
+        "#include <cstdio>\nint main() { int *p = new int[2]; p[1] = 7; std::printf(\"%d\\n\", p[1]); delete[] p; }\n",
+    )
+    .unwrap();
+    let built = Command::new(cxx)
+        .current_dir(dir)
+        .args(["-fsanitize=address", "t.cc", "-o", "t"])
+        .output()
+        .unwrap();
+    if !built.status.success() {
+        eprintln!("skipping ASan check for {}: no libasan", cxx.display());
+        return;
+    }
+    let out = run(gnumonic(&dir.join("cache"))
+        .current_dir(dir)
+        .env("ASAN_OPTIONS", "detect_leaks=0")
+        .args(["--out", "session", "./t"]));
+    assert!(
+        out.status.success(),
+        "{}: ASan program failed under gnumonic:\n{}",
+        cxx.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "7\n");
+}
+
 #[test]
 fn captures_compiler_runs() {
     let require = env::var("GNUMONIC_TEST_REQUIRE").is_ok_and(|v| v == "1");
@@ -236,6 +268,7 @@ fn captures_compiler_runs() {
             continue;
         };
         check_capture(&cxx);
+        check_asan_program(&cxx);
         tested += 1;
     }
     assert!(tested > 0 || !require, "no compiler tested");

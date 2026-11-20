@@ -168,7 +168,8 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
     cmd.args(&args.command[1..])
         .env("LD_PRELOAD", ld_preload_value(&preload))
         .env("GNUMONIC_SESSION", &session_dir)
-        .env("GNUMONIC_PLUGIN_MAP", &plugin_map);
+        .env("GNUMONIC_PLUGIN_MAP", &plugin_map)
+        .env("ASAN_OPTIONS", asan_options(env::var_os("ASAN_OPTIONS")));
     match args.timevars {
         TimevarsMode::Auto => cmd.env_remove("GNUMONIC_PLUGIN_ARGS"),
         TimevarsMode::On => cmd.env("GNUMONIC_PLUGIN_ARGS", "timevars=1"),
@@ -360,6 +361,24 @@ fn extract_preload() -> Result<PathBuf> {
     Ok(path)
 }
 
+/// AddressSanitizer aborts a program when its runtime is not the first library
+/// loaded, which LD_PRELOAD breaks. Turn that check off (keeping every other
+/// option, and an explicit choice of the user) so that sanitized programs run
+/// during the build keep working; error detection is unaffected.
+fn asan_options(existing: Option<OsString>) -> OsString {
+    const OPTION: &str = "verify_asan_link_order=0";
+    match existing {
+        Some(value) if value.to_string_lossy().contains("verify_asan_link_order") => value,
+        Some(value) if !value.is_empty() => {
+            let mut value = value;
+            value.push(":");
+            value.push(OPTION);
+            value
+        }
+        _ => OsString::from(OPTION),
+    }
+}
+
 /// Prepend the preload library to an existing LD_PRELOAD.
 fn ld_preload_value(preload: &Path) -> OsString {
     let mut value = preload.as_os_str().to_owned();
@@ -462,4 +481,23 @@ fn exit_like(status: ExitStatus) -> Result<std::convert::Infallible> {
         std::process::exit(128 + sig);
     }
     std::process::exit(status.code().unwrap_or(1));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asan_options_are_extended() {
+        assert_eq!(asan_options(None), "verify_asan_link_order=0");
+        assert_eq!(asan_options(Some("".into())), "verify_asan_link_order=0");
+        assert_eq!(
+            asan_options(Some("detect_leaks=0".into())),
+            "detect_leaks=0:verify_asan_link_order=0"
+        );
+        assert_eq!(
+            asan_options(Some("verify_asan_link_order=1".into())),
+            "verify_asan_link_order=1"
+        );
+    }
 }

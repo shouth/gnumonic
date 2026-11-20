@@ -29,6 +29,22 @@ Requirements: Linux with glibc, GCC 11 or later with its plugin headers (e.g.
 `gcc-13-plugin-dev` on Debian/Ubuntu). The plugin is built for each GCC on
 first use (`gnumonic setup` does it ahead of time).
 
+## Limitations
+
+gnumonic injects its plugin through `LD_PRELOAD` into the GCC driver, so:
+
+- Compilers whose driver is statically linked or not built against glibc
+  (e.g. musl-based toolchains) are not measured.
+- Builds that do not pass the environment on to the compiler (Bazel actions,
+  Nix builds, `sudo`, `env -i`, builds inside `docker run`) are not measured.
+  The build still runs normally.
+- Programs of another ABI started during the build (e.g. 32-bit binaries)
+  make the dynamic loader print a "wrong ELF class" warning for the preload
+  library; they still run normally.
+- AddressSanitizer refuses to run when another library is preloaded first, so
+  gnumonic adds `verify_asan_link_order=0` to `ASAN_OPTIONS` (other options are
+  kept, and an explicit setting is respected).
+
 ## Development
 
 ```sh
