@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// End-to-end tests of the plugin against real GCC installations.
+//
+// Compilers: GNUMONIC_TEST_COMPILERS, a ':'-separated list of C++ drivers
+// (default: g++). A compiler without plugin headers is skipped, unless
+// GNUMONIC_TEST_REQUIRE=1 (used in CI), in which case the test fails.
+
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use gnumonic::invocation::Invocation;
+
+const SAMPLE_CXX: &str = r#"
+#include <algorithm>
+#include <map>
+#include <string>
+#include <vector>
+
+template <int N> struct Fib { static constexpr long v = Fib<N - 1>::v + Fib<N - 2>::v; };
+template <> struct Fib<0> { static constexpr long v = 0; };
+template <> struct Fib<1> { static constexpr long v = 1; };
+
+template <int N> long work(std::vector<long> &v)
+{
+  std::sort(v.begin(), v.end());
+  return static_cast<long>(v.size()) + Fib<N>::v + work<N - 1>(v);
+}
+template <> long work<0>(std::vector<long> &) { return 0; }
+
+int main()
+{
+  std::map<std::string, std::vector<long>> m;
+  m["a"].push_back(1);
+  return static_cast<int>(work<30>(m["a"]));
+}
+"#;
+
+const SAMPLE_C: &str = r#"
+static int square(int x) { return x * x; }
+int sum(const int *a, int n) { int s = 0; for (int i = 0; i < n; ++i) s += square(a[i]); return s; }
+"#;
+
+const BROKEN_CXX: &str = "int main() { return undefined_name; }\n";
+
+fn compilers() -> Vec<PathBuf> {
+    env::var("GNUMONIC_TEST_COMPILERS")
+        .unwrap_or_else(|_| "g++".to_owned())
+        .split(':')
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .collect()
+}
+
+fn require() -> bool {
+    env::var("GNUMONIC_TEST_REQUIRE").is_ok_and(|v| v == "1")
+}
+
+fn query(cxx: &Path, flag: &str) -> String {
+    let out = Command::new(cxx).arg(flag).output().expect("run compiler");
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+fn has_plugin_headers(cxx: &Path) -> bool {
+    Path::new(&query(cxx, "-print-file-name=plugin"))
+        .join("include/gcc-plugin.h")
+        .is_file()
+}
+
+fn run(cmd: &mut Command) -> Output {
+    cmd.output()
+        .unwrap_or_else(|e| panic!("cannot run {cmd:?}: {e}"))
+}
+
+struct Fixture {
+    cxx: PathBuf,
+    version: String,
+    dir: tempfile::TempDir,
+    plugin: PathBuf,
+}
+
+impl Fixture {
+    fn new(cxx: &Path) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let setup = run(Command::new(env!("CARGO_BIN_EXE_gnumonic"))
+            .args(["setup", "--compiler"])
+            .arg(cxx)
+            .env("GNUMONIC_CACHE_DIR", dir.path().join("cache")));
+        let stdout = String::from_utf8_lossy(&setup.stdout);
+        assert!(
+            setup.status.success(),
+            "setup failed for {}:\n{stdout}{}",
+            cxx.display(),
+            String::from_utf8_lossy(&setup.stderr)
+        );
+        // "ready  GCC <version> (<target>): <plugin path>"
+        let plugin = stdout
+            .lines()
+            .find_map(|l| l.strip_prefix("ready  ")?.split_once("): ").map(|(_, p)| p))
+            .map(PathBuf::from)
+            .expect("plugin path in setup output");
+        assert!(plugin.is_file());
+
+        fs::write(dir.path().join("sample.cc"), SAMPLE_CXX).unwrap();
+        fs::write(dir.path().join("sample.c"), SAMPLE_C).unwrap();
+        fs::write(dir.path().join("broken.cc"), BROKEN_CXX).unwrap();
+        Fixture {
+            cxx: cxx.to_path_buf(),
+            version: query(cxx, "-dumpfullversion"),
+            dir,
+            plugin,
+        }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    fn compile(
+        &self,
+        source: &str,
+        output: &str,
+        plugin_args: Option<&[&str]>,
+        extra: &[&str],
+    ) -> Output {
+        let mut cmd = Command::new(&self.cxx);
+        cmd.current_dir(self.dir.path())
+            .args(extra)
+            .args(["-O2", "-c", source, "-o", output]);
+        if let Some(args) = plugin_args {
+            cmd.arg(format!("-fplugin={}", self.plugin.display()))
+                .arg(format!(
+                    "-fplugin-arg-gnumonic-out={}",
+                    self.path("out").display()
+                ));
+            for arg in args {
+                cmd.arg(format!("-fplugin-arg-gnumonic-{arg}"));
+            }
+        }
+        run(&mut cmd)
+    }
+
+    /// Records written since the last call, which are then removed.
+    fn take_records(&self) -> Vec<Invocation> {
+        let inv = self.path("out/inv");
+        let mut records = Vec::new();
+        for entry in fs::read_dir(&inv).into_iter().flatten() {
+            let path = entry.unwrap().path();
+            assert_eq!(
+                path.extension().and_then(|e| e.to_str()),
+                Some("json"),
+                "{}",
+                path.display()
+            );
+            records.push(Invocation::read(&path).unwrap());
+            fs::remove_file(&path).unwrap();
+        }
+        records
+    }
+
+    fn major(&self) -> u32 {
+        self.version.split('.').next().unwrap().parse().unwrap()
+    }
+}
+
+fn assert_same_output(with: &Output, without: &Output, what: &str) {
+    assert_eq!(
+        with.status.code(),
+        without.status.code(),
+        "{what}: exit status differs"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&with.stderr),
+        String::from_utf8_lossy(&without.stderr),
+        "{what}: stderr differs"
+    );
+    assert_eq!(with.stdout, without.stdout, "{what}: stdout differs");
+}
+
+fn check_compiler(cxx: &Path) {
+    let f = Fixture::new(cxx);
+    let tag = format!("GCC {}", f.version);
+
+    // Transparency: identical objects and output with and without the plugin.
+    // The driver is g++, which treats .c as C++ unless told otherwise.
+    for (src, obj, lang) in [("sample.cc", "x.o", "c++"), ("sample.c", "c.o", "c")] {
+        let lang = ["-x", lang];
+        let without = f.compile(src, &format!("plain-{obj}"), None, &lang);
+        let with = f.compile(src, &format!("plugin-{obj}"), Some(&[]), &lang);
+        assert!(without.status.success(), "{tag}: {src} does not compile");
+        assert_same_output(&with, &without, &format!("{tag} {src}"));
+        assert_eq!(
+            fs::read(f.path(&format!("plugin-{obj}"))).unwrap(),
+            fs::read(f.path(&format!("plain-{obj}"))).unwrap(),
+            "{tag} {src}: object files differ"
+        );
+    }
+
+    let records = f.take_records();
+    assert_eq!(records.len(), 2, "{tag}: one record per compiler process");
+    let cxx_rec = records
+        .iter()
+        .find(|r| r.unit.main_input.as_deref() == Some("sample.cc"))
+        .expect("record for sample.cc");
+    let c_rec = records
+        .iter()
+        .find(|r| r.unit.main_input.as_deref() == Some("sample.c"))
+        .expect("record for sample.c");
+
+    assert_eq!(cxx_rec.gcc.version, f.version);
+    assert_eq!(cxx_rec.gcc.frontend.as_deref(), Some("cc1plus"));
+    assert_eq!(c_rec.gcc.frontend.as_deref(), Some("cc1"));
+    assert!(cxx_rec.time.end_ns > cxx_rec.time.start_ns);
+    assert!(cxx_rec.memory.peak_rss_bytes > 1 << 20);
+    assert!(!cxx_rec.status.errors);
+    assert_eq!(
+        cxx_rec.diagnostics.stale_pass_frames, 0,
+        "{tag}: stale pass frames"
+    );
+
+    let expand = cxx_rec
+        .passes
+        .iter()
+        .find(|p| p.name == "expand")
+        .unwrap_or_else(|| panic!("{tag}: no 'expand' pass"));
+    assert_eq!(expand.kind, "rtl");
+    assert!(expand.count > 0 && expand.self_ns > 0);
+    for p in &cxx_rec.passes {
+        assert!(
+            p.self_ns <= p.inclusive_ns,
+            "{tag}: pass {} self > inclusive",
+            p.name
+        );
+    }
+    let pass_self: u64 = cxx_rec.passes.iter().map(|p| p.self_ns).sum();
+    assert!(
+        pass_self < cxx_rec.time.wall_ns(),
+        "{tag}: pass time exceeds wall time"
+    );
+    assert!(
+        cxx_rec.functions_topk.iter().any(|f| f.name == "main"),
+        "{tag}: main not among top functions"
+    );
+
+    // Timevars: on by default from GCC 15 only (too expensive before).
+    let default_tv = cxx_rec.timevars().unwrap();
+    if f.major() >= 15 {
+        assert!(
+            !default_tv.is_empty(),
+            "{tag}: timevars expected by default"
+        );
+    } else {
+        assert!(
+            default_tv.is_empty(),
+            "{tag}: timevars should be off by default"
+        );
+    }
+    let with = f.compile("sample.cc", "tv.o", Some(&["timevars=1"]), &[]);
+    assert!(
+        with.status.success() && with.stderr.is_empty(),
+        "{tag}: timevars=1 must not print"
+    );
+    let records = f.take_records();
+    let tv = records[0].timevars().unwrap();
+    assert!(
+        tv.iter()
+            .any(|t| t.name == "phase parsing" && t.wall_ns > 0),
+        "{tag}: phase parsing timevar missing: {tv:?}"
+    );
+
+    // A user-requested -ftime-report still reaches stderr.
+    let report = f.compile("sample.cc", "tr.o", Some(&[]), &["-ftime-report"]);
+    assert!(report.status.success());
+    assert!(
+        String::from_utf8_lossy(&report.stderr).contains("TOTAL"),
+        "{tag}: -ftime-report output lost"
+    );
+    assert_eq!(f.take_records().len(), 1);
+
+    // Compilation errors: same diagnostics and exit status.
+    let without = f.compile("broken.cc", "b1.o", None, &[]);
+    let with = f.compile("broken.cc", "b2.o", Some(&[]), &[]);
+    assert!(!without.status.success());
+    assert_same_output(&with, &without, &format!("{tag} broken.cc"));
+    let records = f.take_records();
+    assert_eq!(records.len(), 1);
+    assert!(records[0].status.errors);
+}
+
+#[test]
+fn plugin_end_to_end() {
+    let mut tested = 0;
+    for cxx in compilers() {
+        if !has_plugin_headers(&cxx) {
+            assert!(!require(), "{}: no plugin headers", cxx.display());
+            eprintln!("skipping {}: no plugin headers", cxx.display());
+            continue;
+        }
+        check_compiler(&cxx);
+        tested += 1;
+    }
+    assert!(tested > 0 || !require(), "no compiler tested");
+}

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-mod compiler;
-mod doctor;
-mod embedded;
+use gnumonic::{doctor, setup};
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -36,12 +34,35 @@ enum Cmd {
         #[arg(long = "compiler", value_name = "PATH")]
         compilers: Vec<PathBuf>,
     },
+    /// Build the measurement plugin for GCC installations.
+    ///
+    /// Without --compiler, sets up every GCC on PATH that has plugin headers.
+    Setup {
+        /// Compiler driver to set up (repeatable).
+        #[arg(long = "compiler", value_name = "PATH")]
+        compilers: Vec<PathBuf>,
+        /// C++ compiler that builds the plugin for cross compilers.
+        #[arg(long, value_name = "PATH")]
+        host_cxx: Option<PathBuf>,
+        /// Rebuild even if the plugin is already built.
+        #[arg(long)]
+        force: bool,
+    },
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
         Some(Cmd::Doctor { compilers }) => doctor::run(&compilers),
+        Some(Cmd::Setup {
+            compilers,
+            host_cxx,
+            force,
+        }) => setup::run(setup::SetupArgs {
+            compilers,
+            host_cxx,
+            force,
+        }),
         None if cli.build.is_empty() => {
             use clap::CommandFactory;
             Cli::command().print_help().ok();

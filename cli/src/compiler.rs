@@ -38,6 +38,34 @@ impl GccInstall {
     pub fn is_native(&self) -> bool {
         self.target.split('-').next() == Some(env::consts::ARCH)
     }
+
+    /// A C++ driver (g++ / c++) of this installation: one that was found, or
+    /// the sibling of a C driver (`gcc-13` -> `g++-13`) if it belongs to the
+    /// same installation.
+    pub fn cxx_driver(&self) -> Option<PathBuf> {
+        let is_cxx = |p: &Path| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.contains("g++") || n.contains("c++"))
+        };
+        if let Some(found) = self.drivers.iter().find(|d| is_cxx(d)) {
+            return Some(found.clone());
+        }
+        for driver in &self.drivers {
+            let Some(name) = driver.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let Some(pos) = name.rfind("gcc") else {
+                continue;
+            };
+            let sibling = driver.with_file_name(format!("{}g++{}", &name[..pos], &name[pos + 3..]));
+            if sibling.is_file() && probe(&sibling).is_some_and(|i| i.plugin_dir == self.plugin_dir)
+            {
+                return Some(sibling);
+            }
+        }
+        None
+    }
 }
 
 /// Probe a compiler driver. Returns `None` if it is not a usable GCC driver

@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// gnumonic library: everything except argument parsing, so that integration
+// tests can use the same code as the CLI.
+
+pub mod compiler;
+pub mod doctor;
+pub mod embedded;
+pub mod invocation;
+pub mod plugin_cache;
+pub mod setup;

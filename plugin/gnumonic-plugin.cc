@@ -3,19 +3,710 @@
 // gnumonic GCC plugin. This source is embedded into the gnumonic CLI and built
 // on the user's machine against each target GCC's plugin headers
 // (`gnumonic setup`).
+//
+// For each compiler process it records, and writes as one JSON file at
+// PLUGIN_FINISH:
+//   - process information and resource usage (CPU time, peak RSS)
+//   - GCC's own timevar report (the data behind -ftime-report)
+//   - per optimization pass: execution count, inclusive and self wall time
+//   - the functions with the most optimization pass time
+//
+// The plugin never writes to stdout/stderr and never changes code generation.
+// Measurement failures only lose data; they do not fail the compilation.
+//
+// Written in C++11: `gnumonic setup` compiles it in the dialect the target GCC
+// requires for its own build (C++11 up to GCC 14, C++14 from GCC 15), the only
+// mode its plugin headers are guaranteed to support.
+
+// Standard headers must come before the GCC headers, which poison or redefine
+// several libc identifiers.
+#include <algorithm>
+#include <cerrno>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <iterator>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include <fcntl.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "json-writer.h"
 
 #include <gcc-plugin.h>
 
+#include <context.h>
+#include <coretypes.h>
 #include <diagnostic-core.h>
+#include <function.h>
+#include <input.h>
+#include <langhooks.h>
+#include <options.h>
+#include <pass_manager.h>
 #include <plugin-version.h>
+#include <timevar.h>
+#include <tree-pass.h>
+#include <tree.h>
+#if GCCPLUGIN_VERSION_MAJOR >= 14
+#include <json.h>
+#endif
 
 int plugin_is_GPL_compatible;
 
+namespace {
+
+using gnumonic::JsonWriter;
+
+constexpr const char *kSchema = "gnumonic.invocation/1";
+constexpr const char *kMarkerName = "*gnumonic_marker";
+constexpr std::size_t kTopFunctions = 20;
+
+std::uint64_t now_ns()
+{
+  timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return static_cast<std::uint64_t>(ts.tv_sec) * 1000000000u + static_cast<std::uint64_t>(ts.tv_nsec);
+}
+
+std::uint64_t timeval_ns(const timeval &tv)
+{
+  return static_cast<std::uint64_t>(tv.tv_sec) * 1000000000u + static_cast<std::uint64_t>(tv.tv_usec) * 1000u;
+}
+
+// ---------------------------------------------------------------------------
+// Configuration and global state
+
+struct Config
+{
+  std::string out_dir;
+  bool version_check = true;
+  // GCC's timevars cost one or two system calls per timer transition before
+  // GCC 15 (times/getrusage), which more than doubles C++ compile times. From
+  // GCC 15 they use clock_gettime and are cheap, so enable them by default only
+  // there. Overridable with -fplugin-arg-gnumonic-timevars=0|1.
+  bool timevars = GCCPLUGIN_VERSION_MAJOR >= 15;
+};
+
+struct PassStat
+{
+  std::string name;
+  int type;
+  std::string list;
+  std::uint64_t count = 0;
+  std::uint64_t inclusive_ns = 0;
+  std::uint64_t self_ns = 0;
+};
+
+struct FunctionStat
+{
+  std::string name;
+  std::string location;
+  // Self time of optimization passes run on this function.
+  std::uint64_t passes_ns = 0;
+  // PLUGIN_START_PARSE_FUNCTION to PLUGIN_FINISH_PARSE_FUNCTION. The C++ front
+  // end only reports the start for functions parsed by start_function, i.e.
+  // not for template instantiations or member functions defined in a class
+  // body, so this is zero for many functions.
+  std::uint64_t parse_ns = 0;
+};
+
+struct Frame
+{
+  const opt_pass *pass;
+  std::size_t stat;
+  function *fn;
+  std::uint64_t start;
+  std::uint64_t children_ns;
+};
+
+struct ParseFrame
+{
+  unsigned uid;
+  std::uint64_t start;
+};
+
+Config config;
+std::uint64_t init_ns;
+bool timer_owned;
+const plugin_gcc_version *gcc_ver;
+
+std::vector<PassStat> pass_stats;
+std::unordered_map<std::string, std::size_t> pass_index_by_name;
+std::unordered_map<const opt_pass *, std::size_t> pass_index_by_ptr;
+// Which top-level pass list each pass name belongs to, from the static pipeline.
+std::unordered_map<std::string, std::string> pass_list_of;
+
+std::vector<Frame> pass_stack;
+std::vector<ParseFrame> parse_stack;
+std::unordered_map<unsigned, FunctionStat> function_stats;
+
+std::uint64_t markers_without_pass;
+std::uint64_t stale_pass_frames;
+
+// ---------------------------------------------------------------------------
+// Marker passes
+//
+// GCC (before 16) has no "pass finished" event. A marker pass is inserted
+// directly after every pass; GCC evaluates the marker's gate right after the
+// preceding pass (and its sub-passes) returned, which PLUGIN_OVERRIDE_GATE lets
+// us observe. Markers always gate to false, so they never execute.
+//
+// IPA_PASS markers must be ipa_opt_pass_d: passes.cc casts every IPA_PASS to
+// ipa_opt_pass_d and reads its summary hooks before evaluating the gate.
+
+pass_data marker_data(opt_pass_type type)
+{
+  pass_data data { };
+  data.type = type;
+  data.name = kMarkerName;
+  data.optinfo_flags = OPTGROUP_NONE;
+  data.tv_id = TV_NONE;
+  return data;
+}
+
+class MarkerPass final : public opt_pass
+{
+public:
+  const char *target;
+
+  MarkerPass(opt_pass_type type, const char *target)
+    : opt_pass(marker_data(type), g)
+    , target(target)
+  {
+  }
+
+  opt_pass *clone() final override { return new MarkerPass(type, target); }
+  bool gate(function *) final override { return false; }
+};
+
+class IpaMarkerPass final : public ipa_opt_pass_d
+{
+public:
+  const char *target;
+
+  explicit IpaMarkerPass(const char *target)
+    : ipa_opt_pass_d(marker_data(IPA_PASS), g, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 0, nullptr,
+        nullptr)
+    , target(target)
+  {
+  }
+
+  opt_pass *clone() final override { return new IpaMarkerPass(target); }
+  bool gate(function *) final override { return false; }
+};
+
+const char *marker_target(const opt_pass *pass)
+{
+  if (!pass || pass->name != kMarkerName) {
+    return nullptr;
+  }
+  if (pass->type == IPA_PASS) {
+    return static_cast<const IpaMarkerPass *>(pass)->target;
+  }
+  return static_cast<const MarkerPass *>(pass)->target;
+}
+
+void collect_passes(opt_pass *pass, const char *list, std::vector<std::pair<opt_pass *, const char *>> &out)
+{
+  for (; pass; pass = pass->next) {
+    out.emplace_back(pass, list);
+    collect_passes(pass->sub, list, out);
+  }
+}
+
+void register_markers()
+{
+  std::vector<std::pair<opt_pass *, const char *>> passes;
+  gcc::pass_manager *pm = g->get_passes();
+  collect_passes(pm->all_lowering_passes, "lowering", passes);
+  collect_passes(pm->all_small_ipa_passes, "small_ipa", passes);
+  collect_passes(pm->all_regular_ipa_passes, "regular_ipa", passes);
+  collect_passes(pm->all_late_ipa_passes, "late_ipa", passes);
+  collect_passes(pm->all_passes, "rest", passes);
+
+  // register_pass with instance 0 inserts after every instance of the named
+  // pass, so register once per distinct (type, name).
+  std::vector<std::pair<int, std::string>> done;
+  for (const auto &entry : passes) {
+    opt_pass *pass = entry.first;
+    if (!pass->name) {
+      continue;
+    }
+    pass_list_of.emplace(pass->name, entry.second);
+    std::pair<int, std::string> key(pass->type, pass->name);
+    if (std::find(done.begin(), done.end(), key) != done.end()) {
+      continue;
+    }
+    done.push_back(key);
+
+    opt_pass *marker;
+    if (pass->type == IPA_PASS) {
+      marker = new IpaMarkerPass(pass->name);
+    } else {
+      marker = new MarkerPass(pass->type, pass->name);
+    }
+    register_pass(marker, PASS_POS_INSERT_AFTER, pass->name, 0);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Function statistics
+
+FunctionStat &function_stat(tree decl)
+{
+  unsigned uid = DECL_UID(decl);
+  auto it = function_stats.find(uid);
+  if (it != function_stats.end()) {
+    return it->second;
+  }
+  // Resolve the name now, while the decl is certainly alive; trees are
+  // garbage collected and must not be dereferenced later.
+  FunctionStat stat;
+  const char *name = lang_hooks.decl_printable_name(decl, 1);
+  stat.name = name ? name : "<anonymous>";
+  expanded_location loc = expand_location(DECL_SOURCE_LOCATION(decl));
+  if (loc.file) {
+    stat.location = std::string(loc.file) + ":" + std::to_string(loc.line);
+  }
+  return function_stats.emplace(uid, std::move(stat)).first->second;
+}
+
+// ---------------------------------------------------------------------------
+// Pass timing
+
+std::size_t pass_stat_index(const opt_pass *pass)
+{
+  auto by_ptr = pass_index_by_ptr.find(pass);
+  if (by_ptr != pass_index_by_ptr.end()) {
+    return by_ptr->second;
+  }
+  std::string name = pass->name ? pass->name : "<unnamed>";
+  auto by_name = pass_index_by_name.find(name);
+  std::size_t index;
+  if (by_name != pass_index_by_name.end()) {
+    index = by_name->second;
+  } else {
+    index = pass_stats.size();
+    PassStat stat;
+    stat.name = name;
+    stat.type = pass->type;
+    auto list = pass_list_of.find(name);
+    stat.list = list != pass_list_of.end() ? list->second : "other";
+    pass_stats.push_back(std::move(stat));
+    pass_index_by_name.emplace(name, index);
+  }
+  pass_index_by_ptr.emplace(pass, index);
+  return index;
+}
+
+void close_frame(std::uint64_t t)
+{
+  Frame frame = pass_stack.back();
+  pass_stack.pop_back();
+  std::uint64_t inclusive = t - frame.start;
+  std::uint64_t self = inclusive > frame.children_ns ? inclusive - frame.children_ns : 0;
+
+  PassStat &stat = pass_stats[frame.stat];
+  stat.count += 1;
+  stat.inclusive_ns += inclusive;
+  stat.self_ns += self;
+
+  if (!pass_stack.empty()) {
+    pass_stack.back().children_ns += inclusive;
+  }
+  if (frame.fn && frame.fn->decl) {
+    function_stat(frame.fn->decl).passes_ns += self;
+  }
+}
+
+// A function's frames can be left open when a pass discards the function body
+// (TODO_discard_function returns before the following markers run). They are
+// recognisable because the next pass runs on a different function.
+void drop_stale_frames(function *fn, std::uint64_t t)
+{
+  while (!pass_stack.empty() && pass_stack.back().fn && pass_stack.back().fn != fn) {
+    close_frame(t);
+    ++stale_pass_frames;
+  }
+}
+
+void on_pass_execution(void *gcc_data, void *)
+{
+  auto *pass = static_cast<opt_pass *>(gcc_data);
+  std::uint64_t t = now_ns();
+  drop_stale_frames(cfun, t);
+  pass_stack.push_back(Frame { pass, pass_stat_index(pass), cfun, t, 0 });
+}
+
+void on_override_gate(void *, void *)
+{
+  const char *target = marker_target(current_pass);
+  if (!target) {
+    return;
+  }
+  // The pass before this marker may not have run (gate false or skipped), in
+  // which case nothing was pushed and the top frame belongs to an outer pass.
+  if (pass_stack.empty() || std::strcmp(pass_stack.back().pass->name, target) != 0) {
+    ++markers_without_pass;
+    return;
+  }
+  close_frame(now_ns());
+}
+
+// ---------------------------------------------------------------------------
+// Front end
+
+void on_start_parse_function(void *gcc_data, void *)
+{
+  tree decl = static_cast<tree>(gcc_data);
+  // The C++ front end reports error_mark_node for invalid declarators.
+  if (decl && TREE_CODE(decl) == FUNCTION_DECL) {
+    parse_stack.push_back(ParseFrame { DECL_UID(decl), now_ns() });
+  }
+}
+
+void on_finish_parse_function(void *gcc_data, void *)
+{
+  tree decl = static_cast<tree>(gcc_data);
+  if (!decl || TREE_CODE(decl) != FUNCTION_DECL || parse_stack.empty()) {
+    return;
+  }
+  unsigned uid = DECL_UID(decl);
+  for (auto it = parse_stack.rbegin(); it != parse_stack.rend(); ++it) {
+    if (it->uid == uid) {
+      function_stat(decl).parse_ns += now_ns() - it->start;
+      parse_stack.erase(std::next(it).base(), parse_stack.end());
+      return;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Output
+
+template <typename F>
+std::string capture(F fn)
+{
+  char *buf = nullptr;
+  std::size_t len = 0;
+  FILE *mem = open_memstream(&buf, &len);
+  if (!mem) {
+    return std::string();
+  }
+  fn(mem);
+  std::fclose(mem);
+  std::string result(buf, len);
+  std::free(buf);
+  return result;
+}
+
+// Writes the timevar report, then releases the timer if this plugin created it
+// so that GCC does not print -ftime-report output that the user did not ask for.
+void write_timevars(JsonWriter &w)
+{
+  w.key("timevars");
+  if (!g_timer) {
+    w.null();
+    return;
+  }
+#if GCCPLUGIN_VERSION_MAJOR >= 14
+  std::string json = capture([](FILE *fp) {
+#if GCCPLUGIN_VERSION_MAJOR >= 15
+    std::unique_ptr<json::value> report = g_timer->make_json();
+    if (report) {
+      report->dump(fp, false);
+    }
+#else
+    json::value *report = g_timer->make_json();
+    if (report) {
+      report->dump(fp, false);
+      delete report;
+    }
+#endif
+  });
+  if (json.empty()) {
+    w.null();
+  } else {
+    w.begin_object().field("format", "gcc-json").key("data").raw(json).end_object();
+  }
+#else
+  // Before GCC 14 only the text report exists. It needs TV_TOTAL stopped,
+  // which is only safe when the timer is ours.
+  if (!timer_owned) {
+    w.null();
+    return;
+  }
+  g_timer->stop(TV_TOTAL);
+  std::string text = capture([](FILE *fp) { g_timer->print(fp); });
+  w.begin_object().field("format", "gcc-text").field("data", text).end_object();
+#endif
+  if (timer_owned) {
+    delete g_timer;
+    g_timer = nullptr;
+  }
+}
+
+std::string read_cmdline()
+{
+  std::string result;
+  int fd = open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    return result;
+  }
+  char buf[4096];
+  ssize_t n;
+  while ((n = read(fd, buf, sizeof buf)) > 0) {
+    result.append(buf, static_cast<std::size_t>(n));
+  }
+  close(fd);
+  return result;
+}
+
+void write_argv(JsonWriter &w)
+{
+  w.key("argv").begin_array();
+  std::string cmdline = read_cmdline();
+  std::size_t start = 0;
+  while (start < cmdline.size()) {
+    std::size_t end = cmdline.find('\0', start);
+    if (end == std::string::npos) {
+      end = cmdline.size();
+    }
+    w.value(cmdline.substr(start, end - start));
+    start = end + 1;
+  }
+  w.end_array();
+}
+
+const char *pass_type_name(int type)
+{
+  switch (type) {
+  case GIMPLE_PASS:
+    return "gimple";
+  case RTL_PASS:
+    return "rtl";
+  case SIMPLE_IPA_PASS:
+    return "simple_ipa";
+  case IPA_PASS:
+    return "ipa";
+  default:
+    return "unknown";
+  }
+}
+
+// mkdir -p
+void make_dirs(const std::string &path)
+{
+  for (std::size_t pos = 1; pos <= path.size(); ++pos) {
+    if (pos == path.size() || path[pos] == '/') {
+      mkdir(path.substr(0, pos).c_str(), 0755);
+    }
+  }
+}
+
+bool write_file_atomically(const std::string &path, const std::string &contents)
+{
+  std::string tmp = path + ".tmp";
+  int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+  if (fd < 0) {
+    return false;
+  }
+  const char *p = contents.data();
+  std::size_t left = contents.size();
+  while (left > 0) {
+    ssize_t n = write(fd, p, left);
+    if (n < 0) {
+      if (errno == EINTR) {
+        continue;
+      }
+      close(fd);
+      unlink(tmp.c_str());
+      return false;
+    }
+    p += n;
+    left -= static_cast<std::size_t>(n);
+  }
+  if (close(fd) != 0 || rename(tmp.c_str(), path.c_str()) != 0) {
+    unlink(tmp.c_str());
+    return false;
+  }
+  return true;
+}
+
+void on_finish(void *, void *)
+{
+  std::uint64_t finish_start = now_ns();
+  while (!pass_stack.empty()) {
+    close_frame(finish_start);
+    ++stale_pass_frames;
+  }
+
+  rusage usage { };
+  getrusage(RUSAGE_SELF, &usage);
+
+  char cwd[4096];
+  if (!getcwd(cwd, sizeof cwd)) {
+    cwd[0] = '\0';
+  }
+
+  JsonWriter w;
+  w.begin_object();
+  w.field("schema", kSchema);
+
+  w.key("gcc").begin_object();
+  w.field("version", gcc_ver->basever);
+  w.field("datestamp", gcc_ver->datestamp);
+  w.field("devphase", gcc_ver->devphase);
+  w.field("revision", gcc_ver->revision);
+  w.field("frontend", progname);
+  w.field("language", lang_hooks.name);
+  w.end_object();
+
+  w.key("process").begin_object();
+  w.field("pid", static_cast<std::int64_t>(getpid()));
+  w.field("ppid", static_cast<std::int64_t>(getppid()));
+  w.field("cwd", static_cast<const char *>(cwd));
+  write_argv(w);
+  w.end_object();
+
+  w.key("unit").begin_object();
+  w.field("main_input", main_input_filename);
+  w.field("dump_base", dump_base_name);
+  w.field("dump_dir", dump_dir_name);
+  w.field("asm_output", asm_file_name);
+  w.end_object();
+
+  w.key("time").begin_object();
+  w.field("start_ns", init_ns);
+  w.field("end_ns", finish_start);
+  w.field("user_ns", timeval_ns(usage.ru_utime));
+  w.field("sys_ns", timeval_ns(usage.ru_stime));
+  w.end_object();
+
+  w.key("memory").begin_object();
+  w.field("peak_rss_bytes", static_cast<std::uint64_t>(usage.ru_maxrss) * 1024u);
+  w.end_object();
+
+  write_timevars(w);
+
+  w.key("passes").begin_array();
+  for (const PassStat &stat : pass_stats) {
+    w.begin_object();
+    w.field("name", stat.name);
+    w.field("type", pass_type_name(stat.type));
+    w.field("list", stat.list);
+    w.field("count", stat.count);
+    w.field("inclusive_ns", stat.inclusive_ns);
+    w.field("self_ns", stat.self_ns);
+    w.end_object();
+  }
+  w.end_array();
+
+  std::vector<const FunctionStat *> functions;
+  functions.reserve(function_stats.size());
+  for (const auto &entry : function_stats) {
+    functions.push_back(&entry.second);
+  }
+  std::size_t top = std::min(functions.size(), kTopFunctions);
+  std::partial_sort(functions.begin(), functions.begin() + top, functions.end(),
+    [](const FunctionStat *a, const FunctionStat *b) { return a->passes_ns > b->passes_ns; });
+  w.key("functions_topk").begin_array();
+  for (std::size_t i = 0; i < top; ++i) {
+    w.begin_object();
+    w.field("name", functions[i]->name);
+    w.field("location", functions[i]->location);
+    w.field("passes_ns", functions[i]->passes_ns);
+    w.field("parse_ns", functions[i]->parse_ns);
+    w.end_object();
+  }
+  w.end_array();
+  w.field("functions_total", static_cast<std::uint64_t>(function_stats.size()));
+
+  w.key("status").begin_object();
+  w.field("errors", seen_error());
+  w.end_object();
+
+  w.key("diagnostics").begin_object();
+  w.field("markers_without_pass", markers_without_pass);
+  w.field("stale_pass_frames", stale_pass_frames);
+  w.field("timer_owned", timer_owned);
+  w.field("finish_ns", now_ns() - finish_start);
+  w.end_object();
+
+  w.end_object();
+
+  std::string dir = config.out_dir + "/inv";
+  make_dirs(dir);
+  std::string path = dir + "/" + std::to_string(getpid()) + "-" + std::to_string(init_ns) + ".json";
+  write_file_atomically(path, w.str());
+}
+
+// ---------------------------------------------------------------------------
+// Initialisation
+
+bool parse_args(const plugin_name_args *args)
+{
+  for (int i = 0; i < args->argc; ++i) {
+    const plugin_argument &arg = args->argv[i];
+    if (std::strcmp(arg.key, "out") == 0 && arg.value && arg.value[0]) {
+      config.out_dir = arg.value;
+    } else if (std::strcmp(arg.key, "timevars") == 0 && arg.value
+      && (std::strcmp(arg.value, "0") == 0 || std::strcmp(arg.value, "1") == 0)) {
+      config.timevars = arg.value[0] == '1';
+    } else if (std::strcmp(arg.key, "disable-version-check") == 0 && !arg.value) {
+      config.version_check = false;
+    } else {
+      error("unrecognized gnumonic plugin option %<-fplugin-arg-%s-%s%>", args->base_name, arg.key);
+      return false;
+    }
+  }
+  if (config.out_dir.empty()) {
+    error("gnumonic plugin requires %<-fplugin-arg-%s-out=DIR%>", args->base_name);
+    return false;
+  }
+  return true;
+}
+
+} // namespace
+
 int plugin_init(plugin_name_args *args, plugin_gcc_version *version)
 {
-  if (!plugin_default_version_check(version, &gcc_version)) {
+  init_ns = now_ns();
+  if (!parse_args(args)) {
+    return 1;
+  }
+  if (config.version_check && !plugin_default_version_check(version, &gcc_version)) {
     error("plugin %qs is built for a different version of GCC", args->base_name);
     return 1;
   }
+  gcc_ver = version;
+
+  // Plugins are initialised before toplev starts the timers. Enable timevars
+  // unless GCC will create (and print) them itself for the user.
+  timer_owned = config.timevars && !(time_report || !quiet_flag || flag_detailed_statistics) && !g_timer;
+  if (timer_owned) {
+    timevar_init();
+    // initialize_plugins() runs plugin_init between timevar_push and
+    // timevar_pop of TV_PLUGIN_INIT. The push was a no-op without a timer, so
+    // balance the pending pop, which would otherwise pop an empty stack.
+    timevar_push(TV_PLUGIN_INIT);
+  }
+
+  register_markers();
+
+  const char *name = args->base_name;
+  register_callback(name, PLUGIN_PASS_EXECUTION, on_pass_execution, nullptr);
+  register_callback(name, PLUGIN_OVERRIDE_GATE, on_override_gate, nullptr);
+  register_callback(name, PLUGIN_START_PARSE_FUNCTION, on_start_parse_function, nullptr);
+  register_callback(name, PLUGIN_FINISH_PARSE_FUNCTION, on_finish_parse_function, nullptr);
+  register_callback(name, PLUGIN_FINISH, on_finish, nullptr);
   return 0;
 }

@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use crate::compiler::{self, GccInstall};
 use crate::embedded;
+use crate::plugin_cache;
 
 pub fn run(extra_compilers: &[PathBuf]) -> anyhow::Result<()> {
     println!("gnumonic {}", env!("CARGO_PKG_VERSION"));
@@ -66,5 +67,17 @@ fn print_install(install: &GccInstall) {
             install.version.split('.').next().unwrap_or("N")
         ),
         None => println!("  plugin   (no plugin directory: GCC built without plugin support?)"),
+    }
+    match plugin_cache::lookup(install) {
+        Ok(Some(plugin)) => println!(
+            "  gnumonic {} [built with {}]",
+            plugin.plugin_path().display(),
+            plugin.meta.built_with.display()
+        ),
+        Ok(None) if install.plugin_headers => {
+            println!("  gnumonic (not built) -> run `gnumonic setup`")
+        }
+        Ok(None) => println!("  gnumonic (cannot be built without plugin headers)"),
+        Err(err) => println!("  gnumonic (error: {err:#})"),
     }
 }

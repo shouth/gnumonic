@@ -4,7 +4,7 @@
 # Build a GCC release from source into an isolated prefix, for developing and
 # testing gnumonic against multiple GCC versions without touching the host.
 #
-# Usage: scripts/build-gcc.sh [--root DIR] [--jobs N] <version>
+# Usage: scripts/build-gcc.sh [--root DIR] [--jobs N] [--keep-build] <version>
 #   e.g. scripts/build-gcc.sh 14.3.0
 #
 # Layout under the root directory (default: $GNUMONIC_TOOLCHAINS_DIR or ./toolchains):
@@ -13,6 +13,9 @@
 #   build/gcc-<ver>/             out-of-tree build directory
 #   gcc-<ver>/                   install prefix (bin/gcc, bin/g++, plugin headers)
 #
+# src/ and build/ are removed after a successful install unless --keep-build is
+# given; the tarball is kept so that rebuilding does not download again.
+#
 # Nothing is installed outside the root directory, and nothing is added to PATH.
 # Remove the root directory to uninstall everything.
 
@@ -20,10 +23,11 @@ set -euo pipefail
 
 root="${GNUMONIC_TOOLCHAINS_DIR:-$PWD/toolchains}"
 jobs="$(nproc)"
+keep_build=0
 mirror="${GNUMONIC_GCC_MIRROR:-https://ftp.gnu.org/gnu/gcc}"
 
 usage() {
-  sed -n '4,8p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '7,8p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -31,6 +35,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --root) root="$2"; shift 2 ;;
     --jobs) jobs="$2"; shift 2 ;;
+    --keep-build) keep_build=1; shift ;;
     -h|--help) usage 0 ;;
     -*) echo "unknown option: $1" >&2; usage 2 ;;
     *) break ;;
@@ -96,5 +101,11 @@ make install-strip
 
 plugin_dir="$("$prefix/bin/g++" -print-file-name=plugin)"
 [[ -f "$plugin_dir/include/gcc-plugin.h" ]] || { echo "plugin headers not found in $plugin_dir" >&2; exit 1; }
+
+if [[ $keep_build -eq 0 ]]; then
+  log "removing source and build directories"
+  cd "$root"
+  rm -rf "$builddir" "$srcdir"
+fi
 
 log "done: $prefix ($("$prefix/bin/gcc" -dumpfullversion))"
