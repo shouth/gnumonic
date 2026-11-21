@@ -392,6 +392,10 @@ fn templates_section(out: &mut String, summary: &Summary, top: usize) {
         &[false, true, true, true, true, false],
         &rows,
     );
+    let _ = writeln!(
+        out,
+        "  * share of the build's wall time, weighting each unit's time by its share"
+    );
 }
 
 fn headers_section(out: &mut String, summary: &Summary, costs: &[Measurement], top: usize) {
