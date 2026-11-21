@@ -225,6 +225,34 @@ fn check_capture(cxx: &Path) {
     assert!(text.contains("Compile time by phase"), "{text}");
     assert!(text.contains("frontend"), "{text}");
 
+    // HTML report; with node available, its totals are checked against the
+    // text report's and every page is rendered.
+    let html = run(gnumonic(&dir.join("cache"))
+        .current_dir(dir)
+        .args(["report", "--html", "--", "session"]));
+    assert!(
+        html.status.success(),
+        "{}",
+        String::from_utf8_lossy(&html.stderr)
+    );
+    let page = dir.join("session/report.html");
+    assert!(page.is_file());
+    if let Some(node) = resolve(Path::new("node")) {
+        fs::write(dir.join("summary.json"), &json.stdout).unwrap();
+        let checked = run(Command::new(node)
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/html/check.mjs"))
+            .arg(&page)
+            .arg(dir.join("summary.json")));
+        assert!(
+            checked.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&checked.stdout),
+            String::from_utf8_lossy(&checked.stderr)
+        );
+    } else {
+        eprintln!("skipping the HTML check: node not installed");
+    }
+
     // CSV export of the packed session.
     let export = run(gnumonic(&dir.join("cache"))
         .current_dir(dir)

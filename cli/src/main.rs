@@ -107,6 +107,9 @@ enum Cmd {
         /// Print only the overview shown after a build.
         #[arg(long, conflicts_with = "json")]
         brief: bool,
+        /// Write an HTML report (default path: <session>/report.html).
+        #[arg(long, value_name = "FILE", num_args = 0..=1, conflicts_with_all = ["json", "brief"])]
+        html: Option<Option<PathBuf>>,
     },
 }
 
@@ -134,7 +137,8 @@ fn main() -> ExitCode {
             top,
             json,
             brief,
-        }) => report_command(session, top, json, brief),
+            html,
+        }) => report_command(session, top, json, brief, html),
         None if cli.build.is_empty() => {
             use clap::CommandFactory;
             Cli::command().print_help().ok();
@@ -165,6 +169,7 @@ fn report_command(
     top: usize,
     json: bool,
     brief: bool,
+    html: Option<Option<PathBuf>>,
 ) -> anyhow::Result<()> {
     let dir = match session {
         Some(dir) => dir,
@@ -172,7 +177,13 @@ fn report_command(
     };
     let (info, records, unreadable) = summary::load(&dir)?;
     let summary = summary::summarize(&info, &records, unreadable);
-    if json {
+    if let Some(path) = html {
+        let path = path.unwrap_or_else(|| dir.join("report.html"));
+        let costs = gnumonic::include_cost::load(&dir);
+        let page = gnumonic::html::render(&info, &records, &summary, &costs)?;
+        gnumonic::html::write(&path, &page)?;
+        println!("{}", path.display());
+    } else if json {
         println!("{}", serde_json::to_string_pretty(&summary)?);
     } else if brief {
         print!("{}", report::render_overview(&summary));

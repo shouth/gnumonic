@@ -26,9 +26,16 @@ project's most included headers costs, by compiling each on its own.
 `gnumonic export --out DIR` writes the data as CSV tables (units, functions,
 includes, passes, timevars) for DuckDB, pandas or SQLite.
 
+`gnumonic report --html [FILE]` writes a single self-contained HTML file
+(default: `report.html` in the session directory) to explore the same data: a
+timeline of the compiler processes, sortable and filterable lists of units,
+functions and templates, headers, phases, passes and timevars, and the details
+of each unit, function, template and header. It needs a browser with
+`DecompressionStream` (any current one) and loads nothing from the network.
+
 The reports show measured data only; they do not judge or advise.
 
-> Status: early development. An HTML report is planned.
+> Status: early development.
 
 Options:
 

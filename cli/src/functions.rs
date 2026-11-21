@@ -183,8 +183,9 @@ pub fn analyze(records: &[Invocation], root: &Path, share_factor: &[f64]) -> Fun
             file_units.entry(file).or_default().insert(unit);
         }
     }
-    // Distinct instances and repeated work come from the per-function totals.
-    for f in &functions {
+    // Distinct instances and repeated work come from the per-function totals
+    // (of functions that were optimized, like the groups themselves).
+    for f in functions.iter().filter(|f| f.passes_ns > 0) {
         if let Some(t) = templates.get_mut(&group_key(&f.name).0) {
             t.instances += 1;
             t.repeated_ns += f.repeated_ns;

@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// The data embedded in the HTML report.
+//
+// The CLI does everything that depends on GCC's details or on all units at
+// once: path normalization, phases, function identity and template keys,
+// shares, unit labels. Those results become columns next to the raw rows.
+// The page itself only groups and sums rows by these keys, sorts and filters,
+// so that its numbers are defined exactly as in the text reports.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use serde::Serialize;
+
+use crate::causes::display_path;
+use crate::functions::{group_key, identity};
+use crate::include_cost::Measurement;
+use crate::invocation::{Invocation, Phase};
+use crate::summary::{BuildStats, SessionExit, SessionInfo, Summary, UnmeasuredCompiler};
+
+pub const VIEW_SCHEMA: &str = "gnumonic.view/1";
+
+type Sid = i64;
+
+#[derive(Serialize)]
+pub struct View<'a> {
+    schema: &'static str,
+    strings: Vec<String>,
+    build: BuildView<'a>,
+    /// Phase names, in the order of `units.phases` rows.
+    phases: Vec<&'static str>,
+    units: UnitColumns,
+    functions: FunctionColumns,
+    passes: PassColumns,
+    includes: IncludeColumns,
+    /// Size of included files, by display path.
+    header_bytes: Vec<(Sid, u64)>,
+    timevars: TimevarColumns,
+    include_costs: &'a [Measurement],
+}
+
+#[derive(Serialize)]
+struct BuildView<'a> {
+    command: &'a [String],
+    exit: &'a Option<SessionExit>,
+    project_root: String,
+    ccache: bool,
+    timevar_units: usize,
+    unmeasured: &'a [UnmeasuredCompiler],
+    #[serde(flatten)]
+    stats: &'a BuildStats,
+}
+
+/// One entry per unit, in record order; `unit` columns elsewhere index these.
+#[derive(Serialize, Default)]
+struct UnitColumns {
+    source: Vec<Sid>,
+    variant: Vec<Sid>,
+    frontend: Vec<Sid>,
+    /// Relative to the start of the build.
+    start_ns: Vec<u64>,
+    end_ns: Vec<u64>,
+    cpu_ns: Vec<u64>,
+    peak_rss_bytes: Vec<u64>,
+    gc_ns: Vec<u64>,
+    /// Share of the build's wall time (each instant divided among the
+    /// compilers running then).
+    share_ns: Vec<u64>,
+    errors: Vec<bool>,
+    argv: Vec<Vec<Sid>>,
+    /// phases[p][u]: time of phase p in unit u.
+    phases: Vec<Vec<u64>>,
+}
+
+/// Functions with optimization time.
+#[derive(Serialize, Default)]
+struct FunctionColumns {
+    unit: Vec<u32>,
+    name: Vec<Sid>,
+    /// The same function across units.
+    key: Vec<Sid>,
+    /// Template (arguments collapsed) or function name.
+    group: Vec<Sid>,
+    is_template: Vec<bool>,
+    file: Vec<Sid>,
+    line: Vec<i64>,
+    passes_ns: Vec<u64>,
+}
+
+#[derive(Serialize, Default)]
+struct PassColumns {
+    unit: Vec<u32>,
+    name: Vec<Sid>,
+    kind: Vec<Sid>,
+    count: Vec<u64>,
+    self_ns: Vec<u64>,
+}
+
+#[derive(Serialize, Default)]
+struct IncludeColumns {
+    unit: Vec<u32>,
+    file: Vec<Sid>,
+    /// Parent node index within the unit, -1 for the main file.
+    parent: Vec<i64>,
+    preprocess_ns: Vec<u64>,
+    /// Included by the unit's source or by a header of the project.
+    from_project: Vec<bool>,
+}
+
+/// Top-level timevars and their children (parent = the parent's name).
+#[derive(Serialize, Default)]
+struct TimevarColumns {
+    unit: Vec<u32>,
+    name: Vec<Sid>,
+    parent: Vec<Sid>,
+    wall_ns: Vec<u64>,
+}
+
+#[derive(Default)]
+struct Strings {
+    table: Vec<String>,
+    index: HashMap<String, Sid>,
+}
+
+impl Strings {
+    fn id(&mut self, s: &str) -> Sid {
+        if let Some(&id) = self.index.get(s) {
+            return id;
+        }
+        let id = self.table.len() as Sid;
+        self.table.push(s.to_owned());
+        self.index.insert(s.to_owned(), id);
+        id
+    }
+}
+
+pub fn build<'a>(
+    session: &SessionInfo,
+    records: &[Invocation],
+    summary: &'a Summary,
+    include_costs: &'a [Measurement],
+) -> View<'a> {
+    let root = summary.project_root.as_path();
+    let mut strings = Strings::default();
+    let origin = session.start_ns;
+
+    let mut units = UnitColumns {
+        phases: vec![Vec::new(); Phase::ALL.len()],
+        ..Default::default()
+    };
+    let mut by_index: Vec<Option<&crate::summary::UnitStats>> = vec![None; records.len()];
+    for u in &summary.units {
+        if let Some(slot) = by_index.get_mut(u.index) {
+            *slot = Some(u);
+        }
+    }
+    for (i, r) in records.iter().enumerate() {
+        let stats = by_index[i];
+        units
+            .source
+            .push(strings.id(stats.map_or("?", |s| s.source.as_str())));
+        units.variant.push(
+            stats
+                .and_then(|s| s.variant.as_deref())
+                .map_or(-1, |v| strings.id(v)),
+        );
+        units
+            .frontend
+            .push(strings.id(r.gcc.frontend.as_deref().unwrap_or("")));
+        units.start_ns.push(r.time.start_ns.saturating_sub(origin));
+        units.end_ns.push(r.time.end_ns.saturating_sub(origin));
+        units.cpu_ns.push(r.time.user_ns + r.time.sys_ns);
+        units.peak_rss_bytes.push(r.memory.peak_rss_bytes);
+        units.gc_ns.push(r.gc.wall_ns);
+        units.share_ns.push(stats.map_or(0, |s| s.attributed_ns));
+        units.errors.push(r.status.errors);
+        units
+            .argv
+            .push(r.process.argv.iter().map(|a| strings.id(a)).collect());
+        for (p, (_, ns)) in r.phases().into_iter().enumerate() {
+            units.phases[p].push(ns);
+        }
+    }
+
+    let mut functions = FunctionColumns::default();
+    let mut passes = PassColumns::default();
+    let mut includes = IncludeColumns::default();
+    let mut header_bytes: HashMap<Sid, u64> = HashMap::new();
+    let mut timevars = TimevarColumns::default();
+    for (u, r) in records.iter().enumerate() {
+        let unit = u as u32;
+        let display = |path: &str| display_path(&r.process.cwd, path, root);
+
+        for f in r.functions.iter().filter(|f| f.passes_ns > 0) {
+            let file = f.file.map(display);
+            let (group, is_template) = group_key(crate::functions::strip_clone_suffix(f.name));
+            functions.unit.push(unit);
+            functions.name.push(strings.id(f.name));
+            functions
+                .key
+                .push(strings.id(&identity(&f, file.as_deref())));
+            functions.group.push(strings.id(&group));
+            functions.is_template.push(is_template);
+            functions
+                .file
+                .push(file.as_deref().map_or(-1, |p| strings.id(p)));
+            functions.line.push(f.line);
+            functions.passes_ns.push(f.passes_ns);
+        }
+
+        for p in &r.passes {
+            passes.unit.push(unit);
+            passes.name.push(strings.id(&p.name));
+            passes.kind.push(strings.id(&p.kind));
+            passes.count.push(p.count);
+            passes.self_ns.push(p.self_ns);
+        }
+
+        if let Some(inc) = &r.includes {
+            let paths: Vec<String> = inc.files.iter().map(|f| display(&f.path)).collect();
+            let in_project: Vec<bool> = paths.iter().map(|p| !Path::new(p).is_absolute()).collect();
+            for &(file, parent, ns) in &inc.nodes {
+                let Some(path) = paths.get(file) else {
+                    continue;
+                };
+                let from_project = parent < 0
+                    || inc
+                        .nodes
+                        .get(parent as usize)
+                        .is_some_and(|p| in_project.get(p.0).copied().unwrap_or(false));
+                let sid = strings.id(path);
+                if let Some(b) = inc.files[file].bytes {
+                    header_bytes.insert(sid, b);
+                }
+                includes.unit.push(unit);
+                includes.file.push(sid);
+                includes.parent.push(parent);
+                includes.preprocess_ns.push(ns);
+                includes.from_project.push(from_project);
+            }
+        }
+
+        for t in r.timevars().unwrap_or_default() {
+            let parent = strings.id(&t.name);
+            timevars.unit.push(unit);
+            timevars.name.push(parent);
+            timevars.parent.push(-1);
+            timevars.wall_ns.push(t.wall_ns);
+            for c in &t.children {
+                timevars.unit.push(unit);
+                timevars.name.push(strings.id(&c.name));
+                timevars.parent.push(parent);
+                timevars.wall_ns.push(c.wall_ns);
+            }
+        }
+    }
+    let mut header_bytes: Vec<(Sid, u64)> = header_bytes.into_iter().collect();
+    header_bytes.sort();
+
+    View {
+        schema: VIEW_SCHEMA,
+        strings: strings.table,
+        build: BuildView {
+            command: &summary.command,
+            exit: &summary.exit,
+            project_root: root.display().to_string(),
+            ccache: summary.ccache,
+            timevar_units: summary.timevar_units,
+            unmeasured: &summary.unmeasured_compilers,
+            stats: &summary.build,
+        },
+        phases: Phase::ALL.iter().map(|p| p.name()).collect(),
+        units,
+        functions,
+        passes,
+        includes,
+        header_bytes,
+        timevars,
+        include_costs,
+    }
+}
