@@ -106,6 +106,8 @@ pub struct BuildStats {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct UnitStats {
+    /// Index of the unit's record in the session.
+    pub index: usize,
     /// Main input, relative to the project root when possible.
     pub source: String,
     /// When the same source is compiled more than once (e.g. for several
@@ -216,6 +218,7 @@ pub fn summarize(
                 .filter(|p| p.self_ns > 0)
                 .map(|p| (p.name.clone(), p.self_ns));
             UnitStats {
+                index: i,
                 source: source_name(r, cwd),
                 variant: None,
                 frontend: r.gcc.frontend.clone().unwrap_or_default(),

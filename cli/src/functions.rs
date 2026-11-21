@@ -225,14 +225,14 @@ pub fn analyze(records: &[Invocation], root: &Path, share_factor: &[f64]) -> Fun
     }
 }
 
-fn group_key(name: &str) -> (String, bool) {
+pub(crate) fn group_key(name: &str) -> (String, bool) {
     match template_key(name) {
         Some(key) => (key, true),
         None => (name.to_owned(), false),
     }
 }
 
-fn repeated(total: u64, units: usize) -> u64 {
+pub(crate) fn repeated(total: u64, units: usize) -> u64 {
     if units <= 1 {
         0
     } else {
@@ -242,7 +242,7 @@ fn repeated(total: u64, units: usize) -> u64 {
 
 /// The same function in different units. Functions with internal linkage are
 /// distinct per definition site even when their mangled names are equal.
-fn identity(f: &Function, file: Option<&str>) -> String {
+pub(crate) fn identity(f: &Function, file: Option<&str>) -> String {
     let base = match f.asm_name {
         Some(asm) => strip_clone_suffix(asm),
         None => strip_clone_suffix(f.name),
@@ -256,7 +256,7 @@ fn identity(f: &Function, file: Option<&str>) -> String {
 
 /// GCC names clones "<name>.isra.0", "<name>.constprop.1", "<name>.part.0",
 /// "<name>.cold"; mangled names never contain '.'.
-fn strip_clone_suffix(name: &str) -> &str {
+pub(crate) fn strip_clone_suffix(name: &str) -> &str {
     name.split_once('.').map_or(name, |(base, _)| base)
 }
 
