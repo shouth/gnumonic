@@ -106,8 +106,11 @@ pub struct BuildStats {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct UnitStats {
-    /// Main input, relative to the build's directory when possible.
+    /// Main input, relative to the project root when possible.
     pub source: String,
+    /// When the same source is compiled more than once (e.g. for several
+    /// language standards), the arguments that distinguish this compile.
+    pub variant: Option<String>,
     pub frontend: String,
     pub wall_ns: u64,
     pub cpu_ns: u64,
@@ -208,6 +211,7 @@ pub fn summarize(
                 .map(|p| (p.name.clone(), p.self_ns));
             UnitStats {
                 source: source_name(r, cwd),
+                variant: None,
                 frontend: r.gcc.frontend.clone().unwrap_or_default(),
                 wall_ns: r.time.wall_ns(),
                 cpu_ns: r.time.user_ns + r.time.sys_ns,
@@ -226,6 +230,7 @@ pub fn summarize(
             }
         })
         .collect();
+    label_variants(&mut units, records);
     units.sort_by_key(|u| std::cmp::Reverse(u.wall_ns));
 
     let mut phase_totals: HashMap<Phase, u64> = HashMap::new();
@@ -334,6 +339,59 @@ pub fn summarize(
         ccache: session.ccache,
         unreadable_records: unreadable,
     }
+}
+
+/// For sources compiled more than once, the options that are not shared by
+/// all of their compiles become each compile's variant label.
+fn label_variants(units: &mut [UnitStats], records: &[Invocation]) {
+    let mut by_source: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, u) in units.iter().enumerate() {
+        by_source.entry(u.source.clone()).or_default().push(i);
+    }
+    for indices in by_source.values().filter(|v| v.len() > 1) {
+        let options: Vec<Vec<String>> = indices
+            .iter()
+            .map(|&i| compile_options(&records[i]))
+            .collect();
+        for (k, &i) in indices.iter().enumerate() {
+            let distinct: Vec<&str> = options[k]
+                .iter()
+                .filter(|o| !options.iter().all(|other| other.contains(o)))
+                .map(String::as_str)
+                .collect();
+            if !distinct.is_empty() {
+                units[i].variant = Some(distinct.join(" "));
+            }
+        }
+    }
+}
+
+/// The options of a compiler command that describe the compile, without
+/// per-file paths (outputs, dump and dependency files, plugins).
+fn compile_options(r: &Invocation) -> Vec<String> {
+    const WITH_VALUE: &[&str] = &[
+        "-o",
+        "-MD",
+        "-MMD",
+        "-MF",
+        "-MT",
+        "-MQ",
+        "-dumpdir",
+        "-dumpbase",
+        "-dumpbase-ext",
+        "-auxbase",
+        "-auxbase-strip",
+    ];
+    let mut out = Vec::new();
+    let mut args = r.process.argv.iter().skip(1);
+    while let Some(a) = args.next() {
+        if WITH_VALUE.contains(&a.as_str()) {
+            args.next();
+        } else if a.starts_with('-') && !a.starts_with("-fplugin") {
+            out.push(a.clone());
+        }
+    }
+    out
 }
 
 /// The deepest directory that contains every unit's main input, so that a

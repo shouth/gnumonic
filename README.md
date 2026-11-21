@@ -13,11 +13,16 @@ writes one record per process into a session directory
 (`.gnumonic/<timestamp>-<pid>/` by default). The build itself runs unchanged:
 same output, environment, signals and exit status.
 
-After the build, a report on stderr shows the slowest translation units (with
-their estimated share of the build's wall time, accounting for parallel
-compiles), compile time by phase, GCC's timevars where available, the hottest
-optimization passes and the most expensive functions. `gnumonic report` shows
-it again (`--json` for the machine-readable summary).
+After the build, an overview on stderr shows the build as a whole, the slowest
+translation units (with their share of the build's wall time, accounting for
+parallel compiles) and the functions optimized again and again in several
+units. `gnumonic report` shows every section: compile time by phase, GCC's
+timevars where available, optimization passes, functions, templates and
+included headers (`--brief` for the overview, `--json` for the complete
+machine-readable summary). `gnumonic headers` measures what including the
+project's most included headers costs, by compiling each on its own.
+
+The reports show measured data only; they do not judge or advise.
 
 > Status: early development. An HTML report is planned.
 

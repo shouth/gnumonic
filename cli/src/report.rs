@@ -1,23 +1,68 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Text report of a session summary: what made the build slow, at a glance.
+// Text reports of a session summary.
+//
+// The reports show measured data at two levels of detail and make no
+// judgements: no thresholds pick what to show and no advice is given, since
+// rules written for the projects we imagine would mislead on others. Rows are
+// ordered by value, and every number says what was measured.
+//
+//   overview  printed after the build: the build as a whole and the top few
+//             units and repeated functions
+//   details   `gnumonic report`: every section, N rows each
 
 use std::fmt::Write;
 
-use crate::summary::{SessionExit, Summary};
+use crate::include_cost::Measurement;
+use crate::summary::{SessionExit, Summary, UnitStats};
 
 pub struct Options {
     /// Rows per section.
     pub top: usize,
-    /// Include the experimental shared-causes sections.
-    pub causes: bool,
+    /// Results of `gnumonic headers`, shown next to the included headers.
+    pub include_costs: Vec<Measurement>,
 }
 
-pub fn render(summary: &Summary, options: &Options) -> String {
+/// The overview printed after a build.
+pub fn render_overview(summary: &Summary) -> String {
     let mut out = String::new();
-    let b = &summary.build;
-    let top = options.top.max(1);
+    build_section(&mut out, summary);
+    if summary.build.compiler_runs == 0 {
+        notes(&mut out, summary);
+        return out;
+    }
+    units_section(&mut out, summary, 5);
+    repeated_section(&mut out, summary, 3);
+    notes(&mut out, summary);
+    out
+}
 
+/// Every section, `options.top` rows each.
+pub fn render_details(summary: &Summary, options: &Options) -> String {
+    let mut out = String::new();
+    let top = options.top.max(1);
+    build_section(&mut out, summary);
+    if summary.build.compiler_runs == 0 {
+        notes(&mut out, summary);
+        return out;
+    }
+    units_section(&mut out, summary, top);
+    phases_section(&mut out, summary);
+    timevars_section(&mut out, summary, top);
+    passes_section(&mut out, summary, top);
+    functions_section(&mut out, summary, top);
+    repeated_section(&mut out, summary, top);
+    templates_section(&mut out, summary, top);
+    headers_section(&mut out, summary, &options.include_costs, top);
+    notes(&mut out, summary);
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Sections
+
+fn build_section(out: &mut String, summary: &Summary) {
+    let b = &summary.build;
     let exit = match &summary.exit {
         Some(SessionExit::Code(0)) => "succeeded".to_owned(),
         Some(SessionExit::Code(code)) => format!("failed with exit code {code}"),
@@ -26,7 +71,7 @@ pub fn render(summary: &Summary, options: &Options) -> String {
     };
     let _ = writeln!(
         out,
-        "Build {exit} in {}; {} compiler run{}{} on {} CPU{}",
+        "Build {exit} in {}: {} compiler run{}{} on {} CPU{}",
         duration(b.wall_ns),
         b.compiler_runs,
         plural(b.compiler_runs),
@@ -38,84 +83,134 @@ pub fn render(summary: &Summary, options: &Options) -> String {
         b.cpus,
         plural(b.cpus),
     );
-
     if b.compiler_runs == 0 {
-        let _ = writeln!(
-            out,
-            "\nNo compiler runs were recorded. The build may have had nothing to compile, may use \
-             a GCC that gnumonic did not find (pass --compiler PATH), or may not pass the \
-             environment on to the compiler."
-        );
-        unmeasured(&mut out, summary);
-        return out;
+        let _ = writeln!(out, "  no compiler runs were recorded");
+        return;
     }
 
-    let _ = writeln!(
-        out,
-        "  compilers: {} in total ({} CPU); {:.1} running on average while compiling (max {})",
-        duration(b.compiler_wall_ns),
-        duration(b.compiler_cpu_ns),
-        b.average_parallelism,
-        b.max_parallelism,
-    );
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    rows.push(vec![
+        "compilers running".into(),
+        format!(
+            "{} of the build, {:.1} at once on average (max {})",
+            percent(b.compiler_busy_ns, b.wall_ns),
+            b.average_parallelism,
+            b.max_parallelism
+        ),
+    ]);
+    if let Some(u) = summary.units.first() {
+        rows.push(vec![
+            "longest unit".into(),
+            format!(
+                "{}, {} ({} of the build)",
+                unit_name(u),
+                duration(u.wall_ns),
+                percent(u.wall_ns, b.wall_ns)
+            ),
+        ]);
+    }
+    let phase = |names: &[&str]| -> u64 {
+        summary
+            .phases
+            .iter()
+            .filter(|p| names.contains(&p.name.as_str()))
+            .map(|p| p.ns)
+            .sum()
+    };
+    let frontend = phase(&["frontend"]);
+    let backend = phase(&["lowering", "ipa", "late_ipa", "optimize_codegen"]);
+    let other = b.compiler_wall_ns.saturating_sub(frontend + backend);
+    rows.push(vec![
+        "compile time".into(),
+        format!(
+            "{} in total ({} CPU): front end {}, optimization and code generation {}, other {}",
+            duration(b.compiler_wall_ns),
+            duration(b.compiler_cpu_ns),
+            percent(frontend, b.compiler_wall_ns),
+            percent(backend, b.compiler_wall_ns),
+            percent(other, b.compiler_wall_ns)
+        ),
+    ]);
+    let repeated: u64 = summary
+        .functions
+        .functions
+        .iter()
+        .map(|f| f.repeated_ns)
+        .sum();
+    rows.push(vec![
+        "repeated".into(),
+        format!(
+            "{} ({} of compile time) optimizes functions that another unit also optimizes",
+            duration(repeated),
+            percent(repeated, b.compiler_wall_ns)
+        ),
+    ]);
     if b.gc_ns > 0 {
-        let _ = writeln!(
-            out,
-            "  garbage collection: {} ({} of compiler time; not counted in passes)",
-            duration(b.gc_ns),
-            percent(b.gc_ns, b.compiler_wall_ns),
-        );
+        rows.push(vec![
+            "garbage collection".into(),
+            format!(
+                "{} ({} of compile time)",
+                duration(b.gc_ns),
+                percent(b.gc_ns, b.compiler_wall_ns)
+            ),
+        ]);
     }
-    let _ = writeln!(
-        out,
-        "  memory: up to {} per compiler, up to {} at once (sum of concurrent peaks)",
-        bytes(b.max_peak_rss_bytes),
-        bytes(b.max_concurrent_rss_bytes),
-    );
+    rows.push(vec![
+        "memory".into(),
+        format!(
+            "up to {} per compiler, up to {} at once (sum of concurrent peaks)",
+            bytes(b.max_peak_rss_bytes),
+            bytes(b.max_concurrent_rss_bytes)
+        ),
+    ]);
+    plain_rows(out, &rows);
+}
 
-    // Translation units.
-    let _ = writeln!(out, "\nSlowest translation units");
+fn units_section(out: &mut String, summary: &Summary, top: usize) {
+    let b = &summary.build;
+    let _ = writeln!(out, "\nSlowest units");
     let rows: Vec<Vec<String>> = summary
         .units
         .iter()
         .take(top)
         .map(|u| {
-            let frontend = u
-                .phases
-                .iter()
-                .find(|(p, _)| p == "frontend")
-                .map_or(0, |(_, ns)| *ns);
+            let phase = |name: &str| {
+                u.phases
+                    .iter()
+                    .find(|(p, _)| p == name)
+                    .map_or(0, |(_, ns)| *ns)
+            };
             vec![
-                format!("{}{}", u.source, if u.errors { " (errors)" } else { "" }),
+                format!(
+                    "{}{}",
+                    unit_name(u),
+                    if u.errors { " (errors)" } else { "" }
+                ),
                 duration(u.wall_ns),
                 percent(u.attributed_ns, b.wall_ns),
-                percent(frontend, u.wall_ns),
+                percent(phase("frontend"), u.wall_ns),
                 bytes(u.peak_rss_bytes),
-                u.top_pass
-                    .as_ref()
-                    .map(|(name, ns)| format!("{name} {}", duration(*ns)))
-                    .unwrap_or_default(),
             ]
         })
         .collect();
     table(
-        &mut out,
-        &["unit", "wall", "share*", "frontend", "peak RSS", "top pass"],
-        &[false, true, true, true, true, false],
+        out,
+        &["unit", "wall", "share*", "front end", "peak RSS"],
+        &[false, true, true, true, true],
         &rows,
     );
     let _ = writeln!(
         out,
-        "  * estimated share of the build's wall time: each instant is divided among the \
-         compilers running then"
+        "  * share of the build's wall time: each instant divided among the compilers running then"
     );
+}
 
-    // Phases.
+fn phases_section(out: &mut String, summary: &Summary) {
+    let b = &summary.build;
     let _ = writeln!(out, "\nCompile time by phase (all units)");
     let rows: Vec<Vec<String>> = summary
         .phases
         .iter()
-        .filter(|p| p.ns * 100 >= b.compiler_wall_ns.max(1))
         .map(|p| {
             vec![
                 p.name.clone(),
@@ -126,47 +221,50 @@ pub fn render(summary: &Summary, options: &Options) -> String {
         })
         .collect();
     table(
-        &mut out,
+        out,
         &["phase", "share", "time", ""],
         &[false, true, true, false],
         &rows,
     );
+}
 
-    // GCC timevars.
-    if summary.timevar_units > 0 {
+fn timevars_section(out: &mut String, summary: &Summary, top: usize) {
+    let b = &summary.build;
+    if summary.timevar_units == 0 {
         let _ = writeln!(
             out,
-            "\nGCC timevars ({} of {} units; categories overlap)",
-            summary.timevar_units, b.compiler_runs
+            "\nGCC timevars: not collected (by default only with GCC 15 and later; see --timevars)"
         );
-        let rows: Vec<Vec<String>> = summary
-            .timevars
-            .iter()
-            .take(top)
-            .map(|t| {
-                vec![
-                    t.name.trim_start_matches('|').to_owned(),
-                    percent(t.wall_ns, b.compiler_wall_ns),
-                    duration(t.wall_ns),
-                ]
-            })
-            .collect();
-        table(
-            &mut out,
-            &["timevar", "share", "time"],
-            &[false, true, true],
-            &rows,
-        );
-    } else if b.compiler_runs > 0 {
-        let _ = writeln!(
-            out,
-            "\n(GCC timevars were not collected; they are on by default from GCC 15, or use \
-             --timevars=on at roughly twice the compile time with older GCC)"
-        );
+        return;
     }
+    let _ = writeln!(
+        out,
+        "\nGCC timevars ({} of {} units; categories overlap)",
+        summary.timevar_units, b.compiler_runs
+    );
+    let rows: Vec<Vec<String>> = summary
+        .timevars
+        .iter()
+        .take(top)
+        .map(|t| {
+            vec![
+                t.name.trim_start_matches('|').to_owned(),
+                percent(t.wall_ns, b.compiler_wall_ns),
+                duration(t.wall_ns),
+            ]
+        })
+        .collect();
+    table(
+        out,
+        &["timevar", "share", "time"],
+        &[false, true, true],
+        &rows,
+    );
+}
 
-    // Passes.
-    let _ = writeln!(out, "\nHottest optimization passes (self time, all units)");
+fn passes_section(out: &mut String, summary: &Summary, top: usize) {
+    let b = &summary.build;
+    let _ = writeln!(out, "\nOptimization passes (self time, all units)");
     let rows: Vec<Vec<String>> = summary
         .passes
         .iter()
@@ -176,124 +274,108 @@ pub fn render(summary: &Summary, options: &Options) -> String {
                 p.name.clone(),
                 percent(p.self_ns, b.compiler_wall_ns),
                 duration(p.self_ns),
-                format!("{} unit{}", p.units, plural(p.units)),
+                p.units.to_string(),
             ]
         })
         .collect();
     table(
-        &mut out,
-        &["pass", "share", "time", "in"],
+        out,
+        &["pass", "share", "time", "units"],
+        &[false, true, true, true],
+        &rows,
+    );
+}
+
+fn functions_section(out: &mut String, summary: &Summary, top: usize) {
+    let _ = writeln!(out, "\nFunctions (optimization pass time, all units)");
+    let rows: Vec<Vec<String>> = summary
+        .functions
+        .functions
+        .iter()
+        .take(top)
+        .map(|f| {
+            vec![
+                abbreviate_templates(&f.name, MAX_NAME),
+                duration(f.passes_ns),
+                f.units.to_string(),
+                short_location(&f.location).to_owned(),
+            ]
+        })
+        .collect();
+    table(
+        out,
+        &["function", "time", "units", "defined at"],
         &[false, true, true, false],
         &rows,
     );
-
-    // Functions.
-    let fs = &summary.functions;
-    if !fs.functions.is_empty() {
-        let _ = writeln!(
-            out,
-            "\nMost expensive functions (optimization pass time, all units)"
-        );
-        let rows: Vec<Vec<String>> = fs
-            .functions
-            .iter()
-            .take(top)
-            .map(|f| {
-                vec![
-                    abbreviate_templates(&f.name, MAX_NAME),
-                    duration(f.passes_ns),
-                    f.units.to_string(),
-                    short_location(&f.location).to_owned(),
-                ]
-            })
-            .collect();
-        table(
-            &mut out,
-            &["function", "time", "units", "defined at"],
-            &[false, true, true, false],
-            &rows,
-        );
-    }
-
-    // Repeated compilation of the same functions.
-    let mut repeated: Vec<_> = fs.groups.iter().filter(|g| g.repeated_ns > 0).collect();
-    repeated.sort_by_key(|t| std::cmp::Reverse(t.repeated_ns));
-    let repeated_total: u64 = fs.functions.iter().map(|f| f.repeated_ns).sum();
-    if repeated_total > 0 {
-        let _ = writeln!(
-            out,
-            "\nCompiled again and again: {} of optimization time ({}) repeats work done in another unit",
-            duration(repeated_total),
-            percent(repeated_total, b.compiler_wall_ns),
-        );
-        let rows: Vec<Vec<String>> = repeated
-            .iter()
-            .take(top)
-            .map(|t| {
-                vec![
-                    abbreviate_templates(&t.name, MAX_NAME),
-                    duration(t.repeated_ns),
-                    t.units.to_string(),
-                    t.instances.to_string(),
-                    short_location(&t.file).to_owned(),
-                ]
-            })
-            .collect();
-        table(
-            &mut out,
-            &[
-                "function or template",
-                "repeated",
-                "units",
-                "instances",
-                "defined in",
-            ],
-            &[false, true, true, true, false],
-            &rows,
-        );
-        let _ = writeln!(
-            out,
-            "  inline functions and template instances are compiled by every unit using them; \
-             explicit instantiation (extern template) or moving definitions out of headers \
-             compiles them once"
-        );
-    }
-
-    if options.causes {
-        render_causes(&mut out, summary, top);
-    }
-
-    unmeasured(&mut out, summary);
-    if !summary.unreadable_records.is_empty() {
-        let _ = writeln!(
-            out,
-            "\n{} record(s) could not be read (compiler crashed or was killed?)",
-            summary.unreadable_records.len()
-        );
-    }
-    out
 }
 
-fn render_causes(out: &mut String, summary: &Summary, top: usize) {
-    let fs = &summary.functions;
+fn repeated_section(out: &mut String, summary: &Summary, top: usize) {
+    let mut groups: Vec<_> = summary
+        .functions
+        .groups
+        .iter()
+        .filter(|g| g.repeated_ns > 0)
+        .collect();
+    if groups.is_empty() {
+        return;
+    }
+    groups.sort_by_key(|g| std::cmp::Reverse(g.repeated_ns));
+    let _ = writeln!(
+        out,
+        "\nOptimized in several units (repeated* optimization time)"
+    );
+    let rows: Vec<Vec<String>> = groups
+        .iter()
+        .take(top)
+        .map(|g| {
+            vec![
+                abbreviate_templates(&g.name, MAX_NAME),
+                duration(g.repeated_ns),
+                g.units.to_string(),
+                g.instances.to_string(),
+                short_location(&g.file).to_owned(),
+            ]
+        })
+        .collect();
+    table(
+        out,
+        &[
+            "function or template",
+            "repeated*",
+            "units",
+            "instances",
+            "defined in",
+        ],
+        &[false, true, true, true, false],
+        &rows,
+    );
+    let _ = writeln!(
+        out,
+        "  * total minus the time of optimizing each function once"
+    );
+}
+
+fn templates_section(out: &mut String, summary: &Summary, top: usize) {
     let b = &summary.build;
     let _ = writeln!(
         out,
-        "\n=== Experimental ===\n\nTemplates by optimization time of their instances (all units)"
+        "\nTemplates (optimization pass time of their instances, all units)"
     );
-    let rows: Vec<Vec<String>> = fs
+    let rows: Vec<Vec<String>> = summary
+        .functions
         .groups
         .iter()
         .filter(|g| g.is_template)
         .take(top)
-        .map(|t| {
+        .map(|g| {
             vec![
-                abbreviate_templates(&t.name, MAX_NAME),
-                duration(t.passes_ns),
-                percent(t.impact_ns, b.wall_ns),
-                t.units.to_string(),
-                t.instances.to_string(),
-                short_location(&t.file).to_owned(),
+                abbreviate_templates(&g.name, MAX_NAME),
+                duration(g.passes_ns),
+                percent(g.impact_ns, b.wall_ns),
+                g.units.to_string(),
+                g.instances.to_string(),
+                short_location(&g.file).to_owned(),
             ]
         })
         .collect();
@@ -302,7 +384,7 @@ fn render_causes(out: &mut String, summary: &Summary, top: usize) {
         &[
             "template",
             "time",
-            "impact*",
+            "share*",
             "units",
             "instances",
             "defined in",
@@ -310,12 +392,14 @@ fn render_causes(out: &mut String, summary: &Summary, top: usize) {
         &[false, true, true, true, true, false],
         &rows,
     );
-    let _ = writeln!(out, "  * share of the build's wall time");
+}
 
+fn headers_section(out: &mut String, summary: &Summary, costs: &[Measurement], top: usize) {
     let _ = writeln!(
         out,
-        "\nMost included headers (preprocessing time; run `gnumonic headers` to measure their cost)"
+        "\nHeaders included by the project (preprocessing time, all units)"
     );
+    let cost = |path: &str| costs.iter().find(|m| m.header == path);
     let rows: Vec<Vec<String>> = summary
         .causes
         .includes
@@ -323,36 +407,50 @@ fn render_causes(out: &mut String, summary: &Summary, top: usize) {
         .filter(|h| h.included_by_project)
         .take(top)
         .map(|h| {
+            let alone = match cost(&h.path) {
+                Some(Measurement {
+                    standalone_ns: Some(ns),
+                    ..
+                }) => duration(*ns),
+                Some(_) => "n/a".to_owned(),
+                None => String::new(),
+            };
             vec![
                 h.path.clone(),
                 h.units_including.to_string(),
                 duration(h.preprocess_ns),
+                alone,
                 h.bytes.map(bytes_short).unwrap_or_default(),
             ]
         })
         .collect();
     table(
         out,
-        &["header", "units", "preprocessing", "size"],
-        &[false, true, true, true],
+        &["header", "units", "preprocessing", "alone*", "size"],
+        &[false, true, true, true, true],
         &rows,
+    );
+    let _ = writeln!(
+        out,
+        "  * compile time of the header on its own, measured by `gnumonic headers`{}",
+        if costs.is_empty() { " (not run)" } else { "" }
     );
 }
 
-fn bytes_short(n: u64) -> String {
-    if n >= 1024 * 1024 {
-        format!("{:.1} MiB", n as f64 / (1024.0 * 1024.0))
-    } else {
-        format!("{} KiB", n.div_ceil(1024))
+fn notes(out: &mut String, summary: &Summary) {
+    if summary.build.compiler_runs == 0 {
+        let _ = writeln!(
+            out,
+            "\nNo compiler runs were recorded: the build may have had nothing to compile, may use \
+             a GCC that gnumonic did not find (--compiler PATH), or may not pass the environment \
+             on to the compiler."
+        );
     }
-}
-
-fn unmeasured(out: &mut String, summary: &Summary) {
     if summary.ccache {
         let _ = writeln!(
             out,
-            "\nccache is in use: units served from its cache were not compiled and are not in \
-             this report (CCACHE_DISABLE=1 measures every unit)"
+            "\nccache is in use: units served from its cache were not compiled and are not \
+             included (CCACHE_DISABLE=1 compiles every unit)"
         );
     }
     for u in &summary.unmeasured_compilers {
@@ -361,6 +459,23 @@ fn unmeasured(out: &mut String, summary: &Summary) {
             "\nNot measured: GCC {} ({}): {}",
             u.version, u.target, u.reason
         );
+    }
+    if !summary.unreadable_records.is_empty() {
+        let _ = writeln!(
+            out,
+            "\n{} record(s) could not be read (compiler crashed or was killed?)",
+            summary.unreadable_records.len()
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Formatting
+
+fn unit_name(u: &UnitStats) -> String {
+    match &u.variant {
+        Some(variant) => format!("{} [{variant}]", u.source),
+        None => u.source.clone(),
     }
 }
 
@@ -420,8 +535,16 @@ fn abbreviate_templates(name: &str, max: usize) -> String {
     format!("{head}...")
 }
 
+/// Label/value rows without a header.
+fn plain_rows(out: &mut String, rows: &[Vec<String>]) {
+    let width = rows.iter().map(|r| r[0].chars().count()).max().unwrap_or(0);
+    for r in rows {
+        let _ = writeln!(out, "  {:<width$}  {}", r[0], r[1]);
+    }
+}
+
 fn table(out: &mut String, header: &[&str], right: &[bool], rows: &[Vec<String>]) {
-    const MAX_FIRST: usize = MAX_NAME;
+    const MAX_FIRST: usize = 56;
     let mut widths: Vec<usize> = header.iter().map(|h| h.chars().count()).collect();
     let rows: Vec<Vec<String>> = rows
         .iter()
@@ -496,6 +619,14 @@ pub fn bytes(n: u64) -> String {
         format!("{:.1} GiB", mib / 1024.0)
     } else {
         format!("{:.0} MiB", mib)
+    }
+}
+
+fn bytes_short(n: u64) -> String {
+    if n >= 1024 * 1024 {
+        format!("{:.1} MiB", n as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{} KiB", n.div_ceil(1024))
     }
 }
 

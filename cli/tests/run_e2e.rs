@@ -200,7 +200,7 @@ fn check_capture(cxx: &Path) {
 
     // The report follows the build on stderr, and summary.json is written.
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("Slowest translation units"), "{stderr}");
+    assert!(stderr.contains("Slowest units"), "{stderr}");
     assert!(stderr.contains("b.cc"), "{stderr}");
     let summary: serde_json::Value =
         serde_json::from_slice(&fs::read(dir.join("session/summary.json")).unwrap()).unwrap();

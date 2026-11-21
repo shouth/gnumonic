@@ -29,16 +29,25 @@ pub struct Args {
     pub runs: usize,
 }
 
-#[derive(Debug, Serialize)]
-struct Measurement {
-    header: String,
-    units_including: usize,
+/// One header's measurement, as saved in include-cost.json.
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
+pub struct Measurement {
+    pub header: String,
+    pub units_including: usize,
     /// Wall time of compiling the header alone minus an empty file.
-    standalone_ns: Option<u64>,
+    pub standalone_ns: Option<u64>,
     /// Peak RSS of compiling the header alone.
-    peak_rss_bytes: Option<u64>,
+    pub peak_rss_bytes: Option<u64>,
     /// Why there is no measurement (e.g. the header does not compile alone).
-    error: Option<String>,
+    pub error: Option<String>,
+}
+
+/// Measurements saved by an earlier `gnumonic headers`, if any.
+pub fn load(dir: &Path) -> Vec<Measurement> {
+    fs::read(dir.join("include-cost.json"))
+        .ok()
+        .and_then(|data| serde_json::from_slice(&data).ok())
+        .unwrap_or_default()
 }
 
 pub fn run(args: Args) -> Result<()> {

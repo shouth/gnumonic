@@ -89,10 +89,9 @@ enum Cmd {
         /// Print the machine-readable summary (JSON) instead.
         #[arg(long)]
         json: bool,
-        /// Include experimental sections on causes shared across units
-        /// (headers, templates).
-        #[arg(long)]
-        causes: bool,
+        /// Print only the overview shown after a build.
+        #[arg(long, conflicts_with = "json")]
+        brief: bool,
     },
 }
 
@@ -116,8 +115,8 @@ fn main() -> ExitCode {
             session,
             top,
             json,
-            causes,
-        }) => report_command(session, top, json, causes),
+            brief,
+        }) => report_command(session, top, json, brief),
         None if cli.build.is_empty() => {
             use clap::CommandFactory;
             Cli::command().print_help().ok();
@@ -146,7 +145,7 @@ fn report_command(
     session: Option<PathBuf>,
     top: usize,
     json: bool,
-    causes: bool,
+    brief: bool,
 ) -> anyhow::Result<()> {
     let dir = match session {
         Some(dir) => dir,
@@ -156,11 +155,14 @@ fn report_command(
     let summary = summary::summarize(&info, &records, unreadable);
     if json {
         println!("{}", serde_json::to_string_pretty(&summary)?);
+    } else if brief {
+        print!("{}", report::render_overview(&summary));
     } else {
-        print!(
-            "{}",
-            report::render(&summary, &report::Options { top, causes })
-        );
+        let options = report::Options {
+            top,
+            include_costs: gnumonic::include_cost::load(&dir),
+        };
+        print!("{}", report::render_details(&summary, &options));
         println!("\nSession: {}", dir.display());
     }
     Ok(())
