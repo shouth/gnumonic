@@ -7,9 +7,10 @@
 // rules written for the projects we imagine would mislead on others. Rows are
 // ordered by value, and every number says what was measured.
 //
-//   overview  printed after the build: the build as a whole and the top few
-//             units and repeated functions
-//   details   `gnumonic report`: every section, N rows each
+//   overview  printed after the build: the build as a whole, and the top few
+//             units and functions or templates
+//   details   `gnumonic report`: the same sections and more, N rows each;
+//             nothing appears only in the overview
 
 use std::fmt::Write;
 
@@ -32,7 +33,7 @@ pub fn render_overview(summary: &Summary) -> String {
         return out;
     }
     units_section(&mut out, summary, 5);
-    repeated_section(&mut out, summary, 3);
+    groups_section(&mut out, summary, 3);
     notes(&mut out, summary);
     out
 }
@@ -50,9 +51,7 @@ pub fn render_details(summary: &Summary, options: &Options) -> String {
     phases_section(&mut out, summary);
     timevars_section(&mut out, summary, top);
     passes_section(&mut out, summary, top);
-    functions_section(&mut out, summary, top);
-    repeated_section(&mut out, summary, top);
-    templates_section(&mut out, summary, top);
+    groups_section(&mut out, summary, top);
     headers_section(&mut out, summary, &options.include_costs, top);
     notes(&mut out, summary);
     out
@@ -286,52 +285,25 @@ fn passes_section(out: &mut String, summary: &Summary, top: usize) {
     );
 }
 
-fn functions_section(out: &mut String, summary: &Summary, top: usize) {
-    let _ = writeln!(out, "\nFunctions (optimization pass time, all units)");
-    let rows: Vec<Vec<String>> = summary
-        .functions
-        .functions
-        .iter()
-        .take(top)
-        .map(|f| {
-            vec![
-                abbreviate_templates(&f.name, MAX_NAME),
-                duration(f.passes_ns),
-                f.units.to_string(),
-                short_location(&f.location).to_owned(),
-            ]
-        })
-        .collect();
-    table(
-        out,
-        &["function", "time", "units", "defined at"],
-        &[false, true, true, false],
-        &rows,
-    );
-}
-
-fn repeated_section(out: &mut String, summary: &Summary, top: usize) {
-    let mut groups: Vec<_> = summary
-        .functions
-        .groups
-        .iter()
-        .filter(|g| g.repeated_ns > 0)
-        .collect();
-    if groups.is_empty() {
-        return;
-    }
-    groups.sort_by_key(|g| std::cmp::Reverse(g.repeated_ns));
+fn groups_section(out: &mut String, summary: &Summary, top: usize) {
     let _ = writeln!(
         out,
-        "\nOptimized in several units (repeated* optimization time)"
+        "\nFunctions and templates (optimization pass time, all units)"
     );
-    let rows: Vec<Vec<String>> = groups
+    let rows: Vec<Vec<String>> = summary
+        .functions
+        .groups
         .iter()
         .take(top)
         .map(|g| {
             vec![
                 abbreviate_templates(&g.name, MAX_NAME),
-                duration(g.repeated_ns),
+                duration(g.passes_ns),
+                if g.repeated_ns == 0 {
+                    "-".to_owned()
+                } else {
+                    duration(g.repeated_ns)
+                },
                 g.units.to_string(),
                 g.instances.to_string(),
                 short_location(&g.file).to_owned(),
@@ -342,49 +314,8 @@ fn repeated_section(out: &mut String, summary: &Summary, top: usize) {
         out,
         &[
             "function or template",
-            "repeated*",
-            "units",
-            "instances",
-            "defined in",
-        ],
-        &[false, true, true, true, false],
-        &rows,
-    );
-    let _ = writeln!(
-        out,
-        "  * total minus the time of optimizing each function once"
-    );
-}
-
-fn templates_section(out: &mut String, summary: &Summary, top: usize) {
-    let b = &summary.build;
-    let _ = writeln!(
-        out,
-        "\nTemplates (optimization pass time of their instances, all units)"
-    );
-    let rows: Vec<Vec<String>> = summary
-        .functions
-        .groups
-        .iter()
-        .filter(|g| g.is_template)
-        .take(top)
-        .map(|g| {
-            vec![
-                abbreviate_templates(&g.name, MAX_NAME),
-                duration(g.passes_ns),
-                percent(g.impact_ns, b.wall_ns),
-                g.units.to_string(),
-                g.instances.to_string(),
-                short_location(&g.file).to_owned(),
-            ]
-        })
-        .collect();
-    table(
-        out,
-        &[
-            "template",
             "time",
-            "share*",
+            "repeated*",
             "units",
             "instances",
             "defined in",
@@ -394,7 +325,8 @@ fn templates_section(out: &mut String, summary: &Summary, top: usize) {
     );
     let _ = writeln!(
         out,
-        "  * share of the build's wall time, weighting each unit's time by its share"
+        "  instances: distinct functions (template instances) across units\n  \
+         * time spent optimizing functions that another unit also optimizes"
     );
 }
 
