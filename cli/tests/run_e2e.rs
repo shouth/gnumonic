@@ -27,10 +27,7 @@ fn run(cmd: &mut Command) -> Output {
 }
 
 fn records(session: &Path) -> Vec<Invocation> {
-    let mut result: Vec<Invocation> = fs::read_dir(session.join("inv"))
-        .unwrap()
-        .map(|e| Invocation::read(&e.unwrap().path()).unwrap())
-        .collect();
+    let (_, mut result, _) = gnumonic::summary::load(session).unwrap();
     result.sort_by(|a, b| a.unit.main_input.cmp(&b.unit.main_input));
     result
 }
@@ -202,8 +199,13 @@ fn check_capture(cxx: &Path) {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("Slowest units"), "{stderr}");
     assert!(stderr.contains("b.cc"), "{stderr}");
-    let summary: serde_json::Value =
-        serde_json::from_slice(&fs::read(dir.join("session/summary.json")).unwrap()).unwrap();
+    // The records are packed into the session store.
+    assert!(dir.join("session/data.json.gz").is_file());
+    assert!(!dir.join("session/inv").exists());
+    let json = run(gnumonic(&dir.join("cache"))
+        .current_dir(dir)
+        .args(["report", "--json", "session"]));
+    let summary: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
     assert_eq!(summary["build"]["compiler_runs"], 3);
     let share: u64 = summary["units"]
         .as_array()
@@ -222,6 +224,24 @@ fn check_capture(cxx: &Path) {
     let text = String::from_utf8_lossy(&report.stdout);
     assert!(text.contains("Compile time by phase"), "{text}");
     assert!(text.contains("frontend"), "{text}");
+
+    // CSV export of the packed session.
+    let export = run(gnumonic(&dir.join("cache"))
+        .current_dir(dir)
+        .args(["export", "--out", "csv", "session"]));
+    assert!(
+        export.status.success(),
+        "{}",
+        String::from_utf8_lossy(&export.stderr)
+    );
+    let units = fs::read_to_string(dir.join("csv/units.csv")).unwrap();
+    assert_eq!(units.lines().count(), 4, "{units}");
+    let functions = fs::read_to_string(dir.join("csv/functions.csv")).unwrap();
+    assert!(functions.starts_with("unit,name,mangled_name,"));
+    assert!(functions.lines().count() > 3);
+    for table in ["includes.csv", "passes.csv", "timevars.csv"] {
+        assert!(dir.join("csv").join(table).is_file(), "{table}");
+    }
 
     // Standalone include cost: <vector> is included by every unit.
     let before = fs::read(dir.join("a.o")).unwrap();

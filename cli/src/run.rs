@@ -23,7 +23,7 @@ use sha2::{Digest, Sha256};
 use crate::compiler::{self, GccInstall};
 use crate::embedded;
 use crate::plugin_cache::{self, BuildOptions};
-use crate::{report, summary};
+use crate::{report, store, summary};
 
 pub const SESSION_SCHEMA: &str = "gnumonic.session/1";
 
@@ -44,6 +44,8 @@ pub struct RunArgs {
     pub compilers: Vec<PathBuf>,
     /// Print the report after the build.
     pub report: bool,
+    /// Keep the plugin's per-process records after packing them.
+    pub keep_records: bool,
 }
 
 #[derive(Serialize)]
@@ -214,10 +216,11 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
         note(&format!("{err:#}"));
     }
 
-    // The report goes to stderr, keeping the build's stdout clean. Failing to
-    // produce it must not change the exit status.
+    // Pack the records, then report on stderr (keeping the build's stdout
+    // clean). Neither may change the exit status.
+    let overview = finish_session(&session_dir, args.keep_records);
     if args.report {
-        match summarize_session(&session_dir) {
+        match overview {
             Ok(Some(text)) => {
                 eprintln!();
                 eprint!("{text}");
@@ -234,9 +237,6 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
             Err(err) => note(&format!("cannot summarize the session: {err:#}")),
         }
     }
-    if let Err(err) = summary::compress_records(&session_dir) {
-        note(&format!("cannot compress the records: {err:#}"));
-    }
     note(&format!(
         "session saved in {} (show again with `gnumonic report`)",
         display_relative(&session_dir, &cwd)
@@ -245,14 +245,34 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
     exit_like(status)
 }
 
-fn summarize_session(dir: &Path) -> Result<Option<String>> {
+/// Pack the plugin's records into the session store (removing the packed
+/// records unless asked to keep them), and render the overview.
+fn finish_session(dir: &Path, keep_records: bool) -> Result<Option<String>> {
     let (session, records, unreadable) = summary::load(dir)?;
+    store::write(dir, &records, &unreadable)?;
+    if !keep_records {
+        remove_packed_records(dir, &unreadable);
+    }
     let summary = summary::summarize(&session, &records, unreadable);
-    summary::write(dir, &summary)?;
     if summary.build.compiler_runs == 0 && summary.unreadable_records.is_empty() {
         return Ok(None);
     }
     Ok(Some(report::render_overview(&summary)))
+}
+
+/// Remove inv/ after packing, except records that could not be read.
+fn remove_packed_records(dir: &Path, unreadable: &[PathBuf]) {
+    let inv = dir.join("inv");
+    let Ok(entries) = fs::read_dir(&inv) else {
+        return;
+    };
+    for entry in entries.filter_map(|e| e.ok()) {
+        let path = entry.path();
+        if !unreadable.contains(&path) {
+            fs::remove_file(&path).ok();
+        }
+    }
+    fs::remove_dir(&inv).ok();
 }
 
 fn note(message: &str) {

@@ -36,6 +36,11 @@ struct Cli {
     #[arg(long)]
     no_report: bool,
 
+    /// Keep the plugin's per-process records (inv/*.json) after packing them
+    /// into the session store.
+    #[arg(long)]
+    keep_records: bool,
+
     /// Build command to run under measurement, e.g. `make -j8`.
     #[arg(
         trailing_var_arg = true,
@@ -79,6 +84,16 @@ enum Cmd {
         #[arg(long, default_value_t = 3)]
         runs: usize,
     },
+    /// Write the session's data as CSV tables for other tools (DuckDB,
+    /// pandas, SQLite...).
+    Export {
+        /// Session directory (default: the latest in ./.gnumonic).
+        session: Option<PathBuf>,
+        /// Directory to write units.csv, functions.csv, includes.csv,
+        /// passes.csv and timevars.csv into.
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+    },
     /// Show the report of a measured build.
     Report {
         /// Session directory (default: the latest in ./.gnumonic).
@@ -111,6 +126,9 @@ fn main() -> ExitCode {
         Some(Cmd::Headers { session, top, runs }) => {
             gnumonic::include_cost::run(gnumonic::include_cost::Args { session, top, runs })
         }
+        Some(Cmd::Export { session, out }) => {
+            gnumonic::export::run(gnumonic::export::Args { session, out })
+        }
         Some(Cmd::Report {
             session,
             top,
@@ -129,6 +147,7 @@ fn main() -> ExitCode {
             timevars: cli.timevars,
             compilers: cli.compilers,
             report: !cli.no_report,
+            keep_records: cli.keep_records,
         })
         .map(|never| match never {}),
     };

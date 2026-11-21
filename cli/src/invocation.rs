@@ -34,7 +34,7 @@ pub struct Invocation {
     pub diagnostics: Diagnostics,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct GccInfo {
     pub version: String,
     pub datestamp: Option<String>,
@@ -54,7 +54,7 @@ pub struct ProcessInfo {
     pub argv: Vec<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct UnitInfo {
     pub main_input: Option<String>,
     pub dump_base: Option<String>,
@@ -63,7 +63,7 @@ pub struct UnitInfo {
 }
 
 /// Times from CLOCK_MONOTONIC, comparable across processes on one machine.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct TimeInfo {
     /// When the plugin was initialised (shortly after the process started).
     pub start_ns: u64,
@@ -79,7 +79,7 @@ impl TimeInfo {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct MemoryInfo {
     /// Peak resident set size of the compiler process (getrusage ru_maxrss).
     pub peak_rss_bytes: u64,
@@ -87,7 +87,7 @@ pub struct MemoryInfo {
 
 /// Garbage collections of GCC's GC heap. Their time is excluded from pass
 /// and function times.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
 pub struct GcStats {
     pub count: u64,
     pub wall_ns: u64,
@@ -95,7 +95,7 @@ pub struct GcStats {
 
 /// Timestamps (CLOCK_MONOTONIC) of compilation milestones, absent when not
 /// reached (e.g. no optimization passes run with -fsyntax-only).
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
 pub struct PhaseMarks {
     /// PLUGIN_START_UNIT: set-up done, parsing begins.
     pub start_unit: Option<u64>,
@@ -171,6 +171,9 @@ pub enum RawTimevars {
     Json(serde_json::Value),
     #[serde(rename = "gcc-text")]
     Text(String),
+    /// Already normalized (records loaded from a packed session store).
+    #[serde(skip)]
+    Normalized(Vec<Timevar>),
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -256,12 +259,12 @@ pub struct IncludedFile {
     pub bytes: Option<u64>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct Status {
     pub errors: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 pub struct Diagnostics {
     pub markers_without_pass: u64,
     pub stale_pass_frames: u64,
@@ -351,6 +354,7 @@ impl Invocation {
             None => Ok(Vec::new()),
             Some(RawTimevars::Json(value)) => parse_json_timevars(value),
             Some(RawTimevars::Text(text)) => Ok(parse_text_timevars(text)),
+            Some(RawTimevars::Normalized(timevars)) => Ok(timevars.clone()),
         }
     }
 }

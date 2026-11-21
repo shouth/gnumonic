@@ -151,12 +151,18 @@ pub struct TimevarTotal {
 }
 
 /// Load a session directory: session.json and every record in inv/.
+/// Load a session: session.json and its records, from the packed store when
+/// the session has been packed, otherwise from the plugin's records in inv/.
 pub fn load(dir: &Path) -> Result<(SessionInfo, Vec<Invocation>, Vec<PathBuf>)> {
     let path = dir.join("session.json");
     let session: SessionInfo = serde_json::from_slice(
         &fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?,
     )
     .with_context(|| format!("invalid {}", path.display()))?;
+    if crate::store::exists(dir) {
+        let (records, unreadable) = crate::store::read(dir)?;
+        return Ok((session, records, unreadable));
+    }
 
     let mut records = Vec::new();
     let mut unreadable = Vec::new();
@@ -515,29 +521,6 @@ fn is_record(path: &Path) -> bool {
     name.ends_with(".json") || name.ends_with(".json.gz")
 }
 
-/// Compress the session's records in place (`x.json` -> `x.json.gz`). The
-/// plugin writes plain JSON so that a crash cannot leave a corrupt archive.
-pub fn compress_records(dir: &Path) -> Result<()> {
-    use std::io::Write;
-    let inv = dir.join("inv");
-    for entry in fs::read_dir(&inv).with_context(|| format!("cannot read {}", inv.display()))? {
-        let path = entry?.path();
-        if path.extension().is_none_or(|e| e != "json") {
-            continue;
-        }
-        let data = fs::read(&path)?;
-        let gz = path.with_extension("json.gz");
-        let tmp = path.with_extension("json.gz.tmp");
-        let mut encoder =
-            flate2::write::GzEncoder::new(fs::File::create(&tmp)?, flate2::Compression::default());
-        encoder.write_all(&data)?;
-        encoder.finish()?;
-        fs::rename(&tmp, &gz)?;
-        fs::remove_file(&path)?;
-    }
-    Ok(())
-}
-
 /// The most recent session in `<dir>/.gnumonic`.
 pub fn latest_session(dir: &Path) -> Result<PathBuf> {
     let root = dir.join(".gnumonic");
@@ -558,15 +541,6 @@ pub fn latest_session(dir: &Path) -> Result<PathBuf> {
         .pop()
         .map(|(_, p)| p)
         .with_context(|| format!("no sessions in {}", root.display()))
-}
-
-pub fn write(dir: &Path, summary: &Summary) -> Result<()> {
-    let path = dir.join("summary.json");
-    let tmp = dir.join("summary.json.tmp");
-    fs::write(&tmp, serde_json::to_vec_pretty(summary)?)
-        .with_context(|| format!("cannot write {}", tmp.display()))?;
-    fs::rename(&tmp, &path).with_context(|| format!("cannot write {}", path.display()))?;
-    Ok(())
 }
 
 #[cfg(test)]

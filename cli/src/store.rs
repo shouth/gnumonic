@@ -1,0 +1,475 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// The packed session store: all records of a session in one compressed file.
+//
+// The plugin writes one record per compiler process (inv/*.json), which keeps
+// parallel compiles independent and a crash from corrupting anything. Those
+// records repeat the same strings in every unit (the functions of shared
+// headers, header paths), so after the build the CLI packs them into one
+// store: every string once in a shared table, rows as named columns, gzip
+// compressed. On fmt's tests (52 units) this takes 21.5 MB of records to
+// about 2.6 MB.
+//
+// Loading a store gives back the records, so analyses work on either.
+
+use std::collections::HashMap;
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+
+use crate::invocation::{
+    Diagnostics, FunctionTable, GcStats, GccInfo, IncludedFile, Includes, Invocation, MemoryInfo,
+    PassStat, PhaseMarks, ProcessInfo, RawTimevars, Status, TimeInfo, Timevar, UnitInfo,
+};
+
+pub const STORE_SCHEMA: &str = "gnumonic.store/1";
+pub const STORE_FILE: &str = "data.json.gz";
+
+/// String table index; -1 for none.
+type Sid = i64;
+
+#[derive(Serialize, Deserialize)]
+struct Store {
+    schema: String,
+    strings: Vec<String>,
+    units: Vec<UnitRow>,
+    functions: FunctionColumns,
+    includes: IncludeColumns,
+    /// Size of each included file, by path.
+    include_bytes: Vec<(Sid, u64)>,
+    passes: PassColumns,
+    timevars: TimevarColumns,
+    /// Records that could not be read when packing; kept in inv/.
+    unreadable: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct UnitRow {
+    record_schema: String,
+    gcc: GccInfo,
+    pid: i64,
+    ppid: i64,
+    cwd: Sid,
+    argv: Vec<Sid>,
+    unit: UnitInfo,
+    time: TimeInfo,
+    memory: MemoryInfo,
+    gc: GcStats,
+    phase_marks: PhaseMarks,
+    status: Status,
+    diagnostics: Diagnostics,
+    has_includes: bool,
+    has_timevars: bool,
+}
+
+/// Columns of equal length; `unit` is the index into `units`.
+#[derive(Serialize, Deserialize, Default)]
+struct FunctionColumns {
+    unit: Vec<u32>,
+    name: Vec<Sid>,
+    asm_name: Vec<Sid>,
+    file: Vec<Sid>,
+    line: Vec<i64>,
+    passes_ns: Vec<u64>,
+    parse_ns: Vec<u64>,
+    flags: Vec<u8>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct IncludeColumns {
+    unit: Vec<u32>,
+    file: Vec<Sid>,
+    /// Index of the parent node within the same unit, -1 for the main file.
+    parent: Vec<i64>,
+    preprocess_ns: Vec<u64>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct PassColumns {
+    unit: Vec<u32>,
+    name: Vec<Sid>,
+    kind: Vec<Sid>,
+    list: Vec<Sid>,
+    count: Vec<u64>,
+    inclusive_ns: Vec<u64>,
+    self_ns: Vec<u64>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct TimevarColumns {
+    unit: Vec<u32>,
+    name: Vec<Sid>,
+    /// Index of the parent row within the same unit, -1 for top level.
+    parent: Vec<i64>,
+    wall_ns: Vec<u64>,
+    ggc_bytes: Vec<u64>,
+}
+
+#[derive(Default)]
+struct Strings {
+    table: Vec<String>,
+    index: HashMap<String, Sid>,
+}
+
+impl Strings {
+    fn id(&mut self, s: &str) -> Sid {
+        if let Some(&id) = self.index.get(s) {
+            return id;
+        }
+        let id = self.table.len() as Sid;
+        self.table.push(s.to_owned());
+        self.index.insert(s.to_owned(), id);
+        id
+    }
+
+    fn opt(&mut self, s: Option<&str>) -> Sid {
+        s.map_or(-1, |s| self.id(s))
+    }
+}
+
+/// Pack records into the store file of `dir`.
+pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Result<()> {
+    let mut strings = Strings::default();
+    let mut store = Store {
+        schema: STORE_SCHEMA.to_owned(),
+        strings: Vec::new(),
+        units: Vec::with_capacity(records.len()),
+        functions: FunctionColumns::default(),
+        includes: IncludeColumns::default(),
+        include_bytes: Vec::new(),
+        passes: PassColumns::default(),
+        timevars: TimevarColumns::default(),
+        unreadable: unreadable
+            .iter()
+            .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .collect(),
+    };
+    let mut include_bytes: HashMap<Sid, u64> = HashMap::new();
+
+    for (u, r) in records.iter().enumerate() {
+        let u = u as u32;
+        let timevars = r.timevars().unwrap_or_default();
+        store.units.push(UnitRow {
+            record_schema: r.schema.clone(),
+            gcc: r.gcc.clone(),
+            pid: r.process.pid,
+            ppid: r.process.ppid,
+            cwd: strings.id(&r.process.cwd),
+            argv: r.process.argv.iter().map(|a| strings.id(a)).collect(),
+            unit: r.unit.clone(),
+            time: r.time.clone(),
+            memory: r.memory.clone(),
+            gc: r.gc.clone(),
+            phase_marks: r.phase_marks.clone(),
+            status: r.status.clone(),
+            diagnostics: r.diagnostics.clone(),
+            has_includes: r.includes.is_some(),
+            has_timevars: r.timevars.is_some(),
+        });
+
+        let f = &mut store.functions;
+        for (name, asm, file, line, passes, parse, flags) in &r.functions.list {
+            f.unit.push(u);
+            f.name.push(strings.id(name));
+            f.asm_name.push(strings.opt(asm.as_deref()));
+            let path = usize::try_from(*file)
+                .ok()
+                .and_then(|i| r.functions.files.get(i));
+            f.file.push(strings.opt(path.map(String::as_str)));
+            f.line.push(*line);
+            f.passes_ns.push(*passes);
+            f.parse_ns.push(*parse);
+            f.flags.push(*flags);
+        }
+
+        if let Some(inc) = &r.includes {
+            for &(file, parent, ns) in &inc.nodes {
+                let Some(f) = inc.files.get(file) else {
+                    continue;
+                };
+                let sid = strings.id(&f.path);
+                if let Some(b) = f.bytes {
+                    include_bytes.insert(sid, b);
+                }
+                store.includes.unit.push(u);
+                store.includes.file.push(sid);
+                store.includes.parent.push(parent);
+                store.includes.preprocess_ns.push(ns);
+            }
+        }
+
+        let p = &mut store.passes;
+        for pass in &r.passes {
+            p.unit.push(u);
+            p.name.push(strings.id(&pass.name));
+            p.kind.push(strings.id(&pass.kind));
+            p.list.push(strings.id(&pass.list));
+            p.count.push(pass.count);
+            p.inclusive_ns.push(pass.inclusive_ns);
+            p.self_ns.push(pass.self_ns);
+        }
+
+        let mut push_timevar = |t: &Timevar, parent: i64, rows: &mut i64| -> i64 {
+            let tv = &mut store.timevars;
+            tv.unit.push(u);
+            tv.name.push(strings.id(&t.name));
+            tv.parent.push(parent);
+            tv.wall_ns.push(t.wall_ns);
+            tv.ggc_bytes.push(t.ggc_bytes);
+            *rows += 1;
+            *rows - 1
+        };
+        let mut rows = 0i64;
+        for t in &timevars {
+            let index = push_timevar(t, -1, &mut rows);
+            for c in &t.children {
+                push_timevar(c, index, &mut rows);
+            }
+        }
+    }
+
+    let mut bytes: Vec<(Sid, u64)> = include_bytes.into_iter().collect();
+    bytes.sort();
+    store.include_bytes = bytes;
+    store.strings = strings.table;
+
+    let path = dir.join(STORE_FILE);
+    let tmp = dir.join(format!("{STORE_FILE}.tmp"));
+    {
+        let file =
+            fs::File::create(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
+        let mut encoder = flate2::write::GzEncoder::new(
+            std::io::BufWriter::new(file),
+            flate2::Compression::default(),
+        );
+        serde_json::to_writer(&mut encoder, &store)?;
+        encoder.finish()?.flush()?;
+    }
+    fs::rename(&tmp, &path).with_context(|| format!("cannot write {}", path.display()))?;
+    Ok(())
+}
+
+/// Whether `dir` has a packed store.
+pub fn exists(dir: &Path) -> bool {
+    dir.join(STORE_FILE).is_file()
+}
+
+/// Load the records of a packed store, and the names of records that could
+/// not be read when it was packed.
+pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
+    let path = dir.join(STORE_FILE);
+    let mut data = Vec::new();
+    flate2::read::GzDecoder::new(
+        fs::File::open(&path).with_context(|| format!("cannot open {}", path.display()))?,
+    )
+    .read_to_end(&mut data)
+    .with_context(|| format!("cannot decompress {}", path.display()))?;
+    let store: Store =
+        serde_json::from_slice(&data).with_context(|| format!("invalid {}", path.display()))?;
+    if store.schema != STORE_SCHEMA {
+        bail!(
+            "unsupported store schema {:?} (expected {STORE_SCHEMA:?})",
+            store.schema
+        );
+    }
+    let s = |id: Sid| -> String {
+        usize::try_from(id)
+            .ok()
+            .and_then(|i| store.strings.get(i))
+            .cloned()
+            .unwrap_or_default()
+    };
+    let bytes: HashMap<Sid, u64> = store.include_bytes.iter().copied().collect();
+
+    let mut records: Vec<Invocation> = store
+        .units
+        .iter()
+        .map(|u| Invocation {
+            schema: u.record_schema.clone(),
+            gcc: u.gcc.clone(),
+            process: ProcessInfo {
+                pid: u.pid,
+                ppid: u.ppid,
+                cwd: s(u.cwd),
+                argv: u.argv.iter().map(|&a| s(a)).collect(),
+            },
+            unit: u.unit.clone(),
+            time: u.time.clone(),
+            memory: u.memory.clone(),
+            gc: u.gc.clone(),
+            phase_marks: u.phase_marks.clone(),
+            timevars: u.has_timevars.then(|| RawTimevars::Normalized(Vec::new())),
+            passes: Vec::new(),
+            functions: FunctionTable::default(),
+            includes: u.has_includes.then(|| Includes {
+                files: Vec::new(),
+                nodes: Vec::new(),
+            }),
+            status: u.status.clone(),
+            diagnostics: u.diagnostics.clone(),
+        })
+        .collect();
+
+    // Functions, rebuilding each unit's file table.
+    let f = &store.functions;
+    let mut file_index: Vec<HashMap<Sid, i64>> = vec![HashMap::new(); records.len()];
+    for i in 0..f.unit.len() {
+        let u = f.unit[i] as usize;
+        let Some(r) = records.get_mut(u) else {
+            continue;
+        };
+        let file = if f.file[i] < 0 {
+            -1
+        } else {
+            *file_index[u].entry(f.file[i]).or_insert_with(|| {
+                r.functions.files.push(s(f.file[i]));
+                r.functions.files.len() as i64 - 1
+            })
+        };
+        r.functions.list.push((
+            s(f.name[i]),
+            (f.asm_name[i] >= 0).then(|| s(f.asm_name[i])),
+            file,
+            f.line[i],
+            f.passes_ns[i],
+            f.parse_ns[i],
+            f.flags[i],
+        ));
+    }
+
+    // Include trees.
+    let inc = &store.includes;
+    let mut include_index: Vec<HashMap<Sid, usize>> = vec![HashMap::new(); records.len()];
+    for i in 0..inc.unit.len() {
+        let u = inc.unit[i] as usize;
+        let Some(includes) = records.get_mut(u).and_then(|r| r.includes.as_mut()) else {
+            continue;
+        };
+        let sid = inc.file[i];
+        let file = *include_index[u].entry(sid).or_insert_with(|| {
+            includes.files.push(IncludedFile {
+                path: s(sid),
+                bytes: bytes.get(&sid).copied(),
+            });
+            includes.files.len() - 1
+        });
+        includes
+            .nodes
+            .push((file, inc.parent[i], inc.preprocess_ns[i]));
+    }
+
+    let p = &store.passes;
+    for i in 0..p.unit.len() {
+        if let Some(r) = records.get_mut(p.unit[i] as usize) {
+            r.passes.push(PassStat {
+                name: s(p.name[i]),
+                kind: s(p.kind[i]),
+                list: s(p.list[i]),
+                count: p.count[i],
+                inclusive_ns: p.inclusive_ns[i],
+                self_ns: p.self_ns[i],
+            });
+        }
+    }
+
+    // Timevars: rows of a unit are consecutive, children after their parent.
+    let tv = &store.timevars;
+    let mut unit_rows: Vec<Vec<(i64, Timevar)>> = vec![Vec::new(); records.len()];
+    for i in 0..tv.unit.len() {
+        let u = tv.unit[i] as usize;
+        if let Some(rows) = unit_rows.get_mut(u) {
+            rows.push((
+                tv.parent[i],
+                Timevar {
+                    name: s(tv.name[i]),
+                    wall_ns: tv.wall_ns[i],
+                    ggc_bytes: tv.ggc_bytes[i],
+                    children: Vec::new(),
+                },
+            ));
+        }
+    }
+    for (u, rows) in unit_rows.into_iter().enumerate() {
+        let mut top: Vec<Timevar> = Vec::new();
+        let mut position: HashMap<i64, usize> = HashMap::new();
+        for (index, (parent, timevar)) in rows.into_iter().enumerate() {
+            if parent < 0 {
+                position.insert(index as i64, top.len());
+                top.push(timevar);
+            } else if let Some(&p) = position.get(&parent) {
+                top[p].children.push(timevar);
+            }
+        }
+        if let Some(RawTimevars::Normalized(t)) = records[u].timevars.as_mut() {
+            *t = top;
+        }
+    }
+
+    let unreadable = store
+        .unreadable
+        .iter()
+        .map(|name| dir.join("inv").join(name))
+        .collect();
+    Ok((records, unreadable))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Invocation {
+        let value = serde_json::json!({
+            "schema": crate::invocation::SCHEMA,
+            "gcc": {"version": "16.2.0", "frontend": "cc1plus"},
+            "process": {"pid": 7, "ppid": 1, "cwd": "/b", "argv": ["cc1plus", "-O2", "/p/a.cc"]},
+            "unit": {"main_input": "/p/a.cc"},
+            "time": {"start_ns": 10, "end_ns": 90, "user_ns": 5, "sys_ns": 1},
+            "memory": {"peak_rss_bytes": 1024},
+            "gc": {"count": 2, "wall_ns": 3},
+            "phase_marks": {"start_unit": 20, "first_pass": 50},
+            "timevars": {"format": "gcc-json", "data": {"timevars": [
+                {"name": "phase parsing", "elapsed": {"wall": 0.5, "ggc_mem": 10},
+                 "children": [{"name": "template instantiation", "elapsed": {"wall": 0.25, "ggc_mem": 4}}]},
+                {"name": "TOTAL", "elapsed": {"wall": 1.0, "ggc_mem": 20}}
+            ]}},
+            "passes": [{"name": "pre", "type": "gimple", "list": "rest", "count": 3, "inclusive_ns": 9, "self_ns": 8}],
+            "functions": {"files": ["/p/a.h", "/p/a.cc"], "list": [
+                ["f<int>", "_Z1fIiEvv", 0, 3, 100, 5, 1],
+                ["main", "main", 1, 9, 50, 0, 2],
+                ["anon", null, -1, 0, 0, 7, 0]
+            ]},
+            "includes": {"files": [{"path": "/p/a.h", "bytes": 42}, {"path": "<built-in>", "bytes": null}],
+                         "nodes": [[0, -1, 11], [1, 0, 2]]},
+            "status": {"errors": false},
+            "diagnostics": {"markers_without_pass": 1, "stale_pass_frames": 0, "timer_owned": true, "finish_ns": 4}
+        });
+        Invocation::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn records_survive_packing() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = vec![sample(), sample()];
+        write(dir.path(), &original, &[PathBuf::from("inv/bad.json")]).unwrap();
+        let (records, unreadable) = read(dir.path()).unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(unreadable, [dir.path().join("inv/bad.json")]);
+        let (a, b) = (&original[1], &records[1]);
+        assert_eq!(b.process.argv, a.process.argv);
+        assert_eq!(b.process.cwd, a.process.cwd);
+        assert_eq!(b.time.wall_ns(), a.time.wall_ns());
+        assert_eq!(b.phases(), a.phases());
+        assert_eq!(b.timevars().unwrap(), a.timevars().unwrap());
+        let fa: Vec<_> = a.functions.iter().map(|f| format!("{f:?}")).collect();
+        let fb: Vec<_> = b.functions.iter().map(|f| format!("{f:?}")).collect();
+        assert_eq!(fa, fb);
+        let (ia, ib) = (a.includes.as_ref().unwrap(), b.includes.as_ref().unwrap());
+        assert_eq!(ib.nodes.len(), ia.nodes.len());
+        assert_eq!(ib.files[0].path, "/p/a.h");
+        assert_eq!(ib.files[0].bytes, Some(42));
+        assert_eq!(b.passes[0].self_ns, 8);
+    }
+}

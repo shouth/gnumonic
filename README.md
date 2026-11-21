@@ -10,8 +10,10 @@ gnumonic cmake --build build
 
 Every GCC compiler process the build starts loads a measurement plugin, which
 writes one record per process into a session directory
-(`.gnumonic/<timestamp>-<pid>/` by default). The build itself runs unchanged:
-same output, environment, signals and exit status.
+(`.gnumonic/<timestamp>-<pid>/` by default). After the build the records are
+packed into `data.json.gz` (strings shared across units, about 2.5 MB for 50
+C++ units). The build itself runs unchanged: same output, environment, signals
+and exit status.
 
 After the build, an overview on stderr shows the build as a whole, the slowest
 translation units (with their share of the build's wall time, accounting for
@@ -21,6 +23,8 @@ timevars where available, optimization passes, functions, templates and
 included headers (`--brief` for the overview, `--json` for the complete
 machine-readable summary). `gnumonic headers` measures what including the
 project's most included headers costs, by compiling each on its own.
+`gnumonic export --out DIR` writes the data as CSV tables (units, functions,
+includes, passes, timevars) for DuckDB, pandas or SQLite.
 
 The reports show measured data only; they do not judge or advise.
 
@@ -35,6 +39,7 @@ Options:
 - `--compiler PATH`: a compiler driver the build uses that is neither on `PATH`
   nor recorded in a `CMakeCache.txt`
 - `--no-report`: do not print the report after the build
+- `--keep-records`: keep the plugin's per-process records after packing
 
 Requirements: Linux with glibc, GCC 11 or later with its plugin headers (e.g.
 `gcc-13-plugin-dev` on Debian/Ubuntu). The plugin is built for each GCC on
