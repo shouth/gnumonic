@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// The embedded view data (gnumonic.view/1), as built by cli/src/view.rs.
+// Columns are parallel arrays; strings are indices into `strings` (-1: none).
+
+export type Sid = number;
+
+export interface View {
+  schema: "gnumonic.view/1";
+  strings: string[];
+  build: Build;
+  /** Phase names, in the order of `units.phases` rows. */
+  phases: string[];
+  units: Units;
+  functions: Functions;
+  passes: Passes;
+  includes: Includes;
+  /** [display path, size in bytes] */
+  header_bytes: [Sid, number][];
+  timevars: Timevars;
+  include_costs: IncludeCost[];
+}
+
+export interface Build {
+  command: string[];
+  exit: { code: number } | { signal: number } | null;
+  project_root: string;
+  ccache: boolean;
+  timevar_units: number;
+  unmeasured: { version: string; target: string; reason: string }[];
+  wall_ns: number;
+  cpus: number;
+  compiler_runs: number;
+  failed_runs: number;
+  compiler_wall_ns: number;
+  compiler_cpu_ns: number;
+  gc_ns: number;
+  compiler_busy_ns: number;
+  average_parallelism: number;
+  max_parallelism: number;
+  max_peak_rss_bytes: number;
+  max_concurrent_rss_bytes: number;
+}
+
+export interface Units {
+  source: Sid[];
+  variant: Sid[];
+  frontend: Sid[];
+  /** Relative to the start of the build. */
+  start_ns: number[];
+  end_ns: number[];
+  cpu_ns: number[];
+  peak_rss_bytes: number[];
+  gc_ns: number[];
+  share_ns: number[];
+  errors: boolean[];
+  argv: Sid[][];
+  /** phases[p][u] */
+  phases: number[][];
+}
+
+export interface Functions {
+  unit: number[];
+  name: Sid[];
+  key: Sid[];
+  group: Sid[];
+  is_template: boolean[];
+  file: Sid[];
+  line: number[];
+  passes_ns: number[];
+}
+
+export interface Passes {
+  unit: number[];
+  name: Sid[];
+  kind: Sid[];
+  count: number[];
+  self_ns: number[];
+}
+
+export interface Includes {
+  unit: number[];
+  file: Sid[];
+  /** Node index within the unit, -1 for the main file. */
+  parent: number[];
+  preprocess_ns: number[];
+  from_project: boolean[];
+}
+
+export interface Timevars {
+  unit: number[];
+  name: Sid[];
+  /** Sid of the parent's name, -1 at the top level. */
+  parent: Sid[];
+  wall_ns: number[];
+}
+
+export interface IncludeCost {
+  header: string;
+  units_including: number;
+  standalone_ns: number | null;
+  peak_rss_bytes: number | null;
+  error: string | null;
+}

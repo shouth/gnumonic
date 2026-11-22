@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// Groups and sums the view's rows by the keys the CLI computed. Every total is
+// defined as in the text reports (cli/src/summary.rs, functions.rs, causes.rs);
+// nothing here depends on GCC's details.
+
+import type { IncludeCost, Sid, View } from "./types";
+
+export const BACKEND = ["lowering", "ipa", "late_ipa", "optimize_codegen"];
+
+/** Time per unit (unit index → ns). */
+export type PerUnit = Map<number, number>;
+
+export interface FnEntry {
+  key: Sid;
+  name: Sid;
+  group: Sid;
+  isTemplate: boolean;
+  file: Sid;
+  line: number;
+  total: number;
+  repeated: number;
+  units: PerUnit;
+}
+
+export interface GroupEntry {
+  group: Sid;
+  isTemplate: boolean;
+  file: Sid;
+  total: number;
+  repeated: number;
+  units: PerUnit;
+  keys: Sid[];
+}
+
+export interface PassEntry {
+  id: number;
+  name: Sid;
+  kind: Sid;
+  self: number;
+  count: number;
+  units: PerUnit;
+}
+
+export interface TimevarEntry {
+  name: string;
+  wall: number;
+  units: PerUnit;
+}
+
+export interface HeaderEntry {
+  file: Sid;
+  preprocess: number;
+  units: PerUnit;
+  fromProject: boolean;
+  bytes: number | undefined;
+  cost: IncludeCost | undefined;
+  /** Optimization time of functions defined in this file, all units. */
+  defines: number;
+}
+
+export interface PhaseEntry {
+  id: number;
+  name: string;
+  total: number;
+}
+
+/** Row range [start, end) of a column set, per unit. */
+type Ranges = Int32Array;
+
+export interface Model {
+  view: View;
+  nUnits: number;
+  str(i: Sid): string;
+  unitName(u: number): string;
+  wall(u: number): number;
+  phase(name: string, u: number): number;
+  backend(u: number): number;
+  /** Units in record order. */
+  units: number[];
+  fns: FnEntry[];
+  fnMap: Map<Sid, FnEntry>;
+  groups: GroupEntry[];
+  groupMap: Map<Sid, GroupEntry>;
+  passes: PassEntry[];
+  passMap: Map<number, PassEntry>;
+  timevars: TimevarEntry[];
+  timevarMap: Map<string, TimevarEntry>;
+  timevarUnits: number;
+  headers: HeaderEntry[];
+  headerMap: Map<Sid, HeaderEntry>;
+  phases: PhaseEntry[];
+  repeatedTotal: number;
+  fnRows: Ranges;
+  passRows: Ranges;
+  includeRows: Ranges;
+  timevarRows: Ranges;
+  /** Groups whose definition is in a file. */
+  groupsByFile: Map<Sid, GroupEntry[]>;
+}
+
+/** The work beyond optimizing a function once (as in the text report). */
+export function repeated(total: number, units: number): number {
+  return units <= 1 ? 0 : total - Math.floor(total / units);
+}
+
+function add(m: PerUnit, u: number, ns: number) {
+  m.set(u, (m.get(u) ?? 0) + ns);
+}
+
+/** Rows are emitted unit by unit; find each unit's range. */
+function ranges(unitCol: number[], nUnits: number): Ranges {
+  const r = new Int32Array(nUnits * 2).fill(-1);
+  for (let i = 0; i < unitCol.length; i++) {
+    const u = unitCol[i];
+    if (r[u * 2] < 0) r[u * 2] = i;
+    r[u * 2 + 1] = i + 1;
+  }
+  return r;
+}
+
+export function rowsOf(r: Ranges, u: number): number[] {
+  const s = r[u * 2];
+  if (s < 0) return [];
+  const out: number[] = [];
+  for (let i = s; i < r[u * 2 + 1]; i++) out.push(i);
+  return out;
+}
+
+export function buildModel(view: View): Model {
+  const S = view.strings;
+  const U = view.units;
+  const nUnits = U.source.length;
+  const str = (i: Sid) => (i < 0 ? "" : S[i]);
+  const unitName = (u: number) => {
+    const v = U.variant[u];
+    return str(U.source[u]) + (v >= 0 ? " [" + str(v) + "]" : "");
+  };
+  const wall = (u: number) => U.end_ns[u] - U.start_ns[u];
+  const phaseIndex = new Map(view.phases.map((p, i) => [p, i]));
+  const phase = (name: string, u: number) => {
+    const i = phaseIndex.get(name);
+    return i === undefined ? 0 : U.phases[i][u];
+  };
+  const backend = (u: number) => BACKEND.reduce((a, p) => a + phase(p, u), 0);
+
+  // Functions, by key and by group.
+  const F = view.functions;
+  const fnMap = new Map<Sid, FnEntry>();
+  const groupMap = new Map<Sid, GroupEntry>();
+  for (let i = 0; i < F.unit.length; i++) {
+    const k = F.key[i];
+    let f = fnMap.get(k);
+    if (!f) {
+      f = {
+        key: k, name: F.name[i], group: F.group[i], isTemplate: F.is_template[i],
+        file: F.file[i], line: F.line[i], total: 0, repeated: 0, units: new Map(),
+      };
+      fnMap.set(k, f);
+    }
+    f.total += F.passes_ns[i];
+    add(f.units, F.unit[i], F.passes_ns[i]);
+    const gk = F.group[i];
+    let g = groupMap.get(gk);
+    if (!g) {
+      g = { group: gk, isTemplate: F.is_template[i], file: F.file[i], total: 0, repeated: 0, units: new Map(), keys: [] };
+      groupMap.set(gk, g);
+    }
+    g.total += F.passes_ns[i];
+    add(g.units, F.unit[i], F.passes_ns[i]);
+  }
+  let repeatedTotal = 0;
+  for (const f of fnMap.values()) {
+    f.repeated = repeated(f.total, f.units.size);
+    const g = groupMap.get(f.group)!;
+    g.keys.push(f.key);
+    g.repeated += f.repeated;
+    repeatedTotal += f.repeated;
+  }
+
+  // Passes, by (name, kind).
+  const P = view.passes;
+  const passIndex = new Map<string, PassEntry>();
+  const passes: PassEntry[] = [];
+  for (let i = 0; i < P.unit.length; i++) {
+    const k = P.name[i] + "/" + P.kind[i];
+    let e = passIndex.get(k);
+    if (!e) {
+      e = { id: passes.length, name: P.name[i], kind: P.kind[i], self: 0, count: 0, units: new Map() };
+      passIndex.set(k, e);
+      passes.push(e);
+    }
+    e.self += P.self_ns[i];
+    e.count += P.count[i];
+    add(e.units, P.unit[i], P.self_ns[i]);
+  }
+
+  // Top-level timevars, without TOTAL and the phase timers.
+  const T = view.timevars;
+  const timevarMap = new Map<string, TimevarEntry>();
+  const timevarUnitSet = new Set<number>();
+  for (let i = 0; i < T.unit.length; i++) {
+    timevarUnitSet.add(T.unit[i]);
+    if (T.parent[i] >= 0) continue;
+    const name = str(T.name[i]);
+    if (name === "TOTAL" || name.startsWith("phase ")) continue;
+    let e = timevarMap.get(name);
+    if (!e) {
+      e = { name, wall: 0, units: new Map() };
+      timevarMap.set(name, e);
+    }
+    e.wall += T.wall_ns[i];
+    add(e.units, T.unit[i], T.wall_ns[i]);
+  }
+
+  // Headers: included files other than pseudo files and the units' sources.
+  const fileTime = new Map<Sid, number>();
+  for (let i = 0; i < F.unit.length; i++) fileTime.set(F.file[i], (fileTime.get(F.file[i]) ?? 0) + F.passes_ns[i]);
+  const sources = new Set(U.source);
+  const bytesOf = new Map(view.header_bytes);
+  const costs = new Map(view.include_costs.map((c) => [c.header, c]));
+  const I = view.includes;
+  const headerMap = new Map<Sid, HeaderEntry>();
+  for (let i = 0; i < I.unit.length; i++) {
+    const f = I.file[i];
+    if (str(f).startsWith("<") || sources.has(f)) continue;
+    let e = headerMap.get(f);
+    if (!e) {
+      e = {
+        file: f, preprocess: 0, units: new Map(), fromProject: false,
+        bytes: bytesOf.get(f), cost: costs.get(str(f)), defines: fileTime.get(f) ?? 0,
+      };
+      headerMap.set(f, e);
+    }
+    e.preprocess += I.preprocess_ns[i];
+    add(e.units, I.unit[i], I.preprocess_ns[i]);
+    if (I.from_project[i]) e.fromProject = true;
+  }
+
+  const groups = [...groupMap.values()].sort((a, b) => b.total - a.total);
+  const groupsByFile = new Map<Sid, GroupEntry[]>();
+  for (const g of groups) {
+    const list = groupsByFile.get(g.file);
+    if (list) list.push(g);
+    else groupsByFile.set(g.file, [g]);
+  }
+
+  return {
+    view, nUnits, str, unitName, wall, phase, backend,
+    units: [...Array(nUnits).keys()],
+    fns: [...fnMap.values()].sort((a, b) => b.total - a.total),
+    fnMap,
+    groups,
+    groupMap,
+    passMap: new Map(passes.map((p) => [p.id, p])),
+    passes: [...passes].sort((a, b) => b.self - a.self),
+    timevars: [...timevarMap.values()].sort((a, b) => b.wall - a.wall),
+    timevarMap,
+    timevarUnits: timevarUnitSet.size,
+    headers: [...headerMap.values()].filter((h) => h.fromProject).sort((a, b) => b.preprocess - a.preprocess),
+    headerMap,
+    phases: view.phases.map((name, id) => ({ id, name, total: U.phases[id].reduce((a, b) => a + b, 0) })),
+    repeatedTotal,
+    fnRows: ranges(F.unit, nUnits),
+    passRows: ranges(P.unit, nUnits),
+    includeRows: ranges(I.unit, nUnits),
+    timevarRows: ranges(T.unit, nUnits),
+    groupsByFile,
+  };
+}

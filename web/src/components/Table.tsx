@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// A sortable, filterable table. Rows are links when they lead to a page.
+// Only the visible rows are rendered, so it holds any number of rows.
+
+import { useWindowVirtualizer } from "@tanstack/react-virtual";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+
+export interface Column<T> {
+  id: string;
+  label: string;
+  /** What the value measures (shown on hover). */
+  title?: string;
+  num?: boolean;
+  /** CSS grid track. */
+  width?: string;
+  value: (r: T) => number | string;
+  render?: (r: T) => ReactNode;
+}
+
+interface Props<T> {
+  rows: T[];
+  columns: Column<T>[];
+  rowKey: (r: T) => string | number;
+  href?: (r: T) => string | undefined;
+  sort?: string;
+  search?: (r: T) => string;
+  noun: string;
+  /** Show this many rows until the reader asks for all. */
+  limit?: number;
+}
+
+const ROW = 30;
+
+export function Table<T>(p: Props<T>) {
+  const [sort, setSort] = useState(p.sort ?? p.columns.find((c) => c.num)?.id ?? p.columns[0].id);
+  const [asc, setAsc] = useState(false);
+  const [filter, setFilter] = useState("");
+  const [all, setAll] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  const [offset, setOffset] = useState(0);
+
+  const sorted = useMemo(() => {
+    let rows = p.rows;
+    if (filter && p.search) {
+      const q = filter.toLowerCase();
+      rows = rows.filter((r) => p.search!(r).toLowerCase().includes(q));
+    }
+    const col = p.columns.find((c) => c.id === sort) ?? p.columns[0];
+    const keyed = rows.map((r) => [col.value(r), r] as const);
+    keyed.sort((a, b) => {
+      const c = typeof a[0] === "string" ? a[0].localeCompare(b[0] as string) : (a[0] as number) - (b[0] as number);
+      return asc ? c : -c;
+    });
+    return keyed.map((k) => k[1]);
+  }, [p.rows, p.columns, p.search, filter, sort, asc]);
+
+  const limited = p.limit !== undefined && !all && !filter && sorted.length > p.limit;
+  const rows = limited ? sorted.slice(0, p.limit) : sorted;
+
+  useLayoutEffect(() => {
+    const el = body.current;
+    if (el) setOffset(el.getBoundingClientRect().top + window.scrollY);
+  });
+
+  const virt = useWindowVirtualizer({
+    count: rows.length,
+    estimateSize: () => ROW,
+    overscan: 10,
+    scrollMargin: offset,
+  });
+
+  const grid = p.columns.map((c) => c.width ?? (c.num ? "100px" : "minmax(0, 1fr)")).join(" ");
+  const showTools = p.search && p.rows.length > 10;
+
+  return (
+    <div className="table">
+      {showTools && (
+        <div className="table-tools">
+          <input type="search" placeholder={`Filter ${p.noun}…`} value={filter} onChange={(e) => setFilter(e.target.value)} />
+          {filter && <span className="muted">{sorted.length} of {p.rows.length}</span>}
+        </div>
+      )}
+      <div className="thead" style={{ gridTemplateColumns: grid }}>
+        {p.columns.map((c) => (
+          <button
+            key={c.id}
+            className={"th" + (c.num ? " num" : "") + (c.id === sort ? " sorted" : "")}
+            title={c.title}
+            onClick={() => {
+              if (c.id === sort) setAsc(!asc);
+              else {
+                setSort(c.id);
+                setAsc(!c.num);
+              }
+            }}
+          >
+            {c.label}
+            {c.id === sort && <span className="arrow">{asc ? " ↑" : " ↓"}</span>}
+          </button>
+        ))}
+      </div>
+      <div ref={body} className="tbody" style={{ height: virt.getTotalSize() }}>
+        {virt.getVirtualItems().map((v) => {
+          const r = rows[v.index];
+          const style = { gridTemplateColumns: grid, transform: `translateY(${v.start - offset}px)`, height: ROW };
+          const cells = p.columns.map((c) => (
+            <span key={c.id} className={"td" + (c.num ? " num" : "")}>
+              {c.render ? c.render(r) : c.value(r)}
+            </span>
+          ));
+          const to = p.href?.(r);
+          return to ? (
+            <a key={p.rowKey(r)} className="tr link-row" href={to} style={style}>
+              {cells}
+            </a>
+          ) : (
+            <div key={p.rowKey(r)} className="tr" style={style}>
+              {cells}
+            </div>
+          );
+        })}
+      </div>
+      {rows.length === 0 && <div className="empty muted">No {p.noun}</div>}
+      {limited && (
+        <button className="more" onClick={() => setAll(true)}>
+          Show all {sorted.length} {p.noun}
+        </button>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { useEffect, useState } from "react";
+import { buildModel, type Model } from "./data/model";
+import { loadView } from "./data/load";
+import { dur } from "./format";
+import { href, usePage, type Page } from "./route";
+import { Overview } from "./pages/Overview";
+import { CompilerPage, FunctionsPage, HeadersPage, UnitsPage } from "./pages/Lists";
+import { FunctionPage, GroupPage, HeaderPage, UnitPage } from "./pages/Details";
+
+export function App() {
+  const [m, setM] = useState<Model | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    loadView()
+      .then((v) => setM(buildModel(v)))
+      .catch((e) => setError(String(e)));
+  }, []);
+  if (error) return <div className="splash err">Cannot read the report data: {error}</div>;
+  if (!m) return <div className="splash muted">Loading…</div>;
+  return <Report m={m} />;
+}
+
+const NAV: { id: Page["page"]; label: string; href: string; owns: Page["page"][] }[] = [
+  { id: "overview", label: "Overview", href: href.overview, owns: [] },
+  { id: "units", label: "Units", href: href.units, owns: ["unit"] },
+  { id: "functions", label: "Functions", href: href.functions, owns: ["group", "function"] },
+  { id: "headers", label: "Headers", href: href.headers, owns: ["header"] },
+  { id: "compiler", label: "Compiler", href: href.compiler, owns: [] },
+];
+
+function Report({ m }: { m: Model }) {
+  const page = usePage();
+  const b = m.view.build;
+  const command = b.command.join(" ");
+  useEffect(() => {
+    document.title = "gnumonic: " + command;
+  }, [command]);
+  const status = !b.exit ? "did not finish" : "code" in b.exit ? (b.exit.code === 0 ? "succeeded" : `failed (exit ${b.exit.code})`) : `killed (signal ${b.exit.signal})`;
+  const ok = !!b.exit && "code" in b.exit && b.exit.code === 0;
+
+  return (
+    <>
+      <header className="top">
+        <div className="top-inner">
+          <a className="brand" href={href.overview}>gnumonic</a>
+          <nav className="nav">
+            {NAV.map((n) => (
+              <a key={n.id} href={n.href} className={n.id === page.page || n.owns.includes(page.page) ? "active" : ""}>
+                {n.label}
+              </a>
+            ))}
+          </nav>
+          <div className="build-id" title={b.project_root}>
+            <span className="mono">{command}</span>
+            <span className={ok ? "muted" : "err"}>
+              {" "}
+              {status} in {dur(b.wall_ns)}
+            </span>
+          </div>
+        </div>
+      </header>
+      <main>
+        <Body m={m} page={page} />
+      </main>
+    </>
+  );
+}
+
+function Body({ m, page }: { m: Model; page: Page }) {
+  switch (page.page) {
+    case "overview": return <Overview m={m} />;
+    case "units": return <UnitsPage m={m} />;
+    case "functions": return <FunctionsPage m={m} />;
+    case "headers": return <HeadersPage m={m} />;
+    case "compiler": return <CompilerPage m={m} />;
+    case "unit": return <UnitPage key={page.unit} m={m} u={page.unit} />;
+    case "group": return <GroupPage key={page.group} m={m} g={page.group} />;
+    case "function": return <FunctionPage key={page.key} m={m} g={page.group} k={page.key} />;
+    case "header": return <HeaderPage key={page.file} m={m} file={page.file} />;
+  }
+}
