@@ -316,8 +316,18 @@ FunctionStat &function_stat(tree decl)
   // Resolve the name now, while the decl is certainly alive; trees are
   // garbage collected and must not be dereferenced later.
   FunctionStat stat;
-  const char *name = lang_hooks.decl_printable_name(decl, 1);
+  // An IPA clone (".isra", ".constprop", ...) has a name of its own that
+  // lacks the template arguments; take the name of the function it was
+  // cloned from, and keep the clone's suffix.
+  tree origin = DECL_ORIGIN(decl);
+  const char *name = lang_hooks.decl_printable_name(origin, 1);
   stat.name = name ? name : "<anonymous>";
+  if (origin != decl && DECL_NAME(decl)) {
+    const char *suffix = strchr(IDENTIFIER_POINTER(DECL_NAME(decl)), '.');
+    if (suffix && stat.name.find('.') == std::string::npos) {
+      stat.name += suffix;
+    }
+  }
   expanded_location loc = expand_location(DECL_SOURCE_LOCATION(decl));
   if (loc.file) {
     stat.file = loc.file;
@@ -327,15 +337,18 @@ FunctionStat &function_stat(tree decl)
 }
 
 // Linkage and the assembler name are settled once the function is in the
-// symbol table, i.e. by the time passes run on it.
+// symbol table, i.e. by the time passes run on it. The linkage is that of
+// the function in the source: an IPA clone is always local, but it is the
+// same function as the one it was cloned from, as far as other units go.
 void update_linkage(FunctionStat &stat, tree decl)
 {
   if (stat.asm_name.empty() && DECL_ASSEMBLER_NAME_SET_P(decl)) {
     stat.asm_name = IDENTIFIER_POINTER(DECL_ASSEMBLER_NAME_RAW(decl));
   }
-  stat.comdat = DECL_COMDAT(decl);
-  stat.is_public = TREE_PUBLIC(decl);
-  stat.declared_inline = DECL_DECLARED_INLINE_P(decl);
+  tree origin = DECL_ORIGIN(decl);
+  stat.comdat = DECL_COMDAT(origin);
+  stat.is_public = TREE_PUBLIC(origin);
+  stat.declared_inline = DECL_DECLARED_INLINE_P(origin);
 }
 
 // ---------------------------------------------------------------------------

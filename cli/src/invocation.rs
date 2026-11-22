@@ -217,6 +217,9 @@ pub struct Function<'a> {
     pub passes_ns: u64,
     /// Parse time; only known for some functions (see the plugin).
     pub parse_ns: u64,
+    /// Linkage flags describe the function in the source; for an IPA clone
+    /// (".isra", ".constprop", ...), the function it was cloned from.
+    ///
     /// Vague linkage (inline functions, template instances): every unit
     /// using it compiles its own copy and the linker keeps one.
     pub comdat: bool,
