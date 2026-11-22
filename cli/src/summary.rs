@@ -239,7 +239,10 @@ pub fn summarize(
             }
         })
         .collect();
-    label_variants(&mut units, records);
+    let sources: Vec<String> = units.iter().map(|u| u.source.clone()).collect();
+    for (u, v) in units.iter_mut().zip(variant_labels(&sources, records, cwd)) {
+        u.variant = v;
+    }
     units.sort_by_key(|u| std::cmp::Reverse(u.wall_ns));
 
     let mut phase_totals: HashMap<Phase, u64> = HashMap::new();
@@ -350,35 +353,86 @@ pub fn summarize(
     }
 }
 
-/// For sources compiled more than once, the options that are not shared by
-/// all of their compiles become each compile's variant label.
-fn label_variants(units: &mut [UnitStats], records: &[Invocation]) {
-    let mut by_source: HashMap<String, Vec<usize>> = HashMap::new();
-    for (i, u) in units.iter().enumerate() {
-        by_source.entry(u.source.clone()).or_default().push(i);
+/// For sources compiled more than once, a label for each compile that tells
+/// it apart from the others: the options not shared by all of them, or, when
+/// some share the same options (one source in several targets), the parts of
+/// their dump directory (where the build puts the object) not shared by all.
+fn variant_labels(sources: &[String], records: &[Invocation], root: &Path) -> Vec<Option<String>> {
+    let mut out = vec![None; sources.len()];
+    let mut by_source: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (i, s) in sources.iter().enumerate() {
+        by_source.entry(s).or_default().push(i);
     }
     for indices in by_source.values().filter(|v| v.len() > 1) {
         let options: Vec<Vec<String>> = indices
             .iter()
-            .map(|&i| compile_options(&records[i]))
+            .map(|&i| compile_options(&records[i], root))
             .collect();
+        let mut labels = not_shared(&options, " ");
+        if !all_distinct(&labels) {
+            let dirs: Vec<Vec<String>> = indices.iter().map(|&i| dump_dir(&records[i])).collect();
+            labels = not_shared(&dirs, "/");
+        }
+        if !all_distinct(&labels) {
+            for (k, label) in labels.iter_mut().enumerate() {
+                let n = format!("#{}", k + 1);
+                *label = if label.is_empty() {
+                    n
+                } else {
+                    format!("{label} {n}")
+                };
+            }
+        }
         for (k, &i) in indices.iter().enumerate() {
-            let distinct: Vec<&str> = options[k]
-                .iter()
-                .filter(|o| !options.iter().all(|other| other.contains(o)))
-                .map(String::as_str)
-                .collect();
-            if !distinct.is_empty() {
-                units[i].variant = Some(distinct.join(" "));
+            if !labels[k].is_empty() {
+                out[i] = Some(std::mem::take(&mut labels[k]));
             }
         }
     }
+    out
+}
+
+/// For each list, its items that are not in every list, joined.
+fn not_shared(lists: &[Vec<String>], sep: &str) -> Vec<String> {
+    lists
+        .iter()
+        .map(|list| {
+            list.iter()
+                .filter(|item| !lists.iter().all(|other| other.contains(item)))
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(sep)
+        })
+        .collect()
+}
+
+fn all_distinct(labels: &[String]) -> bool {
+    let set: std::collections::HashSet<&String> = labels.iter().collect();
+    set.len() == labels.len()
+}
+
+/// The components of the compile's dump directory (`-dumpdir`), which the
+/// GCC driver derives from the output file.
+fn dump_dir(r: &Invocation) -> Vec<String> {
+    let argv = &r.process.argv;
+    argv.iter()
+        .position(|a| a == "-dumpdir")
+        .and_then(|i| argv.get(i + 1))
+        .map(|d| {
+            d.split('/')
+                .filter(|c| !c.is_empty() && *c != ".")
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The options of a compiler command that describe the compile, without
-/// per-file paths (outputs, dump and dependency files, plugins).
-fn compile_options(r: &Invocation) -> Vec<String> {
-    const WITH_VALUE: &[&str] = &[
+/// per-file paths (outputs, dump and dependency files, plugins). Options
+/// whose value is a separate argument are joined with it, and paths are
+/// shown relative to the project root.
+fn compile_options(r: &Invocation, root: &Path) -> Vec<String> {
+    const SKIP_WITH_VALUE: &[&str] = &[
         "-o",
         "-MD",
         "-MMD",
@@ -391,13 +445,41 @@ fn compile_options(r: &Invocation) -> Vec<String> {
         "-auxbase",
         "-auxbase-strip",
     ];
+    const WITH_VALUE: &[&str] = &["-D", "-U", "-x", "-imultiarch", "-imultilib"];
+    const WITH_PATH: &[&str] = &[
+        "-isystem",
+        "-iquote",
+        "-idirafter",
+        "-include",
+        "-imacros",
+        "-iprefix",
+        "-iwithprefix",
+        "-iwithprefixbefore",
+        "-isysroot",
+    ];
+    let path = |p: &str| crate::causes::display_path(&r.process.cwd, p, root);
     let mut out = Vec::new();
     let mut args = r.process.argv.iter().skip(1);
     while let Some(a) = args.next() {
-        if WITH_VALUE.contains(&a.as_str()) {
+        let a = a.as_str();
+        if SKIP_WITH_VALUE.contains(&a) {
             args.next();
+        } else if a == "-I" {
+            if let Some(v) = args.next() {
+                out.push(format!("-I{}", path(v)));
+            }
+        } else if WITH_VALUE.contains(&a) {
+            if let Some(v) = args.next() {
+                out.push(format!("{a}{v}"));
+            }
+        } else if WITH_PATH.contains(&a) {
+            if let Some(v) = args.next() {
+                out.push(format!("{a} {}", path(v)));
+            }
+        } else if let Some(p) = a.strip_prefix("-I") {
+            out.push(format!("-I{}", path(p)));
         } else if a.starts_with('-') && !a.starts_with("-fplugin") {
-            out.push(a.clone());
+            out.push(a.to_owned());
         }
     }
     out
@@ -610,5 +692,59 @@ mod tests {
         let r = record(0, 1, 0);
         assert_eq!(source_name(&r, Path::new("/src")), "a.cc");
         assert_eq!(source_name(&r, Path::new("/other")), "/src/a.cc");
+    }
+
+    fn compile(argv: &[&str]) -> Invocation {
+        let mut r = record(0, 1, 0);
+        r.process.argv = argv.iter().map(|a| a.to_string()).collect();
+        r
+    }
+
+    #[test]
+    fn variants_are_told_apart_by_options_with_their_values() {
+        let records = [
+            compile(&["cc1plus", "-D", "A=1", "-std=c++17", "-o", "x.s"]),
+            compile(&["cc1plus", "-D", "A=2", "-std=c++17", "-o", "y.s"]),
+            compile(&["cc1plus", "-isystem", "/src/third/inc", "-std=c++20"]),
+        ];
+        let sources = vec!["a.cc".to_string(); 3];
+        assert_eq!(
+            variant_labels(&sources, &records, Path::new("/src")),
+            [
+                Some("-DA=1 -std=c++17".into()),
+                Some("-DA=2 -std=c++17".into()),
+                Some("-isystem third/inc -std=c++20".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn variants_with_the_same_options_are_told_apart_by_dump_directory() {
+        let records = [
+            compile(&["cc1plus", "-O2", "-dumpdir", "CMakeFiles/lib.dir/src/"]),
+            compile(&["cc1plus", "-O2", "-dumpdir", "test/CMakeFiles/t1.dir/"]),
+            compile(&["cc1plus", "-O2", "-dumpdir", "test/CMakeFiles/t2.dir/"]),
+            compile(&["cc1plus", "-O3"]),
+        ];
+        let sources = vec!["a.cc".to_string(); 3];
+        assert_eq!(
+            variant_labels(&sources, &records[..3], Path::new("/src")),
+            [
+                Some("lib.dir/src".into()),
+                Some("test/t1.dir".into()),
+                Some("test/t2.dir".into()),
+            ]
+        );
+        // Neither tells them apart: numbered.
+        let same = [records[3].clone(), records[3].clone()];
+        assert_eq!(
+            variant_labels(&sources[..2], &same, Path::new("/src")),
+            [Some("#1".into()), Some("#2".into())]
+        );
+        // Compiled once: no label.
+        assert_eq!(
+            variant_labels(&sources[..1], &records[..1], Path::new("/src")),
+            [None]
+        );
     }
 }
