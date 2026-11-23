@@ -21,8 +21,10 @@ parallel compiles) and the functions optimized again and again in several
 units. `gnumonic report` shows every section: compile time by phase, GCC's
 timevars where available, optimization passes, functions, templates and
 included headers (`--brief` for the overview, `--json` for the complete
-machine-readable summary). `gnumonic headers` measures what including the
-project's most included headers costs, by compiling each on its own.
+machine-readable summary). `gnumonic headers` measures what compiling each of
+the project's most included headers on its own costs. That is not what removing
+an include saves: what a header contains can depend on what comes before it, and
+the costs of headers overlap.
 `gnumonic export --out DIR` writes the data as CSV tables (units, functions,
 the time of each pass on each function, includes and every #include directive,
 passes, garbage collections, timevars) for DuckDB, pandas or SQLite.
@@ -79,6 +81,7 @@ gnumonic injects its plugin through `LD_PRELOAD` into the GCC driver, so:
   Where GCC lists the plugins it loaded, gnumonic's is listed: in the comments of
   `-fverbose-asm` and in SARIF diagnostics (where newer GCCs also list the
   plugin's options).
+- A compilation that `-Wfatal-errors` stops leaves no record.
 - AddressSanitizer refuses to run when another library is preloaded first, so
   gnumonic adds `verify_asan_link_order=0` to `ASAN_OPTIONS` (other options are
   kept, and an explicit setting is respected).

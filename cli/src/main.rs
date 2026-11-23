@@ -72,8 +72,8 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
-    /// Measure what including each header costs, by compiling it alone with
-    /// a recorded compiler command (experimental).
+    /// Measure what compiling each header on its own costs, with a recorded
+    /// compiler command (experimental).
     Headers {
         /// Session directory (default: the latest in ./.gnumonic).
         session: Option<PathBuf>,

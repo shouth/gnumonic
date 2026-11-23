@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// `gnumonic headers`: measure what including a header costs, directly.
+// `gnumonic headers`: measure what compiling a header on its own costs.
 //
 // Experimental. For each candidate header, a file containing only
 // `#include "<header>"` is compiled with -fsyntax-only, using the exact
 // compiler command of a unit that includes it, and an empty file is compiled
-// the same way. The difference is the header's standalone cost: an upper
-// bound of what removing the include from a unit could save (headers it pulls
-// in may be included by other headers too).
+// the same way. The difference is the header's standalone cost. It says nothing
+// exact about removing the include from a unit: what the header contains can
+// depend on the includes and macros before it, the flags are those of one unit,
+// and headers it pulls in may be included by others too, so the costs of
+// headers overlap and do not add up.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -126,7 +128,7 @@ pub fn run(args: Args) -> Result<()> {
     sorted.sort_by_key(|m| {
         std::cmp::Reverse(m.standalone_ns.unwrap_or(0) * m.units_including as u64)
     });
-    println!("Cost of including each header alone (experimental; upper bounds)");
+    println!("Cost of compiling each header on its own (experimental; costs overlap)");
     println!(
         "  {:<56} {:>6} {:>10} {:>12} {:>9}",
         "header", "units", "alone", "x units", "peak RSS"
