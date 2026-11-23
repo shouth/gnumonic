@@ -423,6 +423,127 @@ fn check_asan_program(cxx: &Path) {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "7\n");
 }
 
+/// Objects are the same as without gnumonic with the options that make GCC
+/// write its command line into them: the plugin's own options, which name the
+/// session, must not get there; those of the user's plugins must.
+fn check_recorded_options(cxx: &Path) {
+    let cxx = fs::canonicalize(cxx).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(
+        dir.join("a.cc"),
+        "#include <vector>\ntemplate <class T> T f(T t) { return t; }\n\
+         int main() { std::vector<int> v(3); return f(0) + (int) v.size() - 3; }\n",
+    )
+    .unwrap();
+    fs::write(dir.join("a.c"), "int main(void) { return 0; }\n").unwrap();
+    fs::write(
+        dir.join("other.cc"),
+        "#include <gcc-plugin.h>\nint plugin_is_GPL_compatible;\n\
+         int plugin_init(plugin_name_args *, plugin_gcc_version *) { return 0; }\n",
+    )
+    .unwrap();
+    let headers = Command::new(&cxx)
+        .arg("-print-file-name=plugin")
+        .output()
+        .unwrap();
+    let headers = String::from_utf8_lossy(&headers.stdout).trim().to_owned() + "/include";
+    let other = run(Command::new(&cxx).current_dir(dir).args([
+        "-shared",
+        "-fPIC",
+        "-fno-rtti",
+        "-w",
+        &format!("-I{headers}"),
+        "other.cc",
+        "-o",
+        "other.so",
+    ]));
+    assert!(
+        other.status.success(),
+        "{}",
+        String::from_utf8_lossy(&other.stderr)
+    );
+
+    let compile = |flags: &str, source: &str| {
+        let lang = if source.ends_with(".c") { "c" } else { "c++" };
+        // The same names every time: some of the options record them.
+        format!(
+            "'{}' -O2 -x {lang} {flags} -c {source} -o out",
+            cxx.display()
+        )
+    };
+    let other = "-fplugin=./other.so -fplugin-arg-other-key=value";
+    let mut builds = Vec::new();
+    for flags in [
+        "-g".to_owned(),
+        "-frecord-gcc-switches".to_owned(),
+        "-flto -frandom-seed=1".to_owned(),
+        "-g -flto -ffat-lto-objects -frandom-seed=1".to_owned(),
+        format!("-g -frecord-gcc-switches {other}"),
+    ] {
+        for source in ["a.cc", "a.c"] {
+            builds.push((format!("{flags} {source}"), compile(&flags, source)));
+        }
+    }
+    // Compiled and linked: the link runs lto1.
+    builds.push((
+        "lto link".to_owned(),
+        format!(
+            "{} && '{}' -O2 -g -flto -frandom-seed=1 out.o -o out",
+            compile("-g -flto -frandom-seed=1", "a.cc").replace("-o out", "-o out.o"),
+            cxx.display()
+        ),
+    ));
+
+    for (i, (what, build)) in builds.iter().enumerate() {
+        let what = format!("{}: {what}", cxx.display());
+        let build = |session: Option<&str>| {
+            let mut cmd = match session {
+                Some(session) => {
+                    let mut cmd = gnumonic(&dir.join("cache"));
+                    cmd.args(["--no-report", "--out", session, "--compiler"])
+                        .arg(&cxx)
+                        .args(["sh", "-c", build]);
+                    cmd
+                }
+                None => {
+                    let mut cmd = Command::new("sh");
+                    cmd.args(["-c", build]);
+                    cmd
+                }
+            };
+            let out = run(cmd.current_dir(dir));
+            assert!(
+                out.status.success(),
+                "{what}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            fs::read(dir.join("out")).unwrap()
+        };
+        let plain = build(None);
+        assert!(
+            plain == build(None),
+            "{what}: not reproducible to begin with"
+        );
+        // Two sessions, so two session directories.
+        for session in ["session", "another-session"] {
+            let session = format!("{session}-{i}");
+            assert!(
+                plain == build(Some(&session)),
+                "{what}: differs when measured"
+            );
+            assert!(
+                !records(&dir.join(&session)).is_empty(),
+                "{what}: not measured"
+            );
+        }
+        if what.contains("-fplugin") {
+            let find = |text: &[u8]| plain.windows(text.len()).any(|w| w == text);
+            assert!(find(b"fplugin-arg-other-key=value"), "{what}");
+        }
+    }
+}
+
 /// Through ccache: a cache miss is measured, a hit is not compiled (so not
 /// recorded), and the report says that ccache is in use.
 fn check_ccache(cxx: &Path) {
@@ -437,6 +558,16 @@ fn check_ccache(cxx: &Path) {
         "#include <map>\nint a() { std::map<int, int> m; return m.size(); }\n",
     )
     .unwrap();
+    // -g makes GCC write its command line into the object. What ccache has
+    // without gnumonic, in a cache of its own:
+    let plain = run(Command::new(&ccache)
+        .current_dir(dir)
+        .env("CCACHE_DIR", dir.join("ccache-plain"))
+        .arg(cxx)
+        .args(["-O2", "-g", "-c", "a.cc", "-o", "a.o"]));
+    assert!(plain.status.success());
+    let plain = fs::read(dir.join("a.o")).unwrap();
+
     let build = |session: &str| {
         run(gnumonic(&dir.join("cache"))
             .current_dir(dir)
@@ -445,7 +576,7 @@ fn check_ccache(cxx: &Path) {
             .arg(cxx)
             .arg(&ccache)
             .arg(cxx)
-            .args(["-O2", "-c", "a.cc", "-o", "a.o"]))
+            .args(["-O2", "-g", "-c", "a.cc", "-o", "a.o"]))
     };
     let miss = build("miss");
     assert!(
@@ -460,12 +591,26 @@ fn check_ccache(cxx: &Path) {
     );
     assert!(String::from_utf8_lossy(&miss.stderr).contains("ccache is in use"));
     let measured = fs::read(dir.join("a.o")).unwrap();
+    assert!(measured == plain, "ccache caches another object");
 
     let hit = build("hit");
     assert!(hit.status.success());
     assert_eq!(records(&dir.join("hit")).len(), 0, "ccache hit recorded");
     assert!(String::from_utf8_lossy(&hit.stderr).contains("ccache may have served"));
-    assert_eq!(fs::read(dir.join("a.o")).unwrap(), measured);
+    assert!(fs::read(dir.join("a.o")).unwrap() == measured);
+
+    // A unit cached without gnumonic is a hit with it: the keys are the same.
+    let mut cached = gnumonic(&dir.join("cache"));
+    cached
+        .current_dir(dir)
+        .env("CCACHE_DIR", dir.join("ccache-plain"))
+        .args(["--out", "plain-hit", "--compiler"])
+        .arg(cxx)
+        .arg(&ccache)
+        .arg(cxx)
+        .args(["-O2", "-g", "-c", "a.cc", "-o", "a.o"]);
+    assert!(run(&mut cached).status.success());
+    assert_eq!(records(&dir.join("plain-hit")).len(), 0, "another key");
 }
 
 #[test]
@@ -479,6 +624,7 @@ fn captures_compiler_runs() {
             continue;
         };
         check_capture(&cxx);
+        check_recorded_options(&cxx);
         check_asan_program(&cxx);
         check_ccache(&cxx);
         tested += 1;

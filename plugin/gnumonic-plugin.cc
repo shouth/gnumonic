@@ -60,9 +60,11 @@
 #include <input.h>
 #include <langhooks.h>
 #include <options.h>
+#include <opts.h>
 #include <pass_manager.h>
 #include <plugin-version.h>
 #include <timevar.h>
+#include <toplev.h>
 #include <tree-pass.h>
 #include <tree.h>
 
@@ -1035,6 +1037,27 @@ bool parse_args(const plugin_name_args *args)
   return true;
 }
 
+// Takes this plugin's own options out of the command line GCC saved, which it
+// writes into objects (DW_AT_producer with -g, -frecord-gcc-switches, the
+// options of an LTO object). They name the session, so every measurement would
+// produce different objects. GCC has acted on the options by now.
+void forget_own_options(const plugin_name_args *args)
+{
+  const std::string arg_prefix = std::string(args->base_name) + "-";
+  unsigned kept = 0;
+  for (unsigned i = 0; i < save_decoded_options_count; ++i) {
+    const cl_decoded_option &option = save_decoded_options[i];
+    bool own = option.arg
+      && ((option.opt_index == OPT_fplugin_ && std::strcmp(option.arg, args->full_name) == 0)
+        || (option.opt_index == OPT_fplugin_arg_
+          && std::strncmp(option.arg, arg_prefix.c_str(), arg_prefix.size()) == 0));
+    if (!own) {
+      save_decoded_options[kept++] = option;
+    }
+  }
+  save_decoded_options_count = kept;
+}
+
 } // namespace
 
 int plugin_init(plugin_name_args *args, plugin_gcc_version *version)
@@ -1048,6 +1071,7 @@ int plugin_init(plugin_name_args *args, plugin_gcc_version *version)
     return 1;
   }
   gcc_ver = version;
+  forget_own_options(args);
 
   // Plugins are initialised before toplev starts the timers. Enable timevars
   // unless GCC will create (and print) them itself for the user.

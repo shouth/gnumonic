@@ -71,8 +71,14 @@ gnumonic injects its plugin through `LD_PRELOAD` into the GCC driver, so:
   library; they still run normally.
 - With ccache (as a CMake compiler launcher or through its masquerade links),
   units served from the cache are not compiled and therefore not measured; the
-  report says so. Use `CCACHE_DISABLE=1` to measure every unit. Measuring does
-  not change ccache's keys or the cached objects.
+  report says so. Use `CCACHE_DISABLE=1` to measure every unit. Units that are
+  compiled are cached under the same keys, with the same objects, as without
+  gnumonic.
+- Objects are the same as without gnumonic, also with options that make GCC
+  write its command line into them (`-g`, `-frecord-gcc-switches`, `-flto`).
+  Where GCC lists the plugins it loaded, gnumonic's is listed: in the comments of
+  `-fverbose-asm` and in SARIF diagnostics (where newer GCCs also list the
+  plugin's options).
 - AddressSanitizer refuses to run when another library is preloaded first, so
   gnumonic adds `verify_asan_link_order=0` to `ASAN_OPTIONS` (other options are
   kept, and an explicit setting is respected).
