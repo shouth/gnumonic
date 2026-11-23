@@ -17,6 +17,7 @@ use crate::body_tree::{Bodies, BodyLimits, BodyTrees};
 use crate::causes::display_path;
 use crate::functions::{group_key, identity};
 use crate::include_cost::Measurement;
+use crate::include_reach::{BuildReach, Reach, ReachColumns};
 use crate::invocation::{BodyKind, Invocation, Phase};
 use crate::limits::{Limit, Limits};
 use crate::pass_tree::{
@@ -58,6 +59,8 @@ pub struct View<'a> {
     limits: Vec<(&'static str, Limit)>,
     passes: PassColumns,
     includes: IncludeColumns,
+    /// What is below each included file, along all #include directives.
+    include_reach: ReachColumns,
     /// Size of included files, by display path.
     header_bytes: Vec<(Sid, u64)>,
     timevars: TimevarColumns,
@@ -254,6 +257,7 @@ pub fn build<'a>(
     let mut body_names = Strings::default();
     let mut passes = PassColumns::default();
     let mut includes = IncludeColumns::default();
+    let mut build_reach = BuildReach::default();
     let mut header_bytes: HashMap<Sid, u64> = HashMap::new();
     let mut timevars = TimevarColumns::default();
     for (u, r) in records.iter().enumerate() {
@@ -357,6 +361,14 @@ pub fn build<'a>(
             }
         }
 
+        if let Some(reach) = Reach::new(r, display) {
+            let main = r.unit.main_input.as_deref().map(display);
+            build_reach.add(&reach, |path| {
+                let pseudo = path.rsplit('/').next().is_some_and(|n| n.starts_with('<'));
+                (!pseudo && main.as_deref() != Some(path)).then(|| strings.id(path))
+            });
+        }
+
         for t in r.timevars().unwrap_or_default() {
             let parent = strings.id(&t.name);
             timevars.unit.push(unit);
@@ -427,6 +439,7 @@ pub fn build<'a>(
         limits: limits.resolved(),
         passes,
         includes,
+        include_reach: build_reach.columns(limits.get("header-files")),
         header_bytes,
         timevars,
         include_costs,
