@@ -30,7 +30,8 @@ pub struct IncludedHeader {
     /// The path as the compiler opened it, made absolute.
     pub absolute_path: String,
     pub units_including: usize,
-    /// Inclusive preprocessing (and, in C++, lexing) time, summed.
+    /// Preprocessing (and, in C++, lexing) time including nested headers,
+    /// summed; a read of the file within itself counts once.
     pub preprocess_ns: u64,
     pub bytes: Option<u64>,
     /// Included directly by a unit's source or by a header of the project,
@@ -56,12 +57,10 @@ pub fn analyze(records: &[Invocation], root: &Path) -> Causes {
         let mut seen = vec![false; inc.files.len()];
         // A node's includer is the project's when it is the main file
         // (parent -1) or a file shown relative to the project root.
-        let in_project: Vec<bool> = inc
-            .files
-            .iter()
-            .map(|f| !Path::new(&display(r, &f.path)).is_absolute())
-            .collect();
-        for &(file, parent, ns) in &inc.nodes {
+        let paths: Vec<String> = inc.files.iter().map(|f| display(r, &f.path)).collect();
+        let in_project: Vec<bool> = paths.iter().map(|p| !Path::new(p).is_absolute()).collect();
+        let inside_itself = inc.inside_itself(&paths);
+        for (n, &(file, parent, ns)) in inc.nodes.iter().enumerate() {
             let from_project = parent < 0
                 || inc
                     .nodes
@@ -73,7 +72,7 @@ pub fn analyze(records: &[Invocation], root: &Path) -> Causes {
             if f.path.starts_with('<') {
                 continue;
             }
-            let path = display(r, &f.path);
+            let path = paths[file].clone();
             if mains.contains(&path) {
                 continue;
             }
@@ -92,7 +91,9 @@ pub fn analyze(records: &[Invocation], root: &Path) -> Causes {
                     included_by_project: false,
                     example_unit: i,
                 });
-            entry.preprocess_ns += ns;
+            if !inside_itself[n] {
+                entry.preprocess_ns += ns;
+            }
             if from_project && !entry.included_by_project {
                 entry.included_by_project = true;
                 entry.example_unit = i;

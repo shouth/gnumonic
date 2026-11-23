@@ -141,6 +141,8 @@ struct IncludeColumns {
     /// Parent node index within the unit, -1 for the main file.
     parent: Vec<i64>,
     preprocess_ns: Vec<u64>,
+    /// Inside another read of the same file, whose time its own is part of.
+    inside_itself: Vec<bool>,
     /// Included by the unit's source or by a header of the project.
     from_project: Vec<bool>,
 }
@@ -323,7 +325,8 @@ pub fn build<'a>(
         if let Some(inc) = &r.includes {
             let paths: Vec<String> = inc.files.iter().map(|f| display(&f.path)).collect();
             let in_project: Vec<bool> = paths.iter().map(|p| !Path::new(p).is_absolute()).collect();
-            for &(file, parent, ns) in &inc.nodes {
+            let inside_itself = inc.inside_itself(&paths);
+            for (n, &(file, parent, ns)) in inc.nodes.iter().enumerate() {
                 let Some(path) = paths.get(file) else {
                     continue;
                 };
@@ -340,6 +343,7 @@ pub fn build<'a>(
                 includes.file.push(sid);
                 includes.parent.push(parent);
                 includes.preprocess_ns.push(ns);
+                includes.inside_itself.push(inside_itself[n]);
                 includes.from_project.push(from_project);
             }
         }

@@ -322,8 +322,9 @@ export function buildModel(view: View): Model {
       };
       headerMap.set(f, e);
     }
-    e.preprocess += I.preprocess_ns[i];
-    add(e.units, I.unit[i], I.preprocess_ns[i]);
+    const ns = I.inside_itself?.[i] ? 0 : I.preprocess_ns[i];
+    e.preprocess += ns;
+    add(e.units, I.unit[i], ns);
     if (I.from_project[i]) e.fromProject = true;
   }
 

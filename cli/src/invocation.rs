@@ -401,6 +401,30 @@ pub struct Includes {
     pub directives: Vec<IncludeDirective>,
 }
 
+impl Includes {
+    /// For each node, whether it is inside another node of the same file (an
+    /// include of the file while it is being read): its time is part of that
+    /// node's and must not be added to it. `paths` names `files`.
+    pub fn inside_itself(&self, paths: &[String]) -> Vec<bool> {
+        self.nodes
+            .iter()
+            .map(|&(file, parent, _)| {
+                let path = paths.get(file);
+                let mut at = parent;
+                while let Some(&(f, p, _)) =
+                    usize::try_from(at).ok().and_then(|i| self.nodes.get(i))
+                {
+                    if paths.get(f) == path {
+                        return true;
+                    }
+                    at = p;
+                }
+                false
+            })
+            .collect()
+    }
+}
+
 /// (includer node or -1 for the main file, directive ("include",
 /// "include_next" or "import"), name as written, 1 for <...>, line, node
 /// entered or -1 when it read nothing).
@@ -732,6 +756,22 @@ Time variable                                   usr           sys          wall 
             "diagnostics": {"markers_without_pass": 0, "stale_pass_frames": 0, "timer_owned": false, "finish_ns": 0}
         });
         Invocation::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn reads_of_a_file_within_itself() {
+        // main > a.h > b.h > a.h, then c.h > a.h on its own.
+        let inc: Includes = serde_json::from_value(serde_json::json!({
+            "files": [{"path": "a.h", "bytes": null}, {"path": "b.h", "bytes": null},
+                      {"path": "c.h", "bytes": null}],
+            "nodes": [[0, -1, 100], [1, 0, 20], [0, 1, 5], [2, -1, 9], [0, 3, 4]]
+        }))
+        .unwrap();
+        let paths = ["a.h", "b.h", "c.h"].map(str::to_owned);
+        assert_eq!(
+            inc.inside_itself(&paths),
+            [false, false, true, false, false]
+        );
     }
 
     #[test]

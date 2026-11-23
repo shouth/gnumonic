@@ -206,8 +206,9 @@ function aggregate() {
     if (str(f).startsWith("<") || sources.has(f)) continue;
     let e = headers.get(f);
     if (!e) { e = {file: f, units: new Map(), preprocess: 0, fromProject: false, bytes: bytesOf.get(f)}; headers.set(f, e); }
-    e.preprocess += I.preprocess_ns[i];
-    e.units.set(I.unit[i], (e.units.get(I.unit[i]) || 0) + I.preprocess_ns[i]);
+    const ns = I.inside_itself[i] ? 0 : I.preprocess_ns[i];
+    e.preprocess += ns;
+    e.units.set(I.unit[i], (e.units.get(I.unit[i]) || 0) + ns);
     if (I.from_project[i]) e.fromProject = true;
   }
   const costs = new Map(D.include_costs.map(c => [c.header, c]));
