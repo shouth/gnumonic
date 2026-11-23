@@ -286,7 +286,11 @@ pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Resu
                 d.target.push(*target);
                 let file = inc.directive_files.get(i).copied().unwrap_or(-1);
                 let file = usize::try_from(file).ok().and_then(|f| inc.files.get(f));
-                d.file.push(strings.opt(file.map(|f| f.path.as_str())));
+                let sid = strings.opt(file.map(|f| f.path.as_str()));
+                if let Some(bytes) = file.and_then(|f| f.bytes) {
+                    include_bytes.insert(sid, bytes);
+                }
+                d.file.push(sid);
             }
         }
 
@@ -604,10 +608,12 @@ mod tests {
                 ["anon", null, -1, 0, 0, 0]
             ], "passes": [[[0, 60], [1, 40]], [[0, 50]], []],
                "bodies": [[0, 1, 9, 5], null, [3, 0, 7, 7]]},
-            "includes": {"files": [{"path": "/p/a.h", "bytes": 42}, {"path": "<built-in>", "bytes": null}],
+            "includes": {"files": [{"path": "/p/a.h", "bytes": 42}, {"path": "<built-in>", "bytes": null},
+                                   {"path": "/p/x/../a.h", "bytes": 42}],
                          "nodes": [[0, -1, 11], [1, 0, 2]],
-                         "directives": [[-1, "include", "a.h", 0, 1, 0], [0, "include", "a.h", 0, 2, -1]],
-                         "directive_files": [0, -1]},
+                         "directives": [[-1, "include", "a.h", 0, 1, 0], [0, "include", "a.h", 0, 2, -1],
+                                        [0, "include", "a.h", 0, 3, -1]],
+                         "directive_files": [0, -1, 2]},
             "status": {"errors": false},
             "diagnostics": {"markers_without_pass": 1, "stale_pass_frames": 0, "timer_owned": true, "finish_ns": 4}
         });
@@ -640,12 +646,16 @@ mod tests {
         assert_eq!(ib.files[0].path, "/p/a.h");
         assert_eq!(ib.files[0].bytes, Some(42));
         assert_eq!(ib.directives, ia.directives);
-        let named = |i: &Includes| -> Vec<Option<String>> {
-            let file = |f: &i64| usize::try_from(*f).ok().map(|f| i.files[f].path.clone());
+        // Also files only directives name, with their sizes.
+        let named = |i: &Includes| -> Vec<Option<(String, Option<u64>)>> {
+            let file = |f: &i64| {
+                let f = &i.files[usize::try_from(*f).ok()?];
+                Some((f.path.clone(), f.bytes))
+            };
             i.directive_files.iter().map(file).collect()
         };
         assert_eq!(named(ib), named(ia));
-        assert_eq!(named(ib), [Some("/p/a.h".to_owned()), None]);
+        assert_eq!(named(ib)[2], Some(("/p/x/../a.h".to_owned(), Some(42))));
         assert_eq!(b.passes[0].self_ns, 8);
         assert_eq!(b.gc.events, a.gc.events);
         assert_eq!(b.own, a.own);
