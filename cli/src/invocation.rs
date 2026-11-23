@@ -399,6 +399,10 @@ pub struct Includes {
     /// records without them.
     #[serde(default)]
     pub directives: Vec<IncludeDirective>,
+    /// Parallel to `directives`: the file each names, as GCC finds it (index
+    /// into `files`, -1 if not known). Empty in records without it.
+    #[serde(default)]
+    pub directive_files: Vec<i64>,
 }
 
 impl Includes {

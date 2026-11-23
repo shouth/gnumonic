@@ -231,6 +231,12 @@ fn check_capture(cxx: &Path) {
                 cxx.display()
             );
         }
+        // The file of every directive is known, also of those that read
+        // nothing.
+        for (d, file) in inc.directives.iter().zip(&inc.directive_files) {
+            assert!(*file >= 0, "{}: {d:?}", cxx.display());
+        }
+        assert_eq!(inc.directives.len(), inc.directive_files.len());
         // The source's #include <vector> is recorded with what it read.
         let vector: Vec<_> = inc.directives.iter().filter(|d| d.2 == "vector").collect();
         assert!(vector.iter().any(|d| d.5 >= 0), "{}", cxx.display());

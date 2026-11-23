@@ -75,6 +75,7 @@
 #include <c-family/c-pragma.h>
 #include <cpplib.h>
 #include <diagnostic-core.h>
+#include <incpath.h>
 #include <line-map.h>
 
 // From GCC 15, cp-tree.h makes this a function of the C++ front end.
@@ -83,6 +84,12 @@
 // parse_in only exists in the C-family front ends; lto1 loads the plugin too,
 // so the reference must not be required to resolve.
 extern cpp_reader *parse_in __attribute__((weak));
+// Only in front ends with the C preprocessor. The first finds the file an
+// #include names (it is made for header units but does nothing with them), the
+// second gives the directories searched for headers.
+extern const char *cpp_probe_header_unit(cpp_reader *, const char *file, bool angle_p, location_t)
+  __attribute__((weak));
+extern struct cpp_dir *get_added_cpp_dirs(incpath_kind) __attribute__((weak));
 // Only in the C++ front end (read by processing_template_decl and by
 // DECL_CLONED_FUNCTION_P).
 extern struct saved_scope *scope_chain __attribute__((weak));
@@ -440,10 +447,20 @@ std::vector<IncludeNode> include_nodes;
 std::vector<int> include_stack;
 void (*previous_file_change)(cpp_reader *, const line_map_ordinary *);
 
+// The index of a file in include_files, where it is added if new.
+std::size_t include_file(const std::string &path)
+{
+  auto inserted = include_file_index.emplace(path, include_files.size());
+  if (inserted.second) {
+    include_files.push_back(path);
+  }
+  return inserted.first->second;
+}
+
 // Every #include directive, also those that read nothing (a file already read
 // under an include guard or #pragma once): the node it is in (-1: the main
-// file), the name as written, and the node it entered (-1 if none). libcpp
-// does not tell which file a skipped directive names.
+// file), the name as written, the node it entered (-1 if none), and the file
+// it names.
 struct IncludeDirective
 {
   int includer;
@@ -453,6 +470,8 @@ struct IncludeDirective
   bool angle;
   int line;
   int target;
+  // Index into include_files, -1 if not known.
+  long file;
 };
 std::vector<IncludeDirective> include_directives;
 long pending_directive = -1;
@@ -462,10 +481,10 @@ void on_include(cpp_reader *reader, location_t loc, const unsigned char *directi
   const cpp_token **comments)
 {
   int includer = include_stack.empty() ? -1 : include_stack.back();
+  const char *kind = directive ? reinterpret_cast<const char *>(directive) : "";
   pending_directive = static_cast<long>(include_directives.size());
   include_directives.push_back(
-    IncludeDirective { includer, directive ? reinterpret_cast<const char *>(directive) : "", name ? name : "", angle != 0,
-      expand_location(loc).line, -1 });
+    IncludeDirective { includer, kind, name ? name : "", angle != 0, expand_location(loc).line, -1, -1 });
   if (previous_include) {
     previous_include(reader, loc, directive, name, angle, comments);
   }
@@ -475,16 +494,7 @@ void on_file_change(cpp_reader *reader, const line_map_ordinary *map)
 {
   if (map) {
     if (map->reason == LC_ENTER) {
-      std::string name = ORDINARY_MAP_FILE_NAME(map);
-      auto it = include_file_index.find(name);
-      std::size_t file;
-      if (it != include_file_index.end()) {
-        file = it->second;
-      } else {
-        file = include_files.size();
-        include_files.push_back(name);
-        include_file_index.emplace(name, file);
-      }
+      std::size_t file = include_file(ORDINARY_MAP_FILE_NAME(map));
       int parent = include_stack.empty() ? -1 : include_stack.back();
       // The file a directive just named, if it is read from where it was.
       if (pending_directive >= 0 && include_directives[pending_directive].includer == parent) {
@@ -501,6 +511,128 @@ void on_file_change(cpp_reader *reader, const line_map_ordinary *map)
   }
   if (previous_file_change) {
     previous_file_change(reader, map);
+  }
+}
+
+bool is_file(const std::string &path)
+{
+  struct stat st;
+  return stat(path.c_str(), &st) == 0 && !S_ISDIR(st.st_mode);
+}
+
+bool same_file(const std::string &a, const std::string &b)
+{
+  struct stat sa, sb;
+  return a == b
+    || (stat(a.c_str(), &sa) == 0 && stat(b.c_str(), &sb) == 0 && sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino);
+}
+
+// The directory of a file as libcpp puts it before a name.
+std::string directory_prefix(const std::string &path)
+{
+  std::size_t slash = path.rfind('/');
+  return slash == std::string::npos ? std::string() : path.substr(0, slash + 1);
+}
+
+// A file found for a directive, and the directories libcpp would go on to for
+// #include_next in it (not known when it was not found in one of them).
+struct FoundFile
+{
+  std::string path;
+  bool next_known = false;
+  const cpp_dir *next = nullptr;
+};
+
+std::string path_in(const cpp_dir *dir, const std::string &name)
+{
+  std::string path = dir->name;
+  if (!path.empty() && path.back() != '/') {
+    path += '/';
+  }
+  return path + name;
+}
+
+// Searches for a name in the directories from DIR on, as libcpp does.
+FoundFile search_from(const cpp_dir *dir, const std::string &name)
+{
+  FoundFile found;
+  for (; dir && !dir->construct; dir = dir->next) {
+    std::string path = path_in(dir, name);
+    if (is_file(path)) {
+      found.path = path;
+      found.next_known = true;
+      found.next = dir->next;
+      break;
+    }
+  }
+  return found;
+}
+
+// Finds the file each directive names, also of those that read nothing, which
+// libcpp does not report. Asked for a name, it answers from what it found
+// before. That has to wait until everything is preprocessed: it would report a
+// missing file itself, less precisely than the directive does (which ends the
+// compilation). It is not asked for what depends on the file the directive is
+// in; that is searched for in the same way.
+void find_directive_files()
+{
+  if (!&parse_in || !parse_in || !cpp_probe_header_unit || !get_added_cpp_dirs) {
+    return;
+  }
+  const std::string main_prefix = directory_prefix(main_input_filename ? main_input_filename : "");
+  // The directories for "...", then those for <...>.
+  const cpp_dir *directories = get_added_cpp_dirs(INC_QUOTE);
+  // How each node's file was found. A directive comes after the one that read
+  // the file it is in.
+  std::vector<FoundFile> read(include_nodes.size());
+  std::vector<bool> has_next(include_nodes.size());
+  for (const IncludeDirective &d : include_directives) {
+    if (d.includer >= 0 && d.directive == "include_next") {
+      has_next[d.includer] = true;
+    }
+  }
+  for (IncludeDirective &d : include_directives) {
+    FoundFile found;
+    if (d.name.empty()) {
+      continue;
+    }
+    if (d.name[0] == '/') {
+      found.path = d.name;
+    } else if (d.directive == "include_next") {
+      // In the main file, or one with an absolute name, it is an #include.
+      if (d.includer >= 0 && read[d.includer].next_known) {
+        found = search_from(read[d.includer].next, d.name);
+      }
+    } else if (d.angle) {
+      const char *path = cpp_probe_header_unit(parse_in, d.name.c_str(), true, UNKNOWN_LOCATION);
+      found.path = path ? path : "";
+      // For #include_next in it. A directory can be in both parts; this is the
+      // one for <...>. The path can be another one than by the directory:
+      // libcpp shortens those of system headers.
+      for (const cpp_dir *dir = directories; d.target >= 0 && has_next[d.target] && dir; dir = dir->next) {
+        if (same_file(path_in(dir, d.name), found.path)) {
+          found.next_known = true;
+          found.next = dir->next;
+        }
+      }
+    } else {
+      // A quoted name is looked for beside the file it is in first.
+      std::string beside
+        = (d.includer < 0 ? main_prefix : directory_prefix(include_files[include_nodes[d.includer].file])) + d.name;
+      if (is_file(beside)) {
+        found.path = beside;
+        found.next_known = true;
+        found.next = directories;
+      } else {
+        found = search_from(directories, d.name);
+      }
+    }
+    if (!found.path.empty()) {
+      d.file = static_cast<long>(include_file(found.path));
+    }
+    if (d.target >= 0) {
+      read[d.target] = found;
+    }
   }
 }
 
@@ -771,7 +903,11 @@ void on_all_ipa_passes_end(void *, void *) { marks.ipa_end = now_ns(); }
 // ALL_PASSES_START/END bracket the per-function pipeline of each function.
 void on_all_passes_start(void *, void *) { set_once(marks.first_all_passes, now_ns()); }
 void on_all_passes_end(void *, void *) { marks.last_all_passes_end = now_ns(); }
-void on_finish_unit(void *, void *) { marks.finish_unit = now_ns(); }
+void on_finish_unit(void *, void *)
+{
+  marks.finish_unit = now_ns();
+  find_directive_files();
+}
 
 void write_mark(JsonWriter &w, const char *name, std::uint64_t t)
 {
@@ -1048,6 +1184,13 @@ void write_includes(JsonWriter &w)
     w.value(d.line);
     w.value(d.target);
     w.end_array();
+  }
+  w.end_array();
+  // Parallel to "directives": the file each names, an index into "files", -1
+  // if not known.
+  w.key("directive_files").begin_array();
+  for (const IncludeDirective &d : include_directives) {
+    w.value(static_cast<std::int64_t>(d.file));
   }
   w.end_array();
   w.end_object();

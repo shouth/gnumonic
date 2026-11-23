@@ -4,11 +4,12 @@
 // file it names, also directives that read nothing because the file was
 // already read under an include guard or #pragma once (for the CSV export).
 //
-// libcpp reports a directive's file only when it reads it. A directive that
-// read nothing names a file the unit read before, found the same way as an
-// earlier directive that did read: where libcpp starts looking depends on the
-// directive, so a skipped directive takes the file of a directive that read
-// one with the same
+// A directive that read a file names the file it read. Of one that read
+// nothing, the plugin has found the file as libcpp does. Where it has not, as
+// in records written before it did, such a directive names a file the unit read
+// before, found the same way as an earlier directive that did read: where
+// libcpp starts looking depends on the directive, so it takes the file of a
+// directive that read one with the same
 //
 //   #include "x"      name, from a file in the same directory
 //   #include <x>      name
@@ -87,12 +88,21 @@ pub fn edges(r: &Invocation) -> Vec<Edge> {
     }
 
     let mut out = Vec::with_capacity(inc.directives.len());
-    for (includer, directive, name, angle, line, target) in &inc.directives {
+    for (i, (includer, directive, name, angle, line, target)) in inc.directives.iter().enumerate() {
         let Some(from) = path_of(*includer) else {
             continue;
         };
+        // What libcpp found; a file that is not there is none.
+        let named = inc
+            .directive_files
+            .get(i)
+            .and_then(|&f| usize::try_from(f).ok())
+            .filter(|&f| inc.files.get(f).is_some_and(|f| f.bytes.is_some()))
+            .and_then(|f| files.get(f));
         let to = if *target >= 0 {
             path_of(*target)
+        } else if let Some(named) = named {
+            Some(named.clone())
         } else {
             match found.get(&key(&from, directive, name, *angle)) {
                 Some(files) if files.len() == 1 => files.iter().next().cloned(),
@@ -166,6 +176,29 @@ mod tests {
         assert_eq!(e[3].from, PathBuf::from("/p/src/b.h"));
         assert_eq!(to(4).as_deref(), Some("/usr/include/v"));
         assert_eq!(to(6), None);
+    }
+
+    #[test]
+    fn skipped_directives_take_the_file_libcpp_found() {
+        // src/a.cc includes "x.h" (read), and inc/c.h includes "x.h" (skipped),
+        // about which an earlier directive with the same search tells nothing.
+        let mut r = record(
+            &["/p/src/x.h", "/p/inc/c.h", "/p/inc/gone.h"],
+            serde_json::json!([[0, -1, 1], [1, -1, 1]]),
+            serde_json::json!([
+                [-1, "include", "x.h", 0, 1, 0],
+                [-1, "include", "c.h", 0, 2, 1],
+                [1, "include", "x.h", 0, 1, -1],
+                [1, "include", "gone.h", 0, 2, -1]
+            ]),
+        );
+        let inc = r.includes.as_mut().unwrap();
+        inc.directive_files = vec![0, 1, 0, 2];
+        inc.files[0].bytes = Some(1);
+        let e = edges(&r);
+        assert_eq!(e[2].to, Some(PathBuf::from("/p/src/x.h")));
+        assert!(!e[2].read);
+        assert_eq!(e[3].to, None);
     }
 
     #[test]

@@ -325,6 +325,175 @@ fn check_compiler(cxx: &Path) {
     assert!(records[0].status.errors);
 
     check_bodies(&f, &tag);
+    check_includes(&f, &tag);
+}
+
+/// Finding the file of every directive changes nothing the compiler prints or
+/// writes, and finds the file it reads.
+fn check_includes(f: &Fixture, tag: &str) {
+    for d in ["inc/a", "inc/b", "sys", "w1", "w2"] {
+        fs::create_dir_all(f.path(d)).unwrap();
+    }
+    for (name, text) in [
+        // x.h is another file from each of the two directories.
+        ("inc/a/x.h", "#pragma once\nstruct AX { int i; };\n"),
+        (
+            "inc/b/x.h",
+            "#ifndef BX\n#define BX\nstruct BX_ { int i; };\n#endif\n",
+        ),
+        (
+            "inc/a/top.h",
+            "#include \"x.h\"\n#include \"x.h\"\n#include <both.h>\n",
+        ),
+        (
+            "inc/b/top.h",
+            "#include \"x.h\"\n#include \"../a/x.h\"\n#include <both.h>\n",
+        ),
+        (
+            "sys/both.h",
+            "#ifndef BOTH\n#define BOTH\n#include <stddef.h>\n#endif\n",
+        ),
+        // Wrappers: each goes on to the next one, found after it.
+        (
+            "w1/wrap.h",
+            "#ifndef W1\n#define W1\n#include_next <wrap.h>\n#endif\n",
+        ),
+        (
+            "w2/wrap.h",
+            "#ifndef W2\n#define W2\n#include_next <wrap.h>\n#include_next \"wrap.h\"\n#endif\n",
+        ),
+        ("sys/wrap.h", "#pragma once\n"),
+        (
+            "wraps.c",
+            "#include <wrap.h>\n#include \"w2/wrap.h\"\nint f(void) { return 0; }\n",
+        ),
+        ("inc/once.h", "struct Once { int i; };\n"),
+        (
+            "inc/pre.h",
+            "#ifndef PRE\n#define PRE\n#define NAME \"inc/once.h\"\n#endif\n",
+        ),
+        (
+            "includes.c",
+            "#include \"inc/pre.h\"\n#import NAME\n#import \"inc/once.h\"\n\
+             #include \"inc/a/top.h\"\n#include \"inc/b/top.h\"\n\
+             #if __has_include(<no-such.h>)\n#include <no-such.h>\n#endif\n\
+             #if __has_include(\"inc/b/x.h\")\n#include \"inc/b/x.h\"\n#endif\n\
+             #include <limits.h>\n#include <limits.h>\n\
+             int f(void) { struct Once o = {1}; return o.i; }\n",
+        ),
+        (
+            "missing.c",
+            "#include \"inc/a/x.h\"\n#include \"inc/no-such.h\"\n#include <no-such.h>\n\
+             int f(void) { return undefined; }\n",
+        ),
+        ("missing-nested.c", "#include \"inc/nested.h\"\n"),
+        ("inc/nested.h", "#include \"x.h\"\n"),
+    ] {
+        fs::write(f.path(name), text).unwrap();
+    }
+    for lang in ["c", "c++"] {
+        for (source, flags) in [
+            ("includes.c", "-MD -MP -MF deps"),
+            ("includes.c", "-MMD -MF deps -H"),
+            (
+                "includes.c",
+                "-include inc/pre.h -include inc/a/x.h -Wall -Wextra",
+            ),
+            ("includes.c", "-iquote inc/b -Wp,-I,inc/a"),
+            ("wraps.c", "-isystem w1 -isystem w2 -isystem sys"),
+            ("wraps.c", "-I w1 -I w2/ -I sys"),
+            ("wraps.c", "-iquote w2 -I w1 -I w2 -I sys"),
+            ("missing.c", "-MD -MF deps"),
+            ("missing.c", "-fmax-errors=1"),
+            ("missing-nested.c", "-I inc/a -I sys"),
+            ("missing-nested.c", ""),
+            // Only dependencies; gnumonic does not measure these, but still.
+            ("includes.c", "-M"),
+            ("missing.c", "-M"),
+            ("missing.c", "-MM -MG"),
+        ] {
+            let what = format!("{tag} {lang} {source} {flags}");
+            let args: Vec<&str> = ["-x", lang, "-isystem", "sys"]
+                .into_iter()
+                .chain(flags.split_whitespace())
+                .collect();
+            let run = |plugin: Option<&[&str]>| {
+                let _ = fs::remove_file(f.path("deps"));
+                let _ = fs::remove_file(f.path("inc.o"));
+                let out = f.compile(source, "inc.o", plugin, &args);
+                (
+                    out,
+                    fs::read(f.path("deps")).ok(),
+                    fs::read(f.path("inc.o")).ok(),
+                )
+            };
+            let without = run(None);
+            let with = run(Some(&[]));
+            assert_same_output(&with.0, &without.0, &what);
+            assert_eq!(with.1, without.1, "{what}: dependencies differ");
+            assert!(with.2 == without.2, "{what}: output differs");
+            for r in f.take_records() {
+                check_directives(&r, &what);
+            }
+        }
+    }
+
+    // What was skipped is known.
+    let out = f.compile(
+        "includes.c",
+        "inc.o",
+        Some(&[]),
+        &["-x", "c", "-isystem", "sys"],
+    );
+    assert!(out.status.success());
+    let r = &f.take_records()[0];
+    let skipped: Vec<(String, String)> = gnumonic::include_graph::edges(r)
+        .into_iter()
+        .filter(|e| !e.read)
+        .map(|e| {
+            let to =
+                e.to.unwrap_or_else(|| panic!("{tag}: {} not known", e.name));
+            let name = |p: &Path| {
+                p.strip_prefix(f.dir.path())
+                    .unwrap_or(p)
+                    .display()
+                    .to_string()
+            };
+            (name(&e.from), name(&to))
+        })
+        .filter(|(from, _)| !from.starts_with('/'))
+        .collect();
+    for (from, to) in [
+        ("includes.c", "inc/once.h"),
+        ("inc/a/top.h", "inc/a/x.h"),
+        ("inc/b/top.h", "inc/a/x.h"),
+        ("inc/b/top.h", "sys/both.h"),
+    ] {
+        assert!(
+            skipped.contains(&(from.to_owned(), to.to_owned())),
+            "{tag}: {from} -> {to}: {skipped:?}"
+        );
+    }
+}
+
+/// Every directive has the file libcpp found, which is the one it read.
+fn check_directives(r: &Invocation, what: &str) {
+    let Some(inc) = &r.includes else { return };
+    assert_eq!(inc.directives.len(), inc.directive_files.len(), "{what}");
+    let path = |file: usize| {
+        let cwd = Path::new(&r.process.cwd);
+        fs::canonicalize(cwd.join(&inc.files[file].path)).ok()
+    };
+    for (d, &file) in inc.directives.iter().zip(&inc.directive_files) {
+        if d.5 >= 0 {
+            let read = inc.nodes[d.5 as usize].0;
+            // Not known where the compilation ended early.
+            if file >= 0 || !r.status.errors {
+                assert!(file >= 0, "{what}: {d:?}");
+                assert_eq!(path(file as usize), path(read), "{what}: {d:?}");
+            }
+        }
+    }
 }
 
 /// The front end's time in function bodies: every body once, what it is, and

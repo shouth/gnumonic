@@ -127,6 +127,9 @@ struct DirectiveColumns {
     angle: Vec<u8>,
     line: Vec<i64>,
     target: Vec<i64>,
+    /// The file it names, -1 if not known; absent in stores written before.
+    #[serde(default)]
+    file: Vec<Sid>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -267,7 +270,9 @@ pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Resu
                 store.includes.preprocess_ns.push(ns);
             }
             let d = &mut store.includes.directives;
-            for (includer, directive, name, angle, line, target) in &inc.directives {
+            for (i, (includer, directive, name, angle, line, target)) in
+                inc.directives.iter().enumerate()
+            {
                 d.unit.push(u);
                 d.includer.push(*includer);
                 d.directive.push(strings.id(directive));
@@ -275,6 +280,9 @@ pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Resu
                 d.angle.push(*angle);
                 d.line.push(*line);
                 d.target.push(*target);
+                let file = inc.directive_files.get(i).copied().unwrap_or(-1);
+                let file = usize::try_from(file).ok().and_then(|f| inc.files.get(f));
+                d.file.push(strings.opt(file.map(|f| f.path.as_str())));
             }
         }
 
@@ -388,6 +396,7 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
                 files: Vec::new(),
                 nodes: Vec::new(),
                 directives: Vec::new(),
+                directive_files: Vec::new(),
             }),
             status: u.status.clone(),
             diagnostics: u.diagnostics.clone(),
@@ -460,19 +469,21 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
     // Include trees.
     let inc = &store.includes;
     let mut include_index: Vec<HashMap<Sid, usize>> = vec![HashMap::new(); records.len()];
-    for i in 0..inc.unit.len() {
-        let u = inc.unit[i] as usize;
-        let Some(includes) = records.get_mut(u).and_then(|r| r.includes.as_mut()) else {
-            continue;
-        };
-        let sid = inc.file[i];
-        let file = *include_index[u].entry(sid).or_insert_with(|| {
+    let mut include_file = |u: usize, includes: &mut Includes, sid: Sid| -> usize {
+        *include_index[u].entry(sid).or_insert_with(|| {
             includes.files.push(IncludedFile {
                 path: s(sid),
                 bytes: bytes.get(&sid).copied(),
             });
             includes.files.len() - 1
-        });
+        })
+    };
+    for i in 0..inc.unit.len() {
+        let u = inc.unit[i] as usize;
+        let Some(includes) = records.get_mut(u).and_then(|r| r.includes.as_mut()) else {
+            continue;
+        };
+        let file = include_file(u, includes, inc.file[i]);
         includes
             .nodes
             .push((file, inc.parent[i], inc.preprocess_ns[i]));
@@ -491,6 +502,14 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
                 d.line[i],
                 d.target[i],
             ));
+            if let Some(&sid) = d.file.get(i) {
+                let file = if sid >= 0 {
+                    include_file(d.unit[i] as usize, includes, sid) as i64
+                } else {
+                    -1
+                };
+                includes.directive_files.push(file);
+            }
         }
     }
 
@@ -581,7 +600,8 @@ mod tests {
                "bodies": [[0, 1, 9, 5], null, [3, 0, 7, 7]]},
             "includes": {"files": [{"path": "/p/a.h", "bytes": 42}, {"path": "<built-in>", "bytes": null}],
                          "nodes": [[0, -1, 11], [1, 0, 2]],
-                         "directives": [[-1, "include", "a.h", 0, 1, 0], [0, "include", "a.h", 0, 2, -1]]},
+                         "directives": [[-1, "include", "a.h", 0, 1, 0], [0, "include", "a.h", 0, 2, -1]],
+                         "directive_files": [0, -1]},
             "status": {"errors": false},
             "diagnostics": {"markers_without_pass": 1, "stale_pass_frames": 0, "timer_owned": true, "finish_ns": 4}
         });
@@ -614,6 +634,12 @@ mod tests {
         assert_eq!(ib.files[0].path, "/p/a.h");
         assert_eq!(ib.files[0].bytes, Some(42));
         assert_eq!(ib.directives, ia.directives);
+        let named = |i: &Includes| -> Vec<Option<String>> {
+            let file = |f: &i64| usize::try_from(*f).ok().map(|f| i.files[f].path.clone());
+            i.directive_files.iter().map(file).collect()
+        };
+        assert_eq!(named(ib), named(ia));
+        assert_eq!(named(ib), [Some("/p/a.h".to_owned()), None]);
         assert_eq!(b.passes[0].self_ns, 8);
         assert_eq!(b.gc.events, a.gc.events);
     }
