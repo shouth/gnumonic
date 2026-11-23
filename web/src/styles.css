@@ -87,8 +87,11 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .page-head { margin-bottom: 12px; }
 .page-head h1 { font-size: 22px; margin: 0; font-weight: 650; overflow-wrap: anywhere; }
 .page-head h1.mono { font-size: 17px; font-weight: 600; }
-.crumbs { font-size: 13px; margin-bottom: 4px; }
-.crumbs .sep { color: var(--muted); margin: 0 6px; }
+.page-kind { font-size: 11px; line-height: 16px; height: 16px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 2px; }
+.page-head.detail { margin-bottom: 0; }
+.page-head.detail + .section { margin-top: 14px; }
+.page-head.detail h1 { height: 30px; line-height: 30px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+.page-sub { height: 22px; line-height: 22px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lead { color: var(--muted); margin: 0 0 16px; max-width: 760px; }
 
 .section { margin-top: 32px; }
@@ -111,23 +114,28 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .tooltip .strong { font-weight: 600; overflow-wrap: anywhere; }
 
 /* Table */
-.table { border: 1px solid var(--line); border-radius: 8px; }
-.table-tools { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 12px; }
-.table-tools input { width: 300px; max-width: 100%; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; }
-.thead { display: grid; position: sticky; top: 48px; z-index: 2; background: var(--bg-2); border-bottom: 1px solid var(--line); border-radius: 8px 8px 0 0; }
-.table-tools + .thead { border-radius: 0; }
-.th { text-align: left; background: none; border: 0; padding: 7px 12px; font-size: 12px; color: var(--muted); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.table { border-top: 1px solid var(--line); }
+.table-tools { display: flex; align-items: center; gap: 12px; padding: 8px 0; font-size: 12px; }
+.table-tools input { width: 280px; max-width: 100%; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; }
+.thead { display: grid; position: sticky; top: 48px; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line); }
+.th { text-align: left; background: none; border: 0; padding: 6px 10px; font-size: 11px; color: var(--muted); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.th:first-child { padding-left: 0; }
 .th.num { text-align: right; }
 .th.sorted { color: var(--fg); font-weight: 600; }
 .th:hover { color: var(--fg); }
 .tbody { position: relative; }
-.tr { display: grid; position: absolute; left: 0; right: 0; top: 0; align-items: center; border-bottom: 1px solid var(--line-2); color: var(--fg); }
+.tr { display: grid; position: absolute; left: 0; right: 0; top: 0; align-items: center; border-bottom: 1px solid var(--line-2); color: var(--fg); font-size: 13px; }
 .link-row:hover { background: var(--bg-2); text-decoration: none; }
-.td { padding: 0 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.td { padding: 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.td:first-child { padding-left: 0; }
+.td.with-bar { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.td.with-bar > span:last-child { min-width: 68px; text-align: right; }
+.td-bar { flex: 1; max-width: 90px; height: 6px; background: var(--line-2); border-radius: 3px; overflow: hidden; }
+.td-bar span { display: block; height: 100%; background: var(--bar); }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
-.empty { padding: 16px 12px; }
-.more { display: block; width: 100%; border: 0; border-top: 1px solid var(--line); background: none; padding: 8px; color: var(--accent); cursor: pointer; font-size: 13px; border-radius: 0 0 8px 8px; }
-.more:hover { background: var(--bg-2); }
+.empty { padding: 16px 0; }
+.more { display: inline-block; border: 0; background: none; padding: 8px 0; color: var(--accent); cursor: pointer; font-size: 13px; }
+.more:hover { text-decoration: underline; }
 .tag { font-family: system-ui, sans-serif; font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-right: 6px; vertical-align: 1px; }
 
 

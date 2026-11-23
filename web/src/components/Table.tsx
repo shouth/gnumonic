@@ -16,6 +16,8 @@ export interface Column<T> {
   width?: string;
   value: (r: T) => number | string;
   render?: (r: T) => ReactNode;
+  /** Draw a bar beside the value, relative to the column's largest. */
+  bar?: boolean;
 }
 
 interface Props<T> {
@@ -70,7 +72,13 @@ export function Table<T>(p: Props<T>) {
     scrollMargin: offset,
   });
 
-  const grid = p.columns.map((c) => c.width ?? (c.num ? "100px" : "minmax(0, 1fr)")).join(" ");
+  const grid = p.columns.map((c) => c.width ?? (c.bar ? "200px" : c.num ? "100px" : "minmax(0, 1fr)")).join(" ");
+  // The largest value of each bar column, over all rows (filtering keeps the scale).
+  const maxOf = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const c of p.columns) if (c.bar) m.set(c.id, Math.max(1, ...p.rows.map((r) => Number(c.value(r)) || 0)));
+    return m;
+  }, [p.rows, p.columns]);
   const showTools = p.search && p.rows.length > 10;
 
   return (
@@ -104,11 +112,20 @@ export function Table<T>(p: Props<T>) {
         {virt.getVirtualItems().map((v) => {
           const r = rows[v.index];
           const style = { gridTemplateColumns: grid, transform: `translateY(${v.start - offset}px)`, height: ROW };
-          const cells = p.columns.map((c) => (
-            <span key={c.id} className={"td" + (c.num ? " num" : "")}>
-              {c.render ? c.render(r) : c.value(r)}
-            </span>
-          ));
+          const cells = p.columns.map((c) =>
+            c.bar ? (
+              <span key={c.id} className="td num with-bar">
+                <span className="td-bar">
+                  <span style={{ width: `${(100 * (Number(c.value(r)) || 0)) / (maxOf.get(c.id) ?? 1)}%` }} />
+                </span>
+                <span>{c.render ? c.render(r) : c.value(r)}</span>
+              </span>
+            ) : (
+              <span key={c.id} className={"td" + (c.num ? " num" : "")}>
+                {c.render ? c.render(r) : c.value(r)}
+              </span>
+            ),
+          );
           const to = p.href?.(r);
           return to ? (
             <a key={p.rowKey(r)} className="tr link-row" href={to} style={style}>

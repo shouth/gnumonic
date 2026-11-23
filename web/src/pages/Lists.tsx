@@ -43,7 +43,7 @@ export function UnitsPage({ m }: { m: Model }) {
         search={(u) => m.unitName(u)}
         columns={[
           { id: "name", label: "Unit", value: (u) => m.unitName(u), render: (u) => <UnitName m={m} u={u} /> },
-          { id: "wall", label: "Wall", num: true, title: "From the start to the end of the compiler run", value: (u) => m.wall(u), render: (u) => dur(m.wall(u)) },
+          { id: "wall", label: "Wall", num: true, bar: true, title: "From the start to the end of the compiler run", value: (u) => m.wall(u), render: (u) => dur(m.wall(u)) },
           {
             id: "share", label: "Share of build", num: true, width: "120px",
             title: "The build's wall time divided among the compilers running at each instant",
@@ -74,7 +74,7 @@ export function FunctionsPage({ m }: { m: Model }) {
         search={(g) => m.str(g.group)}
         columns={[
           { id: "name", label: "Function or template", value: (g) => m.str(g.group), render: (g) => <GroupName m={m} g={g} /> },
-          { id: "time", label: "Optimization", num: true, width: "130px", title: "Optimization time, summed over units", value: (g) => g.total, render: (g) => dur(g.total) },
+          { id: "time", label: "Optimization", num: true, bar: true, title: "Optimization time, summed over units", value: (g) => g.total, render: (g) => dur(g.total) },
           { id: "rep", label: "Repeated", num: true, title: "Time beyond optimizing each function once", value: (g) => g.repeated, render: (g) => (g.repeated ? dur(g.repeated) : "–") },
           { id: "units", label: "Units", num: true, width: "70px", value: (g) => g.units.size },
           { id: "file", label: "Defined in", width: "minmax(0, 0.3fr)", value: (g) => m.str(g.file), render: (g) => <span className="muted" title={m.str(g.file)}>{basename(m.str(g.file))}</span> },
@@ -102,7 +102,7 @@ export function HeadersPage({ m }: { m: Model }) {
         search={(h) => m.str(h.file)}
         columns={[
           { id: "name", label: "Header", value: (h) => m.str(h.file), render: (h) => <span className="mono" title={m.str(h.file)}>{m.str(h.file)}</span> },
-          { id: "pre", label: "Preprocessing", num: true, width: "120px", title: "Including nested headers, summed over units", value: (h) => h.preprocess, render: (h) => dur(h.preprocess) },
+          { id: "pre", label: "Preprocessing", num: true, bar: true, title: "Including nested headers, summed over units", value: (h) => h.preprocess, render: (h) => dur(h.preprocess) },
           { id: "units", label: "Units", num: true, width: "70px", title: "Units including it", value: (h) => h.units.size },
           ...(measured
             ? [{
@@ -174,7 +174,7 @@ export function PassesPage({ m }: { m: Model }) {
           columns={[
             { id: "name", label: "Pass", width: "minmax(0, 0.6fr)", value: (r) => r.name, render: (r) => <span className="mono">{r.name}</span> },
             { id: "within", label: "Within", value: (r) => r.within, render: (r) => <span className="mono muted" title={r.within}>{r.within}</span> },
-            { id: "self", label: "Self", num: true, title: "The pass alone, summed over units", value: (r) => r.self, render: (r) => dur(r.self) },
+            { id: "self", label: "Self", num: true, bar: true, title: "The pass alone, summed over units", value: (r) => r.self, render: (r) => dur(r.self) },
             { id: "incl", label: "Including nested", num: true, width: "140px", title: "With the passes nested in it, summed over units", value: (r) => r.inclusive, render: (r) => dur(r.inclusive) },
             { id: "units", label: "Units", num: true, width: "70px", value: (r) => r.units },
             { id: "runs", label: "Runs", num: true, width: "90px", title: "Times it ran, over all units (once per function for most passes)", value: (r) => r.runs },

@@ -34,8 +34,7 @@ export function UnitPage({ m, u }: { m: Model; u: number }) {
   const self = new Map([[u, wall]]);
   return (
     <div className="page">
-      <PageHead crumbs={[{ label: "Units", href: href.units }]} kind="unit" title={m.unitName(u)} mono />
-      {U.errors[u] && <p className="err">The compiler reported errors.</p>}
+      <PageHead kind="unit" title={m.unitName(u)} mono sub={U.errors[u] ? <span className="err">The compiler reported errors.</span> : undefined} />
       <Section
         title="Wall"
         aside={<span className="head-value" title="From the start to the end of the compiler run">{dur(wall)}</span>}
@@ -92,11 +91,12 @@ export function GroupPage({ m, g }: { m: Model; g: number }) {
   const single = !grp.isTemplate && grp.keys.length === 1 ? m.fnMap.get(grp.keys[0])! : null;
   return (
     <div className="page">
-      <PageHead crumbs={[{ label: "Functions and templates", href: href.functions }]} kind={grp.isTemplate ? "template" : "function"} title={m.str(grp.group)} mono />
-      <p className="lead">
+      <PageHead kind={grp.isTemplate ? "template" : "function"} title={m.str(grp.group)} mono sub={
+        <>
         Defined in <DefinedIn m={m} file={grp.file} line={single?.line} />
         {grp.isTemplate && <>. Template arguments are collapsed: its {grp.keys.length} instances are grouped.</>}
-      </p>
+        </>
+      } />
       <Optimization m={m} total={grp.total} repeated={grp.repeated} units={grp.units} />
       <ByPass m={m} keys={grp.keys} label={m.str(grp.group)} total={grp.total} several={grp.keys.length > 1} />
       {!single && <Instances m={m} grp={grp} />}
@@ -175,7 +175,7 @@ function Instances({ m, grp }: { m: Model; grp: GroupEntry }) {
         search={(f) => m.str(f.name)}
         columns={[
           { id: "name", label: "Function", value: (f) => m.str(f.name), render: (f) => <InstanceName name={m.str(f.name)} prefix={prefix} /> },
-          { id: "time", label: "Optimization", num: true, width: "130px", value: (f) => f.total, render: (f) => dur(f.total) },
+          { id: "time", label: "Optimization", num: true, bar: true, value: (f) => f.total, render: (f) => dur(f.total) },
           { id: "rep", label: "Repeated", num: true, value: (f) => f.repeated, render: (f) => (f.repeated ? dur(f.repeated) : "–") },
           { id: "units", label: "Units", num: true, width: "70px", value: (f) => f.units.size },
           { id: "at", label: "Defined at", width: "minmax(0, 0.3fr)", value: (f) => `${m.str(f.file)}:${f.line}`, render: (f) => <span className="muted" title={`${m.str(f.file)}:${f.line}`}>{basename(m.str(f.file))}:{f.line}</span> },
@@ -191,18 +191,17 @@ export function FunctionPage({ m, g, k }: { m: Model; g: number; k: number }) {
   if (!f || !grp) return <NotFound />;
   return (
     <div className="page">
-      <PageHead
-        crumbs={[
-          { label: "Functions and templates", href: href.functions },
-          { label: abbreviate(m.str(grp.group), 50), href: href.group(grp.group) },
-        ]}
-        kind="function"
-        title={m.str(f.name)}
-        mono
-      />
-      <p className="lead">
+      <PageHead kind="function" title={m.str(f.name)} mono sub={
+        <>
         Defined at <DefinedIn m={m} file={f.file} line={f.line} />
-      </p>
+        {(grp.isTemplate || grp.keys.length > 1) && (
+          <>
+            . {grp.isTemplate ? "Instance of" : "One of the functions named"}{" "}
+            <a className="mono" href={href.group(grp.group)}>{abbreviate(m.str(grp.group), 60)}</a> ({grp.keys.length})
+          </>
+        )}
+        </>
+      } />
       <Optimization m={m} total={f.total} repeated={f.repeated} units={f.units} />
       <ByPass m={m} keys={[f.key]} label={m.str(f.name)} total={f.total} several={false} />
     </div>
@@ -231,7 +230,7 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
   const defined = m.groupsByFile.get(file) ?? [];
   return (
     <div className="page">
-      <PageHead crumbs={[{ label: "Headers", href: href.headers }]} kind="header" title={m.str(file)} mono />
+      <PageHead kind="header" title={m.str(file)} mono />
       <Section
         title="Preprocessing"
         aside={<span className="head-value" title="Preprocessing time, including the headers it includes, summed over units">{dur(h.preprocess)}</span>}
@@ -276,7 +275,7 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
             search={(g) => m.str(g.group)}
             columns={[
               { id: "name", label: "Function or template", value: (g) => m.str(g.group), render: (g) => <GroupName m={m} g={g} /> },
-              { id: "time", label: "Optimization", num: true, width: "130px", value: (g) => g.total, render: (g) => dur(g.total) },
+              { id: "time", label: "Optimization", num: true, bar: true, value: (g) => g.total, render: (g) => dur(g.total) },
               { id: "units", label: "Units", num: true, width: "70px", value: (g) => g.units.size },
             ]}
           />

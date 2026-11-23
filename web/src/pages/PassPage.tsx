@@ -37,20 +37,28 @@ export function PassPage({ m, node, unit }: { m: Model; node: number; unit: numb
 
   return (
     <div className="page">
-      <PageHead
-        crumbs={[
-          ...(unit !== null ? [{ label: m.unitName(unit), href: href.unit(unit) }] : [{ label: "Passes", href: href.passes }]),
-          ...ancestors.map((a) => ({ label: name(a), href: href.pass(a, unit) })),
-        ]}
-        kind="pass"
-        title={name(node)}
-        mono
-      />
-      {unit !== null && (
-        <p className="lead">
-          In <a className="mono" href={href.unit(unit)}>{m.unitName(unit)}</a>. <a href={href.pass(node)}>In all units →</a>
-        </p>
-      )}
+      <PageHead kind="pass" title={name(node)} mono sub={
+        <>
+        {ancestors.length > 0 && (
+          <>
+            In{" "}
+            {ancestors.map((a, i) => (
+              <span key={a}>
+                {i > 0 && <span className="muted"> › </span>}
+                <a className="mono" href={href.pass(a, unit)}>{name(a)}</a>
+              </span>
+            ))}
+            {unit !== null ? ", " : ". "}
+          </>
+        )}
+        {unit !== null && (
+          <>
+            {ancestors.length > 0 ? "in " : "In "}
+            <a className="mono" href={href.unit(unit)}>{m.unitName(unit)}</a>. <a href={href.pass(node)}>In all units →</a>
+          </>
+        )}
+        </>
+      } />
       <Section
         title="Time"
         aside={<span className="head-value" title="Self time of the pass and of the passes nested in it">{dur(total)}</span>}

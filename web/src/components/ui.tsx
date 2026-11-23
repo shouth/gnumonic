@@ -15,21 +15,26 @@ export function Section({ title, note, children, aside }: { title: string; note?
   );
 }
 
-export function PageHead({ crumbs, title, kind, mono }: { crumbs?: { label: string; href: string }[]; title: ReactNode; kind?: string; mono?: boolean }) {
+/**
+ * A page's title. A detail page's (one with a kind) is always three lines of
+ * the same height: what kind of thing it is, the title on one line (in full
+ * on hover), and one line about it (possibly empty).
+ */
+export function PageHead({ title, kind, mono, sub }: { title: ReactNode; kind?: string; mono?: boolean; sub?: ReactNode }) {
+  if (!kind) {
+    return (
+      <div className="page-head">
+        <h1 className={mono ? "mono" : ""}>{title}</h1>
+      </div>
+    );
+  }
   return (
-    <div className="page-head">
-      {crumbs && (
-        <nav className="crumbs">
-          {crumbs.map((c) => (
-            <span key={c.href}>
-              <a href={c.href}>{c.label}</a>
-              <span className="sep">/</span>
-            </span>
-          ))}
-          {kind && <span className="muted">{kind}</span>}
-        </nav>
-      )}
-      <h1 className={mono ? "mono" : ""}>{title}</h1>
+    <div className="page-head detail">
+      <div className="page-kind">{kind}</div>
+      <h1 className={mono ? "mono" : ""} title={typeof title === "string" ? title : undefined}>
+        {title}
+      </h1>
+      <div className="page-sub">{sub}</div>
     </div>
   );
 }
