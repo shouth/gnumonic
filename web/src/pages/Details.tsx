@@ -2,16 +2,16 @@
 //
 // One unit, one function or template, one header.
 
-import { useMemo } from "react";
-import { limitNote, rowsOf, type FnEntry, type GroupEntry, type Model, type PerUnit } from "../data/model";
-import { abbreviate, basename, bytes, dur, pct, size } from "../format";
+import { useMemo, type ReactNode } from "react";
+import { limitNote, rowsOf, type Model, type PerUnit } from "../data/model";
+import { abbreviate, bytes, dur, pct, size } from "../format";
 import { href } from "../route";
 import { Table } from "../components/Table";
 import { Timeline } from "../components/Timeline";
 import { PageHead, Section } from "../components/ui";
 import { UnitBars } from "../components/UnitBars";
 import { TimeTree } from "../components/TimeTree";
-import { fileTree, functionPassTree, passTree, unitTree } from "../data/flame";
+import { fileTree, functionTree, groupTree, passTree, unitTree, type FlameNode } from "../data/flame";
 import { Timevars } from "../components/Timevars";
 
 function NotFound() {
@@ -88,6 +88,7 @@ function DefinedIn({ m, file, line }: { m: Model; file: number; line?: number })
 
 export function GroupPage({ m, g }: { m: Model; g: number }) {
   const grp = m.groupMap.get(g);
+  const tree = useMemo(() => (grp ? groupTree(m, grp) : null), [m, grp]);
   if (!grp) return <NotFound />;
   // A function that is the only one of its name has no separate instance page.
   const single = !grp.isTemplate && grp.keys.length === 1 ? m.fnMap.get(grp.keys[0])! : null;
@@ -100,36 +101,42 @@ export function GroupPage({ m, g }: { m: Model; g: number }) {
         </>
       } />
       <Optimization m={m} total={grp.total} repeated={grp.repeated} units={grp.units} />
-      <ByPass m={m} keys={grp.keys} label={m.str(grp.group)} total={grp.total} several={grp.keys.length > 1} />
-      {!single && <Instances m={m} grp={grp} />}
+      {tree && (
+        <TimeOf
+          key={g}
+          m={m}
+          root={tree}
+          note={
+            <>
+              The front end's time in {single ? "its body" : grp.isTemplate ? "the bodies of its instances (not in the template's definition)" : "their bodies"}, and
+              the optimization passes run on {single ? "it" : "them"}, summed over units.
+            </>
+          }
+        />
+      )}
     </div>
   );
 }
 
-/** Optimization time of a function or template: its total, and each unit's part on the build's timeline. */
-/** The passes a function (or the instances of a template) spent its optimization time in. */
-function ByPass({ m, keys, label, total, several }: { m: Model; keys: number[]; label: string; total: number; several: boolean }) {
-  const root = useMemo(() => functionPassTree(m, keys, label, total), [m, keys, label, total]);
-  if (!m.view.pass_tree || root.children.length === 0) return null;
+/** What a function or the functions of a group took, as a part of the tree of all time. */
+function TimeOf({ m, root, note }: { m: Model; root: FlameNode; note: ReactNode }) {
+  if (root.children.length === 0) return null;
   return (
     <Section
-      title="Optimization by pass"
-      note={
-        <>
-          The passes {several ? "its instances spent" : "it spent"} this time in, nested as in GCC's pipeline and summed over units; at every level, as many as
-          the report keeps.
-        </>
-      }
+      title="Front end and optimization"
+      aside={<span className="head-value" title="The front end's time in the bodies, and the time of the optimization passes, summed over units">{dur(root.value)}</span>}
+      note={note}
     >
-      <TimeTree key={keys.join(",")} m={m} root={root} initiallyOpen={() => true} />
+      <TimeTree m={m} root={root} />
     </Section>
   );
 }
 
+/** Optimization time of a function or template: its total, and each unit's part on the build's timeline. */
 function Optimization({ m, total, repeated, units }: { m: Model; total: number; repeated: number; units: PerUnit }) {
   return (
     <Section
-      title="Optimization"
+      title="Optimization by unit"
       aside={<span className="head-value" title="Optimization pass time, summed over units">{dur(total)}</span>}
       note={
         <>
@@ -143,53 +150,10 @@ function Optimization({ m, total, repeated, units }: { m: Model; total: number; 
   );
 }
 
-/** An instance's name without the part its template shares with all others. */
-function InstanceName({ name, prefix }: { name: string; prefix: string }) {
-  const short = prefix && name.startsWith(prefix) ? name.slice(prefix.length) : null;
-  return (
-    <span className="mono" title={name}>
-      {short !== null ? (
-        <>
-          <span className="muted">…</span>
-          {short}
-        </>
-      ) : (
-        name
-      )}
-    </span>
-  );
-}
-
-function Instances({ m, grp }: { m: Model; grp: GroupEntry }) {
-  const rows = useMemo(() => grp.keys.map((k) => m.fnMap.get(k)!), [m, grp]);
-  // The template's name up to its first argument list.
-  const group = m.str(grp.group);
-  const prefix = grp.isTemplate && group.includes("<") ? group.slice(0, group.indexOf("<")) : "";
-  return (
-    <Section title="Instances" note="Each distinct function, summed over the units optimizing it">
-      <Table<FnEntry>
-        rows={rows}
-        rowKey={(f) => f.key}
-        href={(f) => href.fn(grp.group, f.key)}
-        noun="instances"
-        sort="time"
-        limit={10}
-        search={(f) => m.str(f.name)}
-        columns={[
-          { id: "name", label: "Function", value: (f) => m.str(f.name), render: (f) => <InstanceName name={m.str(f.name)} prefix={prefix} /> },
-          { id: "time", label: "Optimization", num: true, bar: true, value: (f) => f.total, render: (f) => dur(f.total) },
-          { id: "rep", label: "Repeated", num: true, value: (f) => f.repeated, render: (f) => (f.repeated ? dur(f.repeated) : "–") },
-          { id: "units", label: "Units", num: true, width: "70px", value: (f) => f.units.size },
-          { id: "at", label: "Defined at", width: "minmax(0, 0.3fr)", value: (f) => `${m.str(f.file)}:${f.line}`, render: (f) => <span className="muted" title={`${m.str(f.file)}:${f.line}`}>{basename(m.str(f.file))}:{f.line}</span> },
-        ]}
-      />
-    </Section>
-  );
-}
-
 export function FunctionPage({ m, g, k }: { m: Model; g: number; k: number }) {
   const f = m.fnMap.get(k);
   const grp = m.groupMap.get(g);
+  const tree = useMemo(() => (f ? functionTree(m, f) : null), [m, f]);
   if (!f || !grp) return <NotFound />;
   return (
     <div className="page">
@@ -205,7 +169,7 @@ export function FunctionPage({ m, g, k }: { m: Model; g: number; k: number }) {
         </>
       } />
       <Optimization m={m} total={f.total} repeated={f.repeated} units={f.units} />
-      <ByPass m={m} keys={[f.key]} label={m.str(f.name)} total={f.total} several={false} />
+      {tree && <TimeOf key={k} m={m} root={tree} note="The front end's time in its body, and the optimization passes run on it, summed over the units optimizing it." />}
     </div>
   );
 }
@@ -236,7 +200,7 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
     <div className="page">
       <PageHead kind="header" title={m.str(file)} mono />
       <Section
-        title="Preprocessing"
+        title="Preprocessing by unit"
         aside={<span className="head-value" title="Preprocessing time, including the headers it includes, summed over units">{dur(h.preprocess)}</span>}
         note={<>Including the headers it includes, summed over the {h.units.size} of {m.nUnits} units including it.</>}
       >

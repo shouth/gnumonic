@@ -5,7 +5,7 @@
 // not attribute to children is left as a "not attributed" node, so that the
 // chart never suggests more is known than was measured.
 
-import { BACKEND, limitNote, rowsOf, type BodyNode, type FnPasses, type Model } from "./model";
+import { BACKEND, limitNote, rowsOf, type BodyNode, type FnEntry, type FnPasses, type GroupEntry, type Model } from "./model";
 import { PHASE_DESC } from "../components/ui";
 
 export type FlameKind = "root" | "phase" | "part" | "header" | "group" | "fn" | "pass" | "unit" | "rest" | "omitted" | "gc";
@@ -108,25 +108,50 @@ function passNodes(m: Model, p: FnPasses | undefined, counted = true): FlameNode
 }
 
 /**
- * The passes of some functions (the instances of a template, say), summed
- * over units and over the functions. What the report left out adds up too,
- * but not its count: the functions may leave out the same passes.
+ * A function under its template: without the part all of the template's
+ * instances share, which is its name up to its arguments; in full on hover.
  */
-export function functionPassTree(m: Model, keys: number[], label: string, total: number): FlameNode {
-  const nodes = new Map<number, number>();
-  const omitted = new Map<number, [number, number]>();
-  for (const k of keys) {
-    const p = m.passesOf(null, k);
-    if (!p) continue;
-    for (const [n, ns] of p.nodes) nodes.set(n, (nodes.get(n) ?? 0) + ns);
-    for (const [parent, count, ns] of p.omitted) {
-      const e = omitted.get(parent) ?? [0, 0];
-      omitted.set(parent, [e[0] + count, e[1] + ns]);
+function instanceNode(group: string, name: string, value: number, key: number | undefined, children: FlameNode[] = [], title?: string): FlameNode {
+  const shared = group.includes("<") ? group.slice(0, group.indexOf("<")) : "";
+  const short = shared !== "" && name.startsWith(shared) && name.length > shared.length;
+  const n = node(short ? "…" + name.slice(shared.length) : name, "fn", value, key, children);
+  n.title = [short ? name : undefined, title].filter(Boolean).join(" · ") || undefined;
+  return n;
+}
+
+/** The front end's and the optimization's part of something, as in the tree of all time. */
+function frontAndBack(label: string, front: FlameNode, back: FlameNode): FlameNode {
+  front.title = "The front end's time in the bodies";
+  back.title = "The time of the optimization passes";
+  return layout(node(label, "root", front.value + back.value, undefined, [front, back].filter((n) => n.value > 0)));
+}
+
+/** The time of a function, summed over the units optimizing it: the front end's in its body, and that of the passes run on it. */
+export function functionTree(m: Model, f: FnEntry): FlameNode {
+  const front = node("front end", "phase", f.body, "frontend");
+  const back = node("optimization", "phase", f.total, "backend", passNodes(m, m.passesOf(null, f.key)));
+  return frontAndBack(m.str(f.name), front, withRest(back, "not attributed to passes"));
+}
+
+/** The time of a template's instances, or of the functions of a name, summed over units: each one's, as in the tree of all time. */
+export function groupTree(m: Model, g: GroupEntry): FlameNode {
+  const name = m.str(g.group);
+  const F = m.view.functions;
+  const fns = g.keys.map((k) => m.fnMap.get(k)!).filter((f) => f.body > 0);
+  const known = fns.reduce((a, f) => a + f.body, 0);
+  const front = node("front end", "phase", Math.max(g.bodies?.ns ?? 0, known), "frontend");
+  if (known > 0) {
+    if (g.isTemplate || g.keys.length > 1) front.children = fns.map((f) => instanceNode(name, m.str(f.name), f.body, f.key)).sort(byValue);
+    else if (front.value > known) front.children = [node("where optimized", "part", known)];
+    if (front.value > known) {
+      const rest = node("where not optimized", "omitted", front.value - known);
+      rest.title = "Functions of this name that were not optimized, or in units that did not optimize them (unused, or left to another unit)";
+      front.children.push(rest);
     }
   }
-  const merged: FnPasses = { nodes: [...nodes], omitted: [...omitted].map(([parent, [count, ns]]) => [parent, count, ns]) };
-  const root = node(label, "root", total, undefined, passNodes(m, merged, keys.length === 1));
-  return layout(withRest(root, "not attributed to passes"));
+  const rows = [...F.group.keys()].filter((i) => F.group[i] === g.group);
+  const back = node("optimization", "phase", g.total, "backend", optimized(m, rows, null)[0]?.children ?? []);
+  return frontAndBack(name, front, back);
 }
 
 /** Optimization time of some rows of functions, by function or template, then by instance, then by pass; of one unit, or all (null). */
@@ -147,7 +172,7 @@ function optimized(m: Model, rows: Iterable<number>, units: number[] | null): Fl
     const kids =
       e.keys.size > 1 || m.groupMap.get(g)?.isTemplate
         ? [...e.keys]
-            .map(([k, ns]) => withUnits(node(m.str(m.fnMap.get(k)?.name ?? -1), "fn", ns, k, passes(k)), units ? null : m.fnMap.get(k)?.units))
+            .map(([k, ns]) => withUnits(instanceNode(m.str(g), m.str(m.fnMap.get(k)?.name ?? -1), ns, k, passes(k)), units ? null : m.fnMap.get(k)?.units))
             .sort(byValue)
         : passes([...e.keys.keys()][0]);
     children.push(withUnits(node(m.str(g), "group", e.total, g, kids), units ? null : m.groupMap.get(g)?.units));
@@ -200,11 +225,8 @@ export function fileTree(m: Model, file: number): FlameNode | null {
   const F = m.view.functions;
   const groups = optimized(m, [...F.file.keys()].filter((i) => F.file[i] === file), null);
   const front = node("front end", "phase", sum(parts), "frontend", parts.sort(byValue));
-  front.title = "The front end's time in their bodies";
   const back = node("optimization", "phase", sum(groups), "backend", groups);
-  back.title = "The time of the optimization passes run on them";
-  const kids = [front, back].filter((n) => n.value > 0);
-  return kids.length > 0 ? layout(node(m.str(file), "root", sum(kids), undefined, kids)) : null;
+  return front.value + back.value > 0 ? frontAndBack(m.str(file), front, back) : null;
 }
 
 function bodyNode(m: Model, unit: number | null, top: BodyNode): FlameNode {
@@ -229,9 +251,7 @@ function bodyNode(m: Model, unit: number | null, top: BodyNode): FlameNode {
         n.title = counts;
         return n;
       case 3:
-        n = node(m.str(b.name), "fn", b.ns, m.fnByName.get(b.name)?.key);
-        n.title = counts;
-        return n;
+        return instanceNode(m.str(parent?.name ?? -1), m.str(b.name), b.ns, m.fnByName.get(b.name)?.key, [], counts);
       default: {
         // The limits keep at least one of what they cut.
         const [what, list, kept] = BODY_LISTS[parent?.children[0]?.level ?? 1];

@@ -21,6 +21,8 @@ export interface FnEntry {
   total: number;
   repeated: number;
   units: PerUnit;
+  /** The front end's time in its body, in the units optimizing it. */
+  body: number;
 }
 
 export interface GroupEntry {
@@ -31,6 +33,8 @@ export interface GroupEntry {
   repeated: number;
   units: PerUnit;
   keys: Sid[];
+  /** The front end's time in the bodies of its instances, all of them, and how many bodies. */
+  bodies: { ns: number; count: number } | undefined;
 }
 
 export interface PassEntry {
@@ -218,6 +222,8 @@ export function buildModel(view: View): Model {
   const backend = (u: number) => BACKEND.reduce((a, p) => a + phase(p, u), 0);
 
   // Functions, by key and by group.
+  const GB = view.group_bodies;
+  const groupBodies = new Map(GB?.group.map((g, i) => [g, { ns: GB.ns[i], count: GB.bodies[i] }]));
   const F = view.functions;
   const fnMap = new Map<Sid, FnEntry>();
   const groupMap = new Map<Sid, GroupEntry>();
@@ -227,16 +233,17 @@ export function buildModel(view: View): Model {
     if (!f) {
       f = {
         key: k, name: F.name[i], group: F.group[i], isTemplate: F.is_template[i],
-        file: F.file[i], line: F.line[i], total: 0, repeated: 0, units: new Map(),
+        file: F.file[i], line: F.line[i], total: 0, repeated: 0, units: new Map(), body: 0,
       };
       fnMap.set(k, f);
     }
     f.total += F.passes_ns[i];
+    f.body += F.body_ns?.[i] ?? 0;
     add(f.units, F.unit[i], F.passes_ns[i]);
     const gk = F.group[i];
     let g = groupMap.get(gk);
     if (!g) {
-      g = { group: gk, isTemplate: F.is_template[i], file: F.file[i], total: 0, repeated: 0, units: new Map(), keys: [] };
+      g = { group: gk, isTemplate: F.is_template[i], file: F.file[i], total: 0, repeated: 0, units: new Map(), keys: [], bodies: groupBodies.get(gk) };
       groupMap.set(gk, g);
     }
     g.total += F.passes_ns[i];

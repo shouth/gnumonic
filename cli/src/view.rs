@@ -8,7 +8,7 @@
 // The page itself only groups and sums rows by these keys, sorts and filters,
 // so that its numbers are defined exactly as in the text reports.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde::Serialize;
@@ -17,7 +17,7 @@ use crate::body_tree::{Bodies, BodyLimits, BodyTree};
 use crate::causes::display_path;
 use crate::functions::{group_key, identity};
 use crate::include_cost::Measurement;
-use crate::invocation::{Invocation, Phase};
+use crate::invocation::{BodyKind, Invocation, Phase};
 use crate::limits::{Limit, Limits};
 use crate::pass_tree::{
     ByKey, FunctionPasses, PassFunctions, PassTree, UnitPasses, add_times, push_all,
@@ -53,6 +53,8 @@ pub struct View<'a> {
     /// The front end's time in function bodies, in each unit and over all
     /// units (unit -1); null when no unit has it.
     body_tree: Option<BodyTree>,
+    /// Of the functions and templates with optimization time.
+    group_bodies: GroupBodyColumns,
     /// The limits the report was made with, by list (null: all).
     limits: Vec<(&'static str, Limit)>,
     passes: PassColumns,
@@ -111,6 +113,17 @@ struct FunctionColumns {
     file: Vec<Sid>,
     line: Vec<i64>,
     passes_ns: Vec<u64>,
+    /// The front end's time in its body in this unit (self).
+    body_ns: Vec<u64>,
+}
+
+/// The front end's time in the bodies of a function's or template's
+/// instances over all units, also those that were not optimized.
+#[derive(Serialize, Default)]
+struct GroupBodyColumns {
+    group: Vec<Sid>,
+    ns: Vec<u64>,
+    bodies: Vec<u32>,
 }
 
 #[derive(Serialize, Default)]
@@ -225,6 +238,8 @@ pub fn build<'a>(
     let mut pass_functions = PassFunctions::default();
     let mut body_tree = BodyTree::default();
     let mut build_bodies = Bodies::default();
+    let mut groups_with_time: HashSet<String> = HashSet::new();
+    let mut group_totals: HashMap<String, (u64, u32)> = HashMap::new();
     // Names of all bodies; only those the report keeps go into its strings.
     let mut body_names = Strings::default();
     let mut passes = PassColumns::default();
@@ -259,6 +274,8 @@ pub fn build<'a>(
                 .push(file.as_deref().map_or(-1, |p| strings.id(p)));
             functions.line.push(f.line);
             functions.passes_ns.push(f.passes_ns);
+            functions.body_ns.push(f.body.map_or(0, |b| b.self_ns));
+            groups_with_time.insert(group);
         }
 
         push_all(
@@ -278,10 +295,15 @@ pub fn build<'a>(
         let in_headers = r.gcc.frontend.as_deref() == Some("cc1");
         let mut bodies = Bodies::default();
         for f in r.functions.iter().filter(|f| f.body.is_some()) {
+            let (group, _) = group_key(crate::functions::strip_clone_suffix(f.name));
+            if let Some(body) = f.body.filter(|b| b.kind != BodyKind::Template) {
+                let total = group_totals.entry(group.clone()).or_default();
+                total.0 += body.self_ns;
+                total.1 += 1;
+            }
             if in_headers && f.file != source {
                 continue;
             }
-            let (group, _) = group_key(crate::functions::strip_clone_suffix(f.name));
             let file = f.file.map(display).map_or(-1, |p| body_names.id(&p));
             bodies.add(&f, file, body_names.id(&group), body_names.id(f.name));
         }
@@ -344,6 +366,18 @@ pub fn build<'a>(
         usize::try_from(n).map_or(-1, |n| strings.id(&body_names.table[n]))
     });
 
+    let mut group_bodies = GroupBodyColumns::default();
+    let mut totals: Vec<_> = group_totals
+        .into_iter()
+        .filter(|(group, _)| groups_with_time.contains(group))
+        .collect();
+    totals.sort();
+    for (group, (ns, bodies)) in totals {
+        group_bodies.group.push(strings.id(&group));
+        group_bodies.ns.push(ns);
+        group_bodies.bodies.push(bodies);
+    }
+
     View {
         schema: VIEW_SCHEMA,
         strings: strings.table,
@@ -377,6 +411,7 @@ pub fn build<'a>(
         function_passes,
         pass_tree,
         body_tree: (!build_bodies.is_empty()).then_some(body_tree),
+        group_bodies,
         limits: limits.resolved(),
         passes,
         includes,

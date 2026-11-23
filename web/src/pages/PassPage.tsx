@@ -60,7 +60,7 @@ export function PassPage({ m, node, unit }: { m: Model; node: number; unit: numb
         </>
       } />
       <Section
-        title="Time"
+        title={unit === null ? "Time by unit" : "Time"}
         aside={<span className="head-value" title="Self time of the pass and of the passes nested in it">{dur(total)}</span>}
         note={
           unit === null ? (

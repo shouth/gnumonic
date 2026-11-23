@@ -31,6 +31,8 @@ export interface View {
   build_function_passes?: FunctionPasses;
   /** The front end's time in function bodies, in each unit and over all (unit -1); absent in older reports. */
   body_tree?: BodyTree | null;
+  /** The front end's time in the bodies of a function's or template's instances (not its definition) over all units, also those not optimized. */
+  group_bodies?: { group: Sid[]; ns: number[]; bodies: number[] };
   /** The limits the report was made with, by list (null: all). */
   limits?: [string, number | null][];
   passes: Passes;
@@ -90,6 +92,8 @@ export interface Functions {
   file: Sid[];
   line: number[];
   passes_ns: number[];
+  /** The front end's time in its body in this unit; absent in older reports. */
+  body_ns?: number[];
 }
 
 /** Self times of function bodies, one tree per unit (-1: over all units), parents before their children. */
