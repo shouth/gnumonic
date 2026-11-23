@@ -49,3 +49,14 @@ export const PHASE_DESC: Record<string, string> = {
   output: "assembly and debug info output",
   finish: "shutdown",
 };
+
+/** A path that gives up its directories first when there is no room. */
+export function Path({ path }: { path: string }) {
+  const at = path.lastIndexOf("/") + 1;
+  return (
+    <span className="path">
+      <span className="path-dir">{path.slice(0, at)}</span>
+      <span>{path.slice(at)}</span>
+    </span>
+  );
+}

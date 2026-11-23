@@ -51,6 +51,21 @@ pub const LISTS: &[List] = &[
         what: "functions under a pass",
         default: Limit::Count(10),
     },
+    List {
+        name: "body-files",
+        what: "files under a kind of function body",
+        default: Limit::All,
+    },
+    List {
+        name: "body-functions",
+        what: "functions and templates under a file, by their bodies",
+        default: Limit::Count(10),
+    },
+    List {
+        name: "body-instances",
+        what: "functions under a template or a name several have, by their bodies",
+        default: Limit::Count(5),
+    },
 ];
 
 #[derive(Debug, Clone, Default)]

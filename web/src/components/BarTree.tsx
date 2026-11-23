@@ -9,6 +9,7 @@ import { useEffect, useRef } from "react";
 import type { FlameNode } from "../data/flame";
 import { dur, pct } from "../format";
 import { colorClass } from "./Flame";
+import { Path } from "./ui";
 
 export const STEP = 10;
 
@@ -78,6 +79,7 @@ export function BarTree(p: Props) {
     else open.add(n);
     p.onState({ ...state, open });
   };
+  const show = (n: FlameNode, count: number) => p.onState({ ...state, shown: new Map(state.shown).set(n, count) });
   const share = (v: number) => Math.min(v / Math.max(root.value, 1), 1);
 
   return (
@@ -85,13 +87,20 @@ export function BarTree(p: Props) {
       {rows.map((r, i) => {
         if (r.kind === "more") {
           return (
-            <div
-              key={i}
-              className="bt-row"
-              onClick={() => p.onState({ ...state, shown: new Map(state.shown).set(r.parent, (state.shown.get(r.parent) ?? STEP) + 50) })}
-            >
+            <div key={i} className="bt-row" onClick={() => show(r.parent, (state.shown.get(r.parent) ?? STEP) + 50)}>
               <span className="bt-name" style={{ paddingLeft: (r.depth - 1) * INDENT + 18 }}>
                 <span className="bt-more">{r.count} more</span>
+                {r.count > 50 && (
+                  <button
+                    className="bt-all"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      show(r.parent, Infinity);
+                    }}
+                  >
+                    show all
+                  </button>
+                )}
               </span>
               <span className="bt-bars">
                 {p.partition !== false && (
@@ -141,7 +150,7 @@ export function BarTree(p: Props) {
                   {has ? (open ? "▾" : "▸") : ""}
                 </button>
               )}
-              <span className={"bt-label" + (n.kind === "header" || n.kind === "group" || n.kind === "fn" || n.kind === "pass" || n.kind === "unit" ? " mono" : "")}>{n.label}</span>
+              <span className={"bt-label" + (n.kind === "header" || n.kind === "group" || n.kind === "fn" || n.kind === "pass" || n.kind === "unit" ? " mono" : "")}>{n.kind === "header" ? <Path path={n.label} /> : n.label}</span>
               {link && (
                 <a className="bt-link" href={link} onClick={(e) => e.stopPropagation()} title="Open its page">
                   →

@@ -13,6 +13,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use crate::body_tree::{Bodies, BodyLimits, BodyTree};
 use crate::causes::display_path;
 use crate::functions::{group_key, identity};
 use crate::include_cost::Measurement;
@@ -49,6 +50,9 @@ pub struct View<'a> {
     /// The same over all units: summed over the units, then kept by the
     /// limit (unit is -1).
     build_function_passes: FunctionPasses,
+    /// The front end's time in function bodies, in each unit and over all
+    /// units (unit -1); null when no unit has it.
+    body_tree: Option<BodyTree>,
     /// The limits the report was made with, by list (null: all).
     limits: Vec<(&'static str, Limit)>,
     passes: PassColumns,
@@ -165,6 +169,7 @@ pub fn build<'a>(
 ) -> View<'a> {
     let pass_limit = limits.get("function-passes");
     let function_limit = limits.get("pass-functions");
+    let body_limits = BodyLimits::new(limits);
     let root = summary.project_root.as_path();
     let mut strings = Strings::default();
     let origin = session.start_ns;
@@ -218,6 +223,10 @@ pub fn build<'a>(
     let mut build_by_key = ByKey::new();
     let mut unit_passes = UnitPasses::default();
     let mut pass_functions = PassFunctions::default();
+    let mut body_tree = BodyTree::default();
+    let mut build_bodies = Bodies::default();
+    // Names of all bodies; only those the report keeps go into its strings.
+    let mut body_names = Strings::default();
     let mut passes = PassColumns::default();
     let mut includes = IncludeColumns::default();
     let mut header_bytes: HashMap<Sid, u64> = HashMap::new();
@@ -260,6 +269,26 @@ pub fn build<'a>(
             pass_limit,
         );
         pass_functions.push_all(&pass_tree, unit as i64, &unit_by_key, function_limit);
+
+        // In C++ everything is preprocessed before anything is parsed, so the
+        // time in headers and in bodies adds up. In C they alternate: a body
+        // in a header is part of the time in that header, so only those in
+        // the source itself count here.
+        let source = r.unit.main_input.as_deref();
+        let in_headers = r.gcc.frontend.as_deref() == Some("cc1");
+        let mut bodies = Bodies::default();
+        for f in r.functions.iter().filter(|f| f.body.is_some()) {
+            if in_headers && f.file != source {
+                continue;
+            }
+            let (group, _) = group_key(crate::functions::strip_clone_suffix(f.name));
+            let file = f.file.map(display).map_or(-1, |p| body_names.id(&p));
+            bodies.add(&f, file, body_names.id(&group), body_names.id(f.name));
+        }
+        body_tree.push(unit as i64, &bodies, &body_limits, |n| {
+            usize::try_from(n).map_or(-1, |n| strings.id(&body_names.table[n]))
+        });
+        build_bodies.merge(&bodies);
 
         // By name, as the reports list passes.
         for p in &r.passes_by_name() {
@@ -311,6 +340,10 @@ pub fn build<'a>(
     let mut header_bytes: Vec<(Sid, u64)> = header_bytes.into_iter().collect();
     header_bytes.sort();
 
+    body_tree.push(-1, &build_bodies, &body_limits, |n| {
+        usize::try_from(n).map_or(-1, |n| strings.id(&body_names.table[n]))
+    });
+
     View {
         schema: VIEW_SCHEMA,
         strings: strings.table,
@@ -343,6 +376,7 @@ pub fn build<'a>(
         },
         function_passes,
         pass_tree,
+        body_tree: (!build_bodies.is_empty()).then_some(body_tree),
         limits: limits.resolved(),
         passes,
         includes,

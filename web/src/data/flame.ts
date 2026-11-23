@@ -5,10 +5,10 @@
 // not attribute to children is left as a "not attributed" node, so that the
 // chart never suggests more is known than was measured.
 
-import { BACKEND, limitNote, rowsOf, type FnPasses, type Model } from "./model";
+import { BACKEND, limitNote, rowsOf, type BodyNode, type FnPasses, type Model } from "./model";
 import { PHASE_DESC } from "../components/ui";
 
-export type FlameKind = "root" | "phase" | "header" | "group" | "fn" | "pass" | "unit" | "rest" | "omitted" | "gc";
+export type FlameKind = "root" | "phase" | "part" | "header" | "group" | "fn" | "pass" | "unit" | "rest" | "omitted" | "gc";
 
 export interface FlameNode {
   label: string;
@@ -34,9 +34,13 @@ function node(label: string, kind: FlameKind, value: number, ref?: number | stri
 }
 
 /** Adds a "not attributed" child for the part of a node its children do not cover. */
-function withRest(n: FlameNode, what: string): FlameNode {
+function withRest(n: FlameNode, what: string, title?: string): FlameNode {
   const covered = n.children.reduce((a, c) => a + c.value, 0);
-  if (n.value - covered > 0 && n.children.length > 0) n.children.push(node(what, "rest", n.value - covered));
+  if (n.value - covered > 0 && n.children.length > 0) {
+    const rest = node(what, "rest", n.value - covered);
+    rest.title = title;
+    n.children.push(rest);
+  }
   return n;
 }
 
@@ -125,18 +129,16 @@ export function functionPassTree(m: Model, keys: number[], label: string, total:
   return layout(withRest(root, "not attributed to passes"));
 }
 
-/** Optimization time of one unit (or all), by function or template, then by instance, then by pass. */
-function optimization(m: Model, value: number, units: number[] | null): FlameNode {
+/** Optimization time of some rows of functions, by function or template, then by instance, then by pass; of one unit, or all (null). */
+function optimized(m: Model, rows: Iterable<number>, units: number[] | null): FlameNode[] {
   const F = m.view.functions;
   const groups = new Map<number, { total: number; keys: Map<number, number> }>();
-  const addRow = (i: number) => {
+  for (const i of rows) {
     let g = groups.get(F.group[i]);
     if (!g) groups.set(F.group[i], (g = { total: 0, keys: new Map() }));
     g.total += F.passes_ns[i];
     g.keys.set(F.key[i], (g.keys.get(F.key[i]) ?? 0) + F.passes_ns[i]);
-  };
-  if (units) for (const u of units) for (const i of rowsOf(m.fnRows, u)) addRow(i);
-  else for (let i = 0; i < F.unit.length; i++) addRow(i);
+  }
   // A function's passes: in its unit, or summed over all units.
   const scope = units && units.length === 1 ? units[0] : null;
   const passes = (k: number) => passNodes(m, m.passesOf(scope, k));
@@ -150,9 +152,112 @@ function optimization(m: Model, value: number, units: number[] | null): FlameNod
         : passes([...e.keys.keys()][0]);
     children.push(withUnits(node(m.str(g), "group", e.total, g, kids), units ? null : m.groupMap.get(g)?.units));
   }
-  children.sort(byValue);
+  return children.sort(byValue);
+}
+
+/** Optimization of one unit, or all. */
+function optimization(m: Model, value: number, units: number[] | null): FlameNode {
+  const rows = units ? units.flatMap((u) => rowsOf(m.fnRows, u)) : m.view.functions.unit.keys();
+  const children = optimized(m, rows, units);
   children.push(...gcNode(gcIn(m, units, BACKEND)));
   return withRest(node("optimization and code generation", "phase", value, "backend", children), "not attributed to functions");
+}
+
+/** What the kinds of function bodies are called, and what they are. */
+const BODY_KINDS: Record<string, [string, string]> = {
+  instance: ["template instances", "Bodies of functions instantiated from templates, with what they need while instantiated, like classes"],
+  template: ["template definitions", "Bodies of templates as they are defined: parsed in every unit that includes them, used or not"],
+  source: ["other functions outside classes", "Bodies of functions defined outside a class that are neither a template's definition nor an instance of one"],
+  other: ["other functions in classes, lambdas", "Bodies of functions defined in a class, of lambdas (also in template instances), and of functions without a definition in the source, like implicit members"],
+};
+
+const PLURALS: Record<string, string> = { body: "bodies", "other function or template": "other functions and templates" };
+const plural = (n: number, what: string) => `${n} ${n === 1 ? what : PLURALS[what] ?? what + "s"}`;
+
+/** What the limits leave out: what it is, the list, what it keeps; by the level of what is left out. */
+const BODY_LISTS: Record<number, [string, string, string]> = {
+  1: ["file", "body-files", "files under each kind of body, the largest first"],
+  2: ["function or template", "body-functions", "functions and templates under each file, the largest first"],
+  3: ["function", "body-instances", "functions under each template, the largest first"],
+};
+
+/** The front end's time in function bodies: by kind, then file, then function or template, then function. */
+function bodies(m: Model, unit: number | null): FlameNode[] {
+  return m.bodiesOf(unit).map((b) => bodyNode(m, unit, b));
+}
+
+/**
+ * The time of the functions defined in a file, summed over units: the front
+ * end's in their bodies, and that of the optimization passes run on them.
+ */
+export function fileTree(m: Model, file: number): FlameNode | null {
+  const parts: FlameNode[] = [];
+  for (const kind of m.bodiesOf(null)) {
+    const here = kind.children.find((c) => c.level === 1 && c.name === file);
+    if (here) parts.push(bodyNode(m, null, { ...here, level: 0, name: kind.name }));
+  }
+  const sum = (ns: FlameNode[]) => ns.reduce((a, n) => a + n.value, 0);
+  const F = m.view.functions;
+  const groups = optimized(m, [...F.file.keys()].filter((i) => F.file[i] === file), null);
+  const front = node("front end", "phase", sum(parts), "frontend", parts.sort(byValue));
+  front.title = "The front end's time in their bodies";
+  const back = node("optimization", "phase", sum(groups), "backend", groups);
+  back.title = "The time of the optimization passes run on them";
+  const kids = [front, back].filter((n) => n.value > 0);
+  return kids.length > 0 ? layout(node(m.str(file), "root", sum(kids), undefined, kids)) : null;
+}
+
+function bodyNode(m: Model, unit: number | null, top: BodyNode): FlameNode {
+  const build = (b: BodyNode, parent?: BodyNode): FlameNode => {
+    const children = b.children.map((c) => build(c, b));
+    const counts = plural(b.bodies, "body") + (unit === null ? ` in ${plural(b.units, "unit")}` : "");
+    let n: FlameNode;
+    switch (b.level) {
+      case 0: {
+        const kind = m.view.body_tree?.kinds[b.name] ?? "";
+        const [label, title] = BODY_KINDS[kind] ?? [kind, undefined];
+        n = node(label, "part", b.ns, undefined, children);
+        n.title = title;
+        return n;
+      }
+      case 1:
+        n = node(b.name >= 0 ? m.str(b.name) : "(no file)", "header", b.ns, b.name, children);
+        n.title = `Functions defined in this file: ${counts}`;
+        return n;
+      case 2:
+        n = node(m.str(b.name), "group", b.ns, b.name, children);
+        n.title = counts;
+        return n;
+      case 3:
+        n = node(m.str(b.name), "fn", b.ns, m.fnByName.get(b.name)?.key);
+        n.title = counts;
+        return n;
+      default: {
+        // The limits keep at least one of what they cut.
+        const [what, list, kept] = BODY_LISTS[parent?.children[0]?.level ?? 1];
+        n = node(`${plural(b.name, "other " + what)} (not in this report)`, "omitted", b.ns);
+        n.title = `${plural(b.bodies, "body")}. ${limitNote(m.view, list, kept)}`;
+        return n;
+      }
+    }
+  };
+  return build(top);
+}
+
+/** The front end: the headers it read, the function bodies, and the rest. */
+function frontEnd(m: Model, units: number[], value: number, timeOrder: boolean, unit: number | null): FlameNode {
+  const inBodies = bodies(m, unit);
+  const front = includes(m, units, value, timeOrder);
+  if (inBodies.length > 0) {
+    const headers = front.children;
+    const pre = node("preprocessing", "part", headers.reduce((a, c) => a + c.value, 0), undefined, headers);
+    pre.title = "Reading the included files: preprocessing and lexing (in C, also parsing them)";
+    front.children = [...(pre.value > 0 ? [pre] : []), ...inBodies];
+  }
+  front.children.push(...gcNode(gcIn(m, units, ["frontend"])));
+  return inBodies.length > 0
+    ? withRest(front, "everything else (not measured separately)", "What is left of the front end: declarations, classes, variables, what comes before and after a function body, and gnumonic's own work")
+    : withRest(front, "parsing and template instantiation (not measured per header)");
 }
 
 /** Include trees of the given units, merged by include path. */
@@ -187,8 +292,7 @@ function includes(m: Model, units: number[], value: number, timeOrder: boolean):
     n.children.forEach(sortAll);
   };
   sortAll(front);
-  front.children.push(...gcNode(gcIn(m, units, ["frontend"])));
-  return withRest(front, "parsing and template instantiation (not measured per header)");
+  return front;
 }
 
 /** The phases around the front end and optimization, with the given times. */
@@ -203,7 +307,7 @@ function phases(front: FlameNode, back: FlameNode, time: (p: string) => number):
 export function unitTree(m: Model, u: number): FlameNode {
   const time = (p: string) => m.phase(p, u);
   const backend = BACKEND.reduce((a, p) => a + time(p), 0);
-  const kids = phases(includes(m, [u], time("frontend"), true), optimization(m, backend, [u]), time);
+  const kids = phases(frontEnd(m, [u], time("frontend"), true, u), optimization(m, backend, [u]), time);
   return layout(node(m.unitName(u), "root", m.wall(u), undefined, kids));
 }
 
@@ -211,7 +315,7 @@ export function unitTree(m: Model, u: number): FlameNode {
 export function buildTree(m: Model): FlameNode {
   const time = (p: string) => m.phases.find((e) => e.name === p)?.total ?? 0;
   const backend = BACKEND.reduce((a, p) => a + time(p), 0);
-  const kids = phases(includes(m, m.units, time("frontend"), false), optimization(m, backend, null), time);
+  const kids = phases(frontEnd(m, m.units, time("frontend"), false, null), optimization(m, backend, null), time);
   return layout(node("all units", "root", m.view.build.compiler_wall_ns, undefined, kids));
 }
 

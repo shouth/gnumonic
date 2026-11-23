@@ -29,6 +29,8 @@ export interface View {
   function_passes?: FunctionPasses;
   /** The same summed over all units (unit is -1). */
   build_function_passes?: FunctionPasses;
+  /** The front end's time in function bodies, in each unit and over all (unit -1); absent in older reports. */
+  body_tree?: BodyTree | null;
   /** The limits the report was made with, by list (null: all). */
   limits?: [string, number | null][];
   passes: Passes;
@@ -88,6 +90,23 @@ export interface Functions {
   file: Sid[];
   line: number[];
   passes_ns: number[];
+}
+
+/** Self times of function bodies, one tree per unit (-1: over all units), parents before their children. */
+export interface BodyTree {
+  /** Names of the kinds of bodies. */
+  kinds: string[];
+  unit: number[];
+  /** Row of the parent, -1 for a kind. */
+  parent: number[];
+  /** 0 kind, 1 file, 2 function or template, 3 function, 4 what the limits left out. */
+  level: number[];
+  /** Index into `kinds`, a Sid (-1: no file), or for level 4 how many were left out. */
+  name: number[];
+  ns: number[];
+  bodies: number[];
+  /** Units it is in (over all units only). */
+  units: number[];
 }
 
 export interface PassTree {

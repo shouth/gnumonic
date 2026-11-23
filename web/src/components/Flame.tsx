@@ -78,7 +78,7 @@ export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
         {blocks.map(({ n, x0, x1 }, i) => {
           const w = x1 - x0;
           const chars = Math.floor((w - 8) / CHAR);
-          const text = chars >= 3 ? (n.label.length > chars ? n.label.slice(0, chars - 1) + "…" : n.label) : "";
+          const text = chars >= 3 ? shorten(n, chars) : "";
           return (
             <g
               key={i}
@@ -120,6 +120,14 @@ export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
   );
 }
 
+/** A label cut to fit: files keep their end, where their name is. */
+function shorten(n: FlameNode, chars: number): string {
+  if (n.label.length <= chars) return n.label;
+  if (n.kind !== "header") return n.label.slice(0, chars - 1) + "…";
+  const name = n.label.slice(n.label.lastIndexOf("/") + 1);
+  return name.length > chars ? name.slice(0, chars - 1) + "…" : "…" + n.label.slice(-(chars - 1));
+}
+
 function hash(s: string): number {
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
@@ -132,6 +140,7 @@ export function colorClass(n: FlameNode): string {
     case "root": return "fl-root";
     case "rest": return "fl-rest";
     case "phase": return n.ref === "frontend" ? "fl-front" : n.ref === "backend" ? "fl-back" : "fl-other";
+    case "part": return "fl-front";
     case "header": return "fl-h" + (hash(n.label) % 3);
     case "group":
     case "fn": return "fl-c" + (hash(n.label) % 3);

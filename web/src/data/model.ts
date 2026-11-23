@@ -55,14 +55,22 @@ export interface HeaderEntry {
   fromProject: boolean;
   bytes: number | undefined;
   cost: IncludeCost | undefined;
-  /** Optimization time of functions defined in this file, all units. */
-  defines: number;
 }
 
 export interface PhaseEntry {
   id: number;
   name: string;
   total: number;
+}
+
+/** A node of the front end's time in function bodies (see BodyTree). */
+export interface BodyNode {
+  level: number;
+  name: number;
+  ns: number;
+  bodies: number;
+  units: number;
+  children: BodyNode[];
 }
 
 /** The passes of a function as the report has them. */
@@ -103,8 +111,6 @@ export interface Model {
   passRows: Ranges;
   includeRows: Ranges;
   timevarRows: Ranges;
-  /** Groups whose definition is in a file. */
-  groupsByFile: Map<Sid, GroupEntry[]>;
   /** A function's passes in a unit, or over all units (unit null); undefined when the report has none. */
   passesOf(unit: number | null, key: Sid): FnPasses | undefined;
   /** Self time of each pass node in a unit, or summed over all units (null). */
@@ -113,6 +119,10 @@ export interface Model {
   passByUnit(node: number): Map<number, number>;
   /** How many times each pass node ran, over all units. */
   passRuns(): Map<number, number>;
+  /** The front end's time in function bodies by kind, in a unit or over all units (null); empty when the report has none. */
+  bodiesOf(unit: number | null): BodyNode[];
+  /** A function by its printed name. */
+  fnByName: Map<Sid, FnEntry>;
   /** The functions with the most time in a pass node, and what the report left out. */
   passFunctionsOf(unit: number | null, node: number): { rows: [Sid, number][]; omitted?: { count: number; ns: number } } | undefined;
 }
@@ -150,6 +160,25 @@ export function rowsOf(r: Ranges, u: number): number[] {
   const out: number[] = [];
   for (let i = s; i < r[u * 2 + 1]; i++) out.push(i);
   return out;
+}
+
+/** The trees of the front end's time in function bodies by unit (-1 for all units). */
+function indexBodies(view: View) {
+  const index = new Map<number, BodyNode[]>();
+  const t = view.body_tree;
+  if (!t) return index;
+  const nodes: BodyNode[] = [];
+  for (let i = 0; i < t.unit.length; i++) {
+    const n: BodyNode = { level: t.level[i], name: t.name[i], ns: t.ns[i], bodies: t.bodies[i], units: t.units[i], children: [] };
+    nodes.push(n);
+    if (t.parent[i] >= 0) nodes[t.parent[i]].children.push(n);
+    else {
+      const kinds = index.get(t.unit[i]);
+      if (kinds) kinds.push(n);
+      else index.set(t.unit[i], [n]);
+    }
+  }
+  return index;
 }
 
 /** Index of pass times by unit (-1 for all units), then key. */
@@ -258,8 +287,6 @@ export function buildModel(view: View): Model {
   }
 
   // Headers: included files other than pseudo files and the units' sources.
-  const fileTime = new Map<Sid, number>();
-  for (let i = 0; i < F.unit.length; i++) fileTime.set(F.file[i], (fileTime.get(F.file[i]) ?? 0) + F.passes_ns[i]);
   const sources = new Set(U.source);
   const bytesOf = new Map(view.header_bytes);
   const costs = new Map(view.include_costs.map((c) => [c.header, c]));
@@ -272,7 +299,7 @@ export function buildModel(view: View): Model {
     if (!e) {
       e = {
         file: f, preprocess: 0, units: new Map(), fromProject: false,
-        bytes: bytesOf.get(f), cost: costs.get(str(f)), defines: fileTime.get(f) ?? 0,
+        bytes: bytesOf.get(f), cost: costs.get(str(f)),
       };
       headerMap.set(f, e);
     }
@@ -282,18 +309,16 @@ export function buildModel(view: View): Model {
   }
 
   const groups = [...groupMap.values()].sort((a, b) => b.total - a.total);
-  const groupsByFile = new Map<Sid, GroupEntry[]>();
-  for (const g of groups) {
-    const list = groupsByFile.get(g.file);
-    if (list) list.push(g);
-    else groupsByFile.set(g.file, [g]);
-  }
-
   return {
     view, nUnits, str, unitName, wall, phase, backend,
     units: [...Array(nUnits).keys()],
     fns: [...fnMap.values()].sort((a, b) => b.total - a.total),
     fnMap,
+    fnByName: new Map([...fnMap.values()].map((f) => [f.name, f])),
+    bodiesOf: (() => {
+      const index = indexBodies(view);
+      return (unit: number | null) => index.get(unit ?? -1) ?? [];
+    })(),
     groups,
     groupMap,
     passMap: new Map(passes.map((p) => [p.id, p])),
@@ -309,7 +334,6 @@ export function buildModel(view: View): Model {
     passRows: ranges(P.unit, nUnits),
     includeRows: ranges(I.unit, nUnits),
     timevarRows: ranges(T.unit, nUnits),
-    groupsByFile,
     passSelf: (() => {
       const byUnit = new Map<number, Map<number, number>>();
       const t = view.unit_passes;

@@ -3,7 +3,7 @@
 // One unit, one function or template, one header.
 
 import { useMemo } from "react";
-import { rowsOf, type FnEntry, type GroupEntry, type Model, type PerUnit } from "../data/model";
+import { limitNote, rowsOf, type FnEntry, type GroupEntry, type Model, type PerUnit } from "../data/model";
 import { abbreviate, basename, bytes, dur, pct, size } from "../format";
 import { href } from "../route";
 import { Table } from "../components/Table";
@@ -11,9 +11,8 @@ import { Timeline } from "../components/Timeline";
 import { PageHead, Section } from "../components/ui";
 import { UnitBars } from "../components/UnitBars";
 import { TimeTree } from "../components/TimeTree";
-import { functionPassTree, passTree, unitTree } from "../data/flame";
+import { fileTree, functionPassTree, passTree, unitTree } from "../data/flame";
 import { Timevars } from "../components/Timevars";
-import { GroupName } from "./Lists";
 
 function NotFound() {
   return (
@@ -27,7 +26,10 @@ function NotFound() {
 }
 
 export function UnitPage({ m, u }: { m: Model; u: number }) {
-  if (!(u < m.nUnits)) return <NotFound />;
+  // The trees' blocks are what is open and selected: keep them across renders.
+  const tree = useMemo(() => (u < m.nUnits ? unitTree(m, u) : null), [m, u]);
+  const passes = useMemo(() => (u < m.nUnits ? passTree(m, u) : null), [m, u]);
+  if (!tree || !passes) return <NotFound />;
   const V = m.view;
   const U = V.units;
   const wall = m.wall(u);
@@ -58,13 +60,13 @@ export function UnitPage({ m, u }: { m: Model; u: number }) {
         </p>
       </Section>
       <Section title="Inside this unit" note="Measured time, each part under the one it belongs to: the phases in the order GCC runs them, then headers and functions.">
-        <TimeTree key={u} m={m} root={unitTree(m, u)} unit={u} />
+        <TimeTree key={u} m={m} root={tree} unit={u} />
       </Section>
       <Section
         title="Optimization by pass"
         note="GCC's passes nested as in its pipeline, each with the time it took in this unit; it includes passes that run on the unit as a whole (IPA)."
       >
-        <TimeTree key={"passes" + u} m={m} root={passTree(m, u)} unit={u} initiallyOpen={() => true} />
+        <TimeTree key={"passes" + u} m={m} root={passes} unit={u} initiallyOpen={() => true} />
       </Section>
       <Timevars m={m} unit={u} />
       <Section title="Compiler command">
@@ -226,8 +228,10 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
     }
     return [...c.entries()].map(([f, us]) => ({ f, n: us.size }));
   }, [m, file]);
+  const functions = useMemo(() => fileTree(m, file), [m, file]);
+  const bodiesCut = m.view.limits?.find(([name]) => name === "body-files")?.[1] != null;
   if (!h) return <NotFound />;
-  const defined = m.groupsByFile.get(file) ?? [];
+  const inC = [...h.units.keys()].some((u) => m.str(m.view.units.frontend[u]) === "cc1");
   return (
     <div className="page">
       <PageHead kind="header" title={m.str(file)} mono />
@@ -263,22 +267,20 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
           ]}
         />
       </Section>
-      {defined.length > 0 && (
-        <Section title="Functions and templates defined here" note={`Optimization time, summed over units: ${dur(h.defines)} in total`}>
-          <Table<GroupEntry>
-            rows={defined}
-            rowKey={(g) => g.group}
-            href={(g) => href.group(g.group)}
-            noun="functions and templates"
-            sort="time"
-            limit={10}
-            search={(g) => m.str(g.group)}
-            columns={[
-              { id: "name", label: "Function or template", value: (g) => m.str(g.group), render: (g) => <GroupName m={m} g={g} /> },
-              { id: "time", label: "Optimization", num: true, bar: true, value: (g) => g.total, render: (g) => dur(g.total) },
-              { id: "units", label: "Units", num: true, width: "70px", value: (g) => g.units.size },
-            ]}
-          />
+      {functions && (
+        <Section
+          title="Functions defined here"
+          aside={<span className="head-value" title="The front end's time in the bodies of the functions defined in this file, and the time of the optimization passes run on them, summed over units">{dur(functions.value)}</span>}
+          note={
+            <>
+              The front end's time in the bodies of the functions defined in this file, and the time of the optimization passes run on them, summed over
+              units. It tells where the code is written, not what removing an include would save.
+              {inC && <> In C, the front end's time in them is part of preprocessing.</>}
+              {bodiesCut && <> {limitNote(m.view, "body-files", "files under each kind of body, the largest first")}</>}
+            </>
+          }
+        >
+          <TimeTree key={"functions" + file} m={m} root={functions} />
         </Section>
       )}
     </div>

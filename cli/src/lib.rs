@@ -3,6 +3,7 @@
 // gnumonic library: everything except argument parsing, so that integration
 // tests can use the same code as the CLI.
 
+pub mod body_tree;
 pub mod causes;
 pub mod compiler;
 pub mod doctor;

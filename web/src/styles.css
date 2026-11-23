@@ -232,3 +232,8 @@ details summary { cursor: pointer; }
 .bt-row.omitted .bt-label { color: var(--muted); font-style: italic; }
 .fl-gc { --fill: var(--fl-gc); }
 .fl-gc text { fill: var(--muted); }
+.path { display: inline-flex; max-width: 100%; vertical-align: bottom; }
+.path-dir { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--muted); }
+.path-dir + span { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.bt-all { border: 0; background: none; padding: 0; margin-left: 12px; font: inherit; color: var(--accent); cursor: pointer; }
+.bt-all:hover { text-decoration: underline; }
