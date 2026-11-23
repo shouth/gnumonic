@@ -38,7 +38,7 @@ pub fn run(args: Args) -> Result<()> {
         .with_context(|| format!("cannot create {}", args.out.display()))?;
     write_tables(&args.out, &records)?;
     println!(
-        "wrote units, functions, function_passes, includes, passes and timevars tables ({} units) to {}",
+        "wrote units, functions, function_passes, includes, passes, gc_events and timevars tables ({} units) to {}",
         records.len(),
         args.out.display()
     );
@@ -186,6 +186,7 @@ pub fn write_tables(out: &Path, records: &[Invocation]) -> Result<()> {
         "count",
         "inclusive_ns",
         "self_ns",
+        "gc_ns",
     ])?;
     for (u, r) in records.iter().enumerate() {
         for (i, p) in r.passes.iter().enumerate() {
@@ -200,10 +201,24 @@ pub fn write_tables(out: &Path, records: &[Invocation]) -> Result<()> {
                 p.count.to_string(),
                 p.inclusive_ns.to_string(),
                 p.self_ns.to_string(),
+                p.gc_ns.to_string(),
             ])?;
         }
     }
     passes.finish()?;
+
+    let mut gc_events = Table::create(out, "gc_events.csv")?;
+    gc_events.row(&["unit", "start_ns", "ns"])?;
+    for (u, r) in records.iter().enumerate() {
+        for &(start, ns) in &r.gc.events {
+            gc_events.row(&[
+                u.to_string(),
+                start.saturating_sub(r.time.start_ns).to_string(),
+                ns.to_string(),
+            ])?;
+        }
+    }
+    gc_events.finish()?;
 
     let mut timevars = Table::create(out, "timevars.csv")?;
     timevars.row(&["unit", "name", "parent", "wall_ns", "ggc_bytes"])?;

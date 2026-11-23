@@ -14,8 +14,9 @@
 //     linkage, its parse time, and the self time of each optimization pass
 //     run on it
 //   - the include tree of C-family translation units
-//   - garbage collection time, which is excluded from pass and function times
-//     (GCC collects at the end of arbitrary passes)
+//   - garbage collection: every collection's start and duration, and per pass
+//     instance the time collected while it was the innermost pass; it is
+//     excluded from pass and function times (GCC collects between passes)
 //   - timestamps of compilation milestones, from which the CLI derives a
 //     coarse phase breakdown that is available with every GCC version
 //
@@ -124,6 +125,9 @@ struct PassStat
   std::uint64_t count = 0;
   std::uint64_t inclusive_ns = 0;
   std::uint64_t self_ns = 0;
+  // Garbage collection while this was the innermost pass; excluded from its
+  // self time (and from every pass's).
+  std::uint64_t gc_ns = 0;
 };
 
 struct FunctionStat
@@ -185,6 +189,8 @@ std::uint64_t markers_without_pass;
 std::uint64_t gc_ns;
 std::uint64_t gc_count;
 std::uint64_t gc_start;
+// Every collection: (start, duration).
+std::vector<std::pair<std::uint64_t, std::uint64_t>> gc_events;
 
 // Milestones (0 = not reached). See the "phase_marks" output.
 struct Marks
@@ -557,11 +563,13 @@ void on_ggc_end(void *, void *)
     return;
   }
   std::uint64_t dt = now_ns() - gc_start;
+  gc_events.emplace_back(gc_start, dt);
   gc_start = 0;
   gc_ns += dt;
   ++gc_count;
   if (!pass_stack.empty()) {
     pass_stack.back().children_ns += dt;
+    pass_stats[pass_stack.back().stat].gc_ns += dt;
   }
 }
 
@@ -889,6 +897,11 @@ void on_finish(void *, void *)
   w.key("gc").begin_object();
   w.field("count", gc_count);
   w.field("wall_ns", gc_ns);
+  w.key("events").begin_array();
+  for (const auto &e : gc_events) {
+    w.begin_array().value(e.first).value(e.second).end_array();
+  }
+  w.end_array();
   w.end_object();
 
   w.key("phase_marks").begin_object();
@@ -914,6 +927,7 @@ void on_finish(void *, void *)
     w.field("count", stat.count);
     w.field("inclusive_ns", stat.inclusive_ns);
     w.field("self_ns", stat.self_ns);
+    w.field("gc_ns", stat.gc_ns);
     w.end_object();
   }
   w.end_array();

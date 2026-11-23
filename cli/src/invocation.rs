@@ -92,6 +92,9 @@ pub struct MemoryInfo {
 pub struct GcStats {
     pub count: u64,
     pub wall_ns: u64,
+    /// Every collection: (start, duration); empty in records without it.
+    #[serde(default)]
+    pub events: Vec<(u64, u64)>,
 }
 
 /// Timestamps (CLOCK_MONOTONIC) of compilation milestones, absent when not
@@ -198,6 +201,10 @@ pub struct PassStat {
     pub count: u64,
     pub inclusive_ns: u64,
     pub self_ns: u64,
+    /// Garbage collection while this was the innermost pass (excluded from
+    /// its self time); 0 when not recorded.
+    #[serde(default)]
+    pub gc_ns: u64,
 }
 
 fn no_parent() -> i64 {
@@ -325,6 +332,7 @@ impl Invocation {
                     e.count += p.count;
                     e.inclusive_ns += p.inclusive_ns;
                     e.self_ns += p.self_ns;
+                    e.gc_ns += p.gc_ns;
                 }
                 None => {
                     index.insert(&p.name, out.len());
@@ -370,6 +378,32 @@ impl Invocation {
     /// coincide with the next one that was, so its phase has zero length and
     /// the time goes to the phase before it.
     pub fn phases(&self) -> Vec<(Phase, u64)> {
+        let bounds = self.phase_bounds();
+        Phase::ALL
+            .iter()
+            .enumerate()
+            .map(|(i, &phase)| (phase, bounds[i + 1] - bounds[i]))
+            .collect()
+    }
+
+    /// Garbage collection time by phase, from when each collection started;
+    /// zero everywhere for records without collections listed.
+    pub fn gc_by_phase(&self) -> Vec<(Phase, u64)> {
+        let bounds = self.phase_bounds();
+        let mut out: Vec<(Phase, u64)> = Phase::ALL.iter().map(|&p| (p, 0)).collect();
+        for &(start, ns) in &self.gc.events {
+            let i = bounds[1..]
+                .iter()
+                .position(|&b| start < b)
+                .unwrap_or(Phase::ALL.len() - 1)
+                .min(Phase::ALL.len() - 1);
+            out[i].1 += ns;
+        }
+        out
+    }
+
+    /// Start of each phase, then the end of the last.
+    fn phase_bounds(&self) -> [u64; 9] {
         let m = &self.phase_marks;
         let marks = [
             Some(self.time.start_ns),
@@ -394,11 +428,7 @@ impl Invocation {
         for i in 1..bounds.len() {
             bounds[i] = bounds[i].max(bounds[i - 1]);
         }
-        Phase::ALL
-            .iter()
-            .enumerate()
-            .map(|(i, &phase)| (phase, bounds[i + 1] - bounds[i]))
-            .collect()
+        bounds
     }
 
     /// The timevar report, normalized. Empty when timevars were disabled.
@@ -622,5 +652,24 @@ Time variable                                   usr           sys          wall 
     fn rejects_other_schema() {
         let err = Invocation::from_slice(br#"{"schema": "something/2"}"#).unwrap_err();
         assert!(err.to_string().contains("unsupported schema"));
+    }
+
+    #[test]
+    fn gc_goes_to_the_phase_it_started_in() {
+        // start 100, start_unit 110, first_pass 140, ipa_start 150, ...
+        let mut rec = record_with_marks(
+            100,
+            200,
+            serde_json::json!({"start_unit": 110, "first_pass": 140, "ipa_start": 150, "ipa_end": 160,
+                               "first_all_passes": 170, "last_all_passes_end": 180, "finish_unit": 190}),
+        );
+        rec.gc.events = vec![(105, 1), (120, 2), (139, 3), (155, 4), (175, 5)];
+        let gc: Vec<(Phase, u64)> = rec.gc_by_phase();
+        let of = |p: Phase| gc.iter().find(|e| e.0 == p).unwrap().1;
+        assert_eq!(of(Phase::Setup), 1);
+        assert_eq!(of(Phase::Frontend), 5);
+        assert_eq!(of(Phase::Ipa), 4);
+        assert_eq!(of(Phase::OptimizeCodegen), 5);
+        assert_eq!(gc.iter().map(|e| e.1).sum::<u64>(), 15);
     }
 }

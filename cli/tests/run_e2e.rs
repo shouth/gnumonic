@@ -210,6 +210,13 @@ fn check_capture(cxx: &Path) {
             "{}: one entry per name",
             cxx.display()
         );
+
+        // Every collection is listed; what passes got of it is part of it.
+        let events: u64 = r.gc.events.iter().map(|&(_, ns)| ns).sum();
+        assert_eq!(events, r.gc.wall_ns, "{}", cxx.display());
+        assert_eq!(r.gc.events.len() as u64, r.gc.count, "{}", cxx.display());
+        let in_passes: u64 = r.passes.iter().map(|p| p.gc_ns).sum();
+        assert!(in_passes <= r.gc.wall_ns, "{}", cxx.display());
     }
 
     for name in ["a", "b", "c"] {

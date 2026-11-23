@@ -111,6 +111,8 @@ struct PassColumns {
     parent: Vec<i64>,
     #[serde(default)]
     instance: Vec<i64>,
+    #[serde(default)]
+    gc_ns: Vec<u64>,
     count: Vec<u64>,
     inclusive_ns: Vec<u64>,
     self_ns: Vec<u64>,
@@ -236,6 +238,7 @@ pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Resu
             p.list.push(strings.id(&pass.list));
             p.parent.push(pass.parent);
             p.instance.push(pass.instance);
+            p.gc_ns.push(pass.gc_ns);
             p.count.push(pass.count);
             p.inclusive_ns.push(pass.inclusive_ns);
             p.self_ns.push(pass.self_ns);
@@ -419,6 +422,7 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
                 list: s(p.list[i]),
                 parent: p.parent.get(i).copied().unwrap_or(-1),
                 instance: p.instance.get(i).copied().unwrap_or(0),
+                gc_ns: p.gc_ns.get(i).copied().unwrap_or(0),
                 count: p.count[i],
                 inclusive_ns: p.inclusive_ns[i],
                 self_ns: p.self_ns[i],
@@ -479,7 +483,7 @@ mod tests {
             "unit": {"main_input": "/p/a.cc"},
             "time": {"start_ns": 10, "end_ns": 90, "user_ns": 5, "sys_ns": 1},
             "memory": {"peak_rss_bytes": 1024},
-            "gc": {"count": 2, "wall_ns": 3},
+            "gc": {"count": 2, "wall_ns": 3, "events": [[30, 1], [60, 2]]},
             "phase_marks": {"start_unit": 20, "first_pass": 50},
             "timevars": {"format": "gcc-json", "data": {"timevars": [
                 {"name": "phase parsing", "elapsed": {"wall": 0.5, "ggc_mem": 10},
@@ -527,5 +531,6 @@ mod tests {
         assert_eq!(ib.files[0].path, "/p/a.h");
         assert_eq!(ib.files[0].bytes, Some(42));
         assert_eq!(b.passes[0].self_ns, 8);
+        assert_eq!(b.gc.events, a.gc.events);
     }
 }
