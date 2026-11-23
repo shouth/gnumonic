@@ -6,8 +6,9 @@ import { loadView } from "./data/load";
 import { dur } from "./format";
 import { href, usePage, type Page } from "./route";
 import { Overview } from "./pages/Overview";
-import { CompilerPage, FunctionsPage, HeadersPage, UnitsPage } from "./pages/Lists";
+import { FunctionsPage, HeadersPage, PassesPage, UnitsPage } from "./pages/Lists";
 import { FunctionPage, GroupPage, HeaderPage, UnitPage } from "./pages/Details";
+import { PassPage } from "./pages/PassPage";
 
 export function App() {
   const [m, setM] = useState<Model | null>(null);
@@ -27,7 +28,7 @@ const NAV: { id: Page["page"]; label: string; href: string; owns: Page["page"][]
   { id: "units", label: "Units", href: href.units, owns: ["unit"] },
   { id: "functions", label: "Functions", href: href.functions, owns: ["group", "function"] },
   { id: "headers", label: "Headers", href: href.headers, owns: ["header"] },
-  { id: "compiler", label: "Compiler", href: href.compiler, owns: [] },
+  { id: "passes", label: "Passes", href: href.passes, owns: [] },
 ];
 
 function Report({ m }: { m: Model }) {
@@ -47,7 +48,7 @@ function Report({ m }: { m: Model }) {
           <a className="brand" href={href.overview}>gnumonic</a>
           <nav className="nav">
             {NAV.map((n) => (
-              <a key={n.id} href={n.href} className={n.id === page.page || n.owns.includes(page.page) ? "active" : ""}>
+              <a key={n.id} href={n.href} className={n.id === section(page) || n.owns.includes(page.page) ? "active" : ""}>
                 {n.label}
               </a>
             ))}
@@ -68,16 +69,23 @@ function Report({ m }: { m: Model }) {
   );
 }
 
+/** The tab a page belongs to: a pass page under the unit it is of, or the overview. */
+function section(page: Page): Page["page"] {
+  if (page.page === "pass") return page.unit === null ? "passes" : "units";
+  return page.page;
+}
+
 function Body({ m, page }: { m: Model; page: Page }) {
   switch (page.page) {
     case "overview": return <Overview m={m} />;
     case "units": return <UnitsPage m={m} />;
     case "functions": return <FunctionsPage m={m} />;
     case "headers": return <HeadersPage m={m} />;
-    case "compiler": return <CompilerPage m={m} />;
     case "unit": return <UnitPage key={page.unit} m={m} u={page.unit} />;
     case "group": return <GroupPage key={page.group} m={m} g={page.group} />;
     case "function": return <FunctionPage key={page.key} m={m} g={page.group} k={page.key} />;
     case "header": return <HeaderPage key={page.file} m={m} file={page.file} />;
+    case "passes": return <PassesPage m={m} />;
+    case "pass": return <PassPage key={`${page.node}:${page.unit}`} m={m} node={page.node} unit={page.unit} />;
   }
 }

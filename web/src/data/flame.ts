@@ -5,9 +5,10 @@
 // not attribute to children is left as a "not attributed" node, so that the
 // chart never suggests more is known than was measured.
 
-import { BACKEND, rowsOf, type FnPasses, type Model } from "./model";
+import { BACKEND, limitNote, rowsOf, type FnPasses, type Model } from "./model";
+import { PHASE_DESC } from "../components/ui";
 
-export type FlameKind = "root" | "phase" | "header" | "group" | "fn" | "pass" | "unit" | "rest" | "omitted";
+export type FlameKind = "root" | "phase" | "header" | "group" | "fn" | "pass" | "unit" | "rest" | "omitted" | "gc";
 
 export interface FlameNode {
   label: string;
@@ -19,6 +20,8 @@ export interface FlameNode {
   children: FlameNode[];
   /** Units contributing to it (merged trees only). */
   units?: Set<number>;
+  /** What the block is, shown on hover. */
+  title?: string;
   /** Filled by layout: offset from the root's start, width, depth. */
   x: number;
   w: number;
@@ -39,6 +42,26 @@ function withRest(n: FlameNode, what: string): FlameNode {
 
 const byValue = (a: FlameNode, b: FlameNode) => b.value - a.value;
 
+/** Garbage collection that started in the given phases, in some units (all when null). */
+function gcIn(m: Model, units: number[] | null, phases: string[]): number {
+  const G = m.view.units.gc_phases;
+  if (!G) return 0;
+  let ns = 0;
+  for (const p of phases) {
+    const row = G[m.view.phases.indexOf(p)] ?? [];
+    for (const u of units ?? m.units) ns += row[u] ?? 0;
+  }
+  return ns;
+}
+
+/** One block for the garbage collection of a phase: it is no one pass's or function's. */
+function gcNode(ns: number): FlameNode[] {
+  if (ns <= 0) return [];
+  const n = node("garbage collection", "gc", ns);
+  n.title = "GCC's garbage collection while in this phase; it belongs to no pass, function or header";
+  return [n];
+}
+
 function withUnits(n: FlameNode, units: Map<number, number> | Set<number> | null | undefined): FlameNode {
   if (units) n.units = new Set(units.keys());
   return n;
@@ -49,7 +72,7 @@ function withUnits(n: FlameNode, units: Map<number, number> | Set<number> | null
  * holds its nested passes, its own time as "(itself)", and what the report
  * left out under it. Values are inclusive, built from these parts.
  */
-function passNodes(m: Model, p: FnPasses | undefined): FlameNode[] {
+function passNodes(m: Model, p: FnPasses | undefined, counted = true): FlameNode[] {
   const tree = m.view.pass_tree;
   if (!p || !tree) return [];
   const byNode = new Map<number, FlameNode>();
@@ -63,18 +86,43 @@ function passNodes(m: Model, p: FnPasses | undefined): FlameNode[] {
   const under = (parent: number) => (parent >= 0 ? byNode.get(parent)?.children : undefined) ?? top;
   for (const [n, f] of byNode) under(tree.parent[n]).push(f);
   for (const [parent, count, ns] of p.omitted) {
-    under(parent).push(node(`${count} other pass${count === 1 ? "" : "es"} (not in this report)`, "omitted", ns));
+    const label = counted ? `${count} other pass${count === 1 ? "" : "es"} (not in this report)` : "other passes (not in this report)";
+    const o = node(label, "omitted", ns);
+    o.title = limitNote(m.view, "function-passes", "passes under each function or pass, the largest first");
+    under(parent).push(o);
   }
   // Inclusive values, from the leaves up; a pass's own time beside its nested ones.
   const settle = (f: FlameNode): number => {
     const own = typeof f.ref === "number" && f.kind === "pass" ? self.get(f.ref) ?? 0 : 0;
     const nested = f.children.reduce((a, c) => a + settle(c), 0);
-    if (f.children.length > 0 && own > 0) f.children.push(node("(itself)", "pass", own, f.ref));
+    if (f.children.length > 0 && own > 0) f.children.push(node("(itself)", "pass", own));
     if (f.kind !== "omitted") f.value = own + nested;
     return f.value;
   };
   top.forEach(settle);
   return top;
+}
+
+/**
+ * The passes of some functions (the instances of a template, say), summed
+ * over units and over the functions. What the report left out adds up too,
+ * but not its count: the functions may leave out the same passes.
+ */
+export function functionPassTree(m: Model, keys: number[], label: string, total: number): FlameNode {
+  const nodes = new Map<number, number>();
+  const omitted = new Map<number, [number, number]>();
+  for (const k of keys) {
+    const p = m.passesOf(null, k);
+    if (!p) continue;
+    for (const [n, ns] of p.nodes) nodes.set(n, (nodes.get(n) ?? 0) + ns);
+    for (const [parent, count, ns] of p.omitted) {
+      const e = omitted.get(parent) ?? [0, 0];
+      omitted.set(parent, [e[0] + count, e[1] + ns]);
+    }
+  }
+  const merged: FnPasses = { nodes: [...nodes], omitted: [...omitted].map(([parent, [count, ns]]) => [parent, count, ns]) };
+  const root = node(label, "root", total, undefined, passNodes(m, merged, keys.length === 1));
+  return layout(withRest(root, "not attributed to passes"));
 }
 
 /** Optimization time of one unit (or all), by function or template, then by instance, then by pass. */
@@ -103,6 +151,7 @@ function optimization(m: Model, value: number, units: number[] | null): FlameNod
     children.push(withUnits(node(m.str(g), "group", e.total, g, kids), units ? null : m.groupMap.get(g)?.units));
   }
   children.sort(byValue);
+  children.push(...gcNode(gcIn(m, units, BACKEND)));
   return withRest(node("optimization and code generation", "phase", value, "backend", children), "not attributed to functions");
 }
 
@@ -138,13 +187,16 @@ function includes(m: Model, units: number[], value: number, timeOrder: boolean):
     n.children.forEach(sortAll);
   };
   sortAll(front);
+  front.children.push(...gcNode(gcIn(m, units, ["frontend"])));
   return withRest(front, "parsing and template instantiation (not measured per header)");
 }
 
 /** The phases around the front end and optimization, with the given times. */
 function phases(front: FlameNode, back: FlameNode, time: (p: string) => number): FlameNode[] {
   const ph = (p: string) => node(p, "phase", time(p), p);
-  return [ph("setup"), front, back, ph("output"), ph("finish")].filter((n) => n.value > 0);
+  const all = [ph("setup"), front, back, ph("output"), ph("finish")];
+  for (const n of all) n.title = n.ref === "backend" ? "lowering, interprocedural analysis, optimization and code generation" : PHASE_DESC[String(n.ref)];
+  return all.filter((n) => n.value > 0);
 }
 
 /** One unit: its phases in the order GCC runs them, headers in the order they were read. */
@@ -169,6 +221,60 @@ export function unitsTree(m: Model, values: Map<number, number>, label: string, 
   const root = node(label, "root", total, undefined, runs);
   runs.forEach((r) => (r.parent = root));
   return root;
+}
+
+/**
+ * Optimization by pass: GCC's pipeline with each pass instance's self time in
+ * one unit, or summed over all units; a pass's block holds its nested passes
+ * and its own time as "(itself)".
+ */
+export function passTree(m: Model, unit: number | null): FlameNode {
+  const tree = m.view.pass_tree;
+  const self = m.passSelf(unit);
+  const backend = unit === null ? m.phases.filter((p) => BACKEND.includes(p.name)).reduce((a, p) => a + p.total, 0) : m.backend(unit);
+  const root = node("optimization and code generation", "root", backend);
+  if (!tree) return layout(root);
+  const byNode = new Map<number, FlameNode>();
+  const get = (n: number): FlameNode => {
+    let f = byNode.get(n);
+    if (!f) {
+      const occurrence = tree.occurrence[n];
+      f = node(m.str(tree.name[n]) + (occurrence > 1 ? ` #${occurrence}` : ""), "pass", 0, n);
+      byNode.set(n, f);
+      (tree.parent[n] >= 0 ? get(tree.parent[n]) : root).children.push(f);
+    }
+    return f;
+  };
+  for (const n of self.keys()) get(n);
+  const settle = (f: FlameNode): number => {
+    const own = f.kind === "pass" && typeof f.ref === "number" ? self.get(f.ref) ?? 0 : 0;
+    const nested = f.children.reduce((a, c) => a + settle(c), 0);
+    if (f.children.length > 0 && own > 0) f.children.push(node("(itself)", "pass", own));
+    f.value = own + nested;
+    return f.value;
+  };
+  root.children.forEach(settle);
+  // The phases' time that no pass accounts for: collections, and the rest.
+  root.children.push(...gcNode(gcIn(m, unit === null ? null : [unit], BACKEND)));
+  withRest(root, "outside any pass");
+  return layout(root);
+}
+
+/** The part of passTree under one pass node, as its own tree; null if it has no time. */
+export function passSubtree(m: Model, unit: number | null, n: number): FlameNode | null {
+  const find = (f: FlameNode): FlameNode | null => {
+    if (f.kind === "pass" && f.ref === n) return f;
+    for (const c of f.children) {
+      const hit = find(c);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const sub = find(passTree(m, unit));
+  if (!sub) return null;
+  sub.parent = undefined;
+  sub.kind = "root";
+  return layout(sub);
 }
 
 /** Places children left to right inside their parent; scales them down if they overflow it. */

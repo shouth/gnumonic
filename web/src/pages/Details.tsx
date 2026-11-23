@@ -11,7 +11,8 @@ import { Timeline } from "../components/Timeline";
 import { PageHead, Section } from "../components/ui";
 import { UnitBars } from "../components/UnitBars";
 import { TimeTree } from "../components/TimeTree";
-import { unitTree } from "../data/flame";
+import { functionPassTree, passTree, unitTree } from "../data/flame";
+import { Timevars } from "../components/Timevars";
 import { GroupName } from "./Lists";
 
 function NotFound() {
@@ -58,8 +59,15 @@ export function UnitPage({ m, u }: { m: Model; u: number }) {
         </p>
       </Section>
       <Section title="Inside this unit" note="Measured time, each part under the one it belongs to: the phases in the order GCC runs them, then headers and functions.">
-        <TimeTree key={u} m={m} root={unitTree(m, u)} />
+        <TimeTree key={u} m={m} root={unitTree(m, u)} unit={u} />
       </Section>
+      <Section
+        title="Optimization by pass"
+        note="GCC's passes nested as in its pipeline, each with the time it took in this unit; it includes passes that run on the unit as a whole (IPA)."
+      >
+        <TimeTree key={"passes" + u} m={m} root={passTree(m, u)} unit={u} initiallyOpen={() => true} />
+      </Section>
+      <Timevars m={m} unit={u} />
       <Section title="Compiler command">
         <details>
           <summary className="muted">Show</summary>
@@ -90,12 +98,32 @@ export function GroupPage({ m, g }: { m: Model; g: number }) {
         {grp.isTemplate && <>. Template arguments are collapsed: its {grp.keys.length} instances are grouped.</>}
       </p>
       <Optimization m={m} total={grp.total} repeated={grp.repeated} units={grp.units} />
+      <ByPass m={m} keys={grp.keys} label={m.str(grp.group)} total={grp.total} several={grp.keys.length > 1} />
       {!single && <Instances m={m} grp={grp} />}
     </div>
   );
 }
 
 /** Optimization time of a function or template: its total, and each unit's part on the build's timeline. */
+/** The passes a function (or the instances of a template) spent its optimization time in. */
+function ByPass({ m, keys, label, total, several }: { m: Model; keys: number[]; label: string; total: number; several: boolean }) {
+  const root = useMemo(() => functionPassTree(m, keys, label, total), [m, keys, label, total]);
+  if (!m.view.pass_tree || root.children.length === 0) return null;
+  return (
+    <Section
+      title="Optimization by pass"
+      note={
+        <>
+          The passes {several ? "its instances spent" : "it spent"} this time in, nested as in GCC's pipeline and summed over units; at every level, as many as
+          the report keeps.
+        </>
+      }
+    >
+      <TimeTree key={keys.join(",")} m={m} root={root} initiallyOpen={() => true} />
+    </Section>
+  );
+}
+
 function Optimization({ m, total, repeated, units }: { m: Model; total: number; repeated: number; units: PerUnit }) {
   return (
     <Section
@@ -176,6 +204,7 @@ export function FunctionPage({ m, g, k }: { m: Model; g: number; k: number }) {
         Defined at <DefinedIn m={m} file={f.file} line={f.line} />
       </p>
       <Optimization m={m} total={f.total} repeated={f.repeated} units={f.units} />
+      <ByPass m={m} keys={[f.key]} label={m.str(f.name)} total={f.total} several={false} />
     </div>
   );
 }

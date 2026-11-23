@@ -40,11 +40,18 @@ pub struct List {
     pub default: Limit,
 }
 
-pub const LISTS: &[List] = &[List {
-    name: "function-passes",
-    what: "passes under a function or a pass, at every level of nesting",
-    default: Limit::Count(3),
-}];
+pub const LISTS: &[List] = &[
+    List {
+        name: "function-passes",
+        what: "passes under a function or a pass, at every level of nesting",
+        default: Limit::Count(3),
+    },
+    List {
+        name: "pass-functions",
+        what: "functions under a pass",
+        default: Limit::Count(10),
+    },
+];
 
 #[derive(Debug, Clone, Default)]
 pub struct Limits {

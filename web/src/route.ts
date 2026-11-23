@@ -9,11 +9,13 @@ export type Page =
   | { page: "units" }
   | { page: "functions" }
   | { page: "headers" }
-  | { page: "compiler" }
+  | { page: "passes" }
   | { page: "unit"; unit: number }
   | { page: "group"; group: number }
   | { page: "function"; group: number; key: number }
-  | { page: "header"; file: number };
+  | { page: "header"; file: number }
+  /** A pass instance (pass tree node), over all units or in one. */
+  | { page: "pass"; node: number; unit: number | null };
 
 export function parse(hash: string): Page {
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
@@ -27,8 +29,11 @@ export function parse(hash: string): Page {
       return parts.length === 2 && ok ? { page: "group", group: n[0] } : { page: "functions" };
     case "headers":
       return parts.length === 2 && ok ? { page: "header", file: n[0] } : { page: "headers" };
-    case "compiler":
-      return { page: "compiler" };
+    case "passes":
+      if (parts.length === 4 && parts[2] === "units" && Number.isInteger(Number(parts[1])) && Number.isInteger(Number(parts[3])))
+        return { page: "pass", node: Number(parts[1]), unit: Number(parts[3]) };
+      if (parts.length === 2 && ok) return { page: "pass", node: n[0], unit: null };
+      return { page: "passes" };
     default:
       return { page: "overview" };
   }
@@ -39,11 +44,12 @@ export const href = {
   units: "#/units",
   functions: "#/functions",
   headers: "#/headers",
-  compiler: "#/compiler",
+  passes: "#/passes",
   unit: (u: number) => `#/units/${u}`,
   group: (g: number) => `#/functions/${g}`,
   fn: (g: number, k: number) => `#/functions/${g}/${k}`,
   header: (f: number) => `#/headers/${f}`,
+  pass: (node: number, unit: number | null = null) => (unit === null ? `#/passes/${node}` : `#/passes/${node}/units/${unit}`),
 };
 
 export function usePage(): Page {

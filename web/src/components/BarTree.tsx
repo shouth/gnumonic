@@ -18,7 +18,7 @@ export const STEP = 10;
  */
 export function orderedChildren(n: FlameNode): { kids: FlameNode[]; unattributed: FlameNode[] } {
   if (n.kind === "root") return { kids: n.children, unattributed: [] };
-  const last = (c: FlameNode) => c.kind === "rest" || c.kind === "omitted";
+  const last = (c: FlameNode) => c.kind === "rest" || c.kind === "omitted" || c.kind === "gc";
   return {
     kids: n.children.filter((c) => !last(c)).sort((a, b) => b.value - a.value),
     unattributed: n.children.filter(last),
@@ -119,7 +119,7 @@ export function BarTree(p: Props) {
             className={
               "bt-row " +
               colorClass(n) +
-              (n.kind === "rest" ? " rest" : n.kind === "omitted" ? " omitted" : "") +
+              (n.kind === "rest" ? " rest" : n.kind === "omitted" || n.kind === "gc" ? " omitted" : "") +
               (r.depth === 0 || n.kind === "phase" ? " top" : "") +
               (n === p.selected && n !== root ? " selected" : "") +
               (n === p.hovered ? " hovered" : "")
@@ -127,7 +127,7 @@ export function BarTree(p: Props) {
             onClick={() => p.onSelect(n)}
             onMouseEnter={() => p.onHover(n)}
           >
-            <span className="bt-name" style={{ paddingLeft: Math.max(r.depth - 1, 0) * INDENT }} title={n.label}>
+            <span className="bt-name" style={{ paddingLeft: Math.max(r.depth - 1, 0) * INDENT }} title={n.title ? `${n.label}: ${n.title}` : n.label}>
               {n !== root && (
                 <button
                   className="twisty"

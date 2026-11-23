@@ -107,6 +107,21 @@ export interface Model {
   groupsByFile: Map<Sid, GroupEntry[]>;
   /** A function's passes in a unit, or over all units (unit null); undefined when the report has none. */
   passesOf(unit: number | null, key: Sid): FnPasses | undefined;
+  /** Self time of each pass node in a unit, or summed over all units (null). */
+  passSelf(unit: number | null): Map<number, number>;
+  /** A pass node's time including its nested passes, in each unit. */
+  passByUnit(node: number): Map<number, number>;
+  /** How many times each pass node ran, over all units. */
+  passRuns(): Map<number, number>;
+  /** The functions with the most time in a pass node, and what the report left out. */
+  passFunctionsOf(unit: number | null, node: number): { rows: [Sid, number][]; omitted?: { count: number; ns: number } } | undefined;
+}
+
+/** Why a row is "not in this report": the list's limit, and how to keep everything. */
+export function limitNote(view: View, list: string, what: string): string {
+  const limit = view.limits?.find(([name]) => name === list)?.[1];
+  const kept = limit === null || limit === undefined ? "" : `This report keeps ${limit} ${what}; `;
+  return `${kept}gnumonic report --html --limit ${list}=all keeps them all (--limit all: every list).`;
 }
 
 /** The work beyond optimizing a function once (as in the text report). */
@@ -295,6 +310,68 @@ export function buildModel(view: View): Model {
     includeRows: ranges(I.unit, nUnits),
     timevarRows: ranges(T.unit, nUnits),
     groupsByFile,
+    passSelf: (() => {
+      const byUnit = new Map<number, Map<number, number>>();
+      const t = view.unit_passes;
+      if (t) {
+        for (let i = 0; i < t.node.length; i++) {
+          for (const u of [t.unit[i], -1]) {
+            let mm = byUnit.get(u);
+            if (!mm) byUnit.set(u, (mm = new Map()));
+            mm.set(t.node[i], (mm.get(t.node[i]) ?? 0) + t.self_ns[i]);
+          }
+        }
+      }
+      return (unit: number | null) => byUnit.get(unit ?? -1) ?? new Map();
+    })(),
+    passByUnit: (() => {
+      let index: Map<number, Map<number, number>> | null = null;
+      return (n: number) => {
+        if (!index) {
+          index = new Map();
+          const t = view.unit_passes;
+          const tree = view.pass_tree;
+          if (t && tree) {
+            for (let i = 0; i < t.node.length; i++) {
+              for (let at = t.node[i]; at >= 0; at = tree.parent[at]) {
+                let mm = index.get(at);
+                if (!mm) index.set(at, (mm = new Map()));
+                mm.set(t.unit[i], (mm.get(t.unit[i]) ?? 0) + t.self_ns[i]);
+              }
+            }
+          }
+        }
+        return index.get(n) ?? new Map();
+      };
+    })(),
+    passRuns: (() => {
+      let runs: Map<number, number> | null = null;
+      return () => {
+        if (!runs) {
+          runs = new Map();
+          const t = view.unit_passes;
+          if (t) for (let i = 0; i < t.node.length; i++) runs.set(t.node[i], (runs.get(t.node[i]) ?? 0) + t.count[i]);
+        }
+        return runs;
+      };
+    })(),
+    passFunctionsOf: (() => {
+      type E = { rows: [Sid, number][]; omitted?: { count: number; ns: number } };
+      const index = new Map<string, E>();
+      const t = view.pass_functions;
+      const entry = (u: number, n: number) => {
+        const k = u + ":" + n;
+        let e = index.get(k);
+        if (!e) index.set(k, (e = { rows: [] }));
+        return e;
+      };
+      if (t) {
+        for (let i = 0; i < t.node.length; i++) entry(t.unit[i], t.node[i]).rows.push([t.key[i], t.ns[i]]);
+        const o = t.omitted;
+        for (let i = 0; i < o.node.length; i++) entry(o.unit[i], o.node[i]).omitted = { count: o.count[i], ns: o.ns[i] };
+      }
+      return (unit: number | null, node: number) => index.get((unit ?? -1) + ":" + node);
+    })(),
     passesOf: (() => {
       const index = indexFunctionPasses(view);
       return (unit: number | null, key: Sid) => index.get(unit ?? -1)?.get(key);

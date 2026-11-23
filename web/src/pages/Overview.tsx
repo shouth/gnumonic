@@ -9,13 +9,15 @@ import { href } from "../route";
 import { UnitBars } from "../components/UnitBars";
 import { Section } from "../components/ui";
 import { TimeTree } from "../components/TimeTree";
-import { buildTree } from "../data/flame";
+import { buildTree, passTree } from "../data/flame";
+import { Timevars } from "../components/Timevars";
 import { useMemo } from "react";
 
 export function Overview({ m }: { m: Model }) {
   const b = m.view.build;
   const longest = [...m.units].sort((x, y) => m.wall(y) - m.wall(x))[0];
   const tree = useMemo(() => buildTree(m), [m]);
+  const passes = useMemo(() => passTree(m, null), [m]);
   const walls = useMemo(() => new Map(m.units.map((u) => [u, m.wall(u)])), [m]);
   return (
     <div className="page">
@@ -42,6 +44,15 @@ export function Overview({ m }: { m: Model }) {
       >
         <TimeTree m={m} root={tree} />
       </Section>
+
+      <Section
+        title="Optimization by pass"
+        note="GCC's passes nested as in its pipeline, each with the time it took, summed over units; it includes passes that run on a unit as a whole (IPA)."
+      >
+        <TimeTree m={m} root={passes} initiallyOpen={() => true} />
+      </Section>
+
+      <Timevars m={m} unit={null} />
 
       {(b.ccache || b.unmeasured.length > 0) && (
         <div className="notes">

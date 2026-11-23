@@ -18,7 +18,9 @@ use crate::functions::{group_key, identity};
 use crate::include_cost::Measurement;
 use crate::invocation::{Invocation, Phase};
 use crate::limits::{Limit, Limits};
-use crate::pass_tree::{ByKey, FunctionPasses, PassTree, add_times, push_all};
+use crate::pass_tree::{
+    ByKey, FunctionPasses, PassFunctions, PassTree, UnitPasses, add_times, push_all,
+};
 use crate::summary::{BuildStats, SessionExit, SessionInfo, Summary, UnmeasuredCompiler};
 
 pub const VIEW_SCHEMA: &str = "gnumonic.view/1";
@@ -36,6 +38,11 @@ pub struct View<'a> {
     functions: FunctionColumns,
     /// GCC's pass pipeline, one node per pass instance (see pass_tree).
     pass_tree: PassTree,
+    /// Each unit's passes on the tree: self time and runs of each node.
+    unit_passes: UnitPasses,
+    /// For each pass node, the functions with the most time in it, in each
+    /// unit and over all units (unit -1), kept by the pass-functions limit.
+    pass_functions: PassFunctions,
     /// The self time of each pass instance on each function (by identity
     /// key) in each unit, kept at every level by the function-passes limit.
     function_passes: FunctionPasses,
@@ -83,6 +90,8 @@ struct UnitColumns {
     argv: Vec<Vec<Sid>>,
     /// phases[p][u]: time of phase p in unit u.
     phases: Vec<Vec<u64>>,
+    /// gc_phases[p][u]: garbage collection that started in phase p.
+    gc_phases: Vec<Vec<u64>>,
 }
 
 /// Functions with optimization time.
@@ -155,12 +164,14 @@ pub fn build<'a>(
     limits: &Limits,
 ) -> View<'a> {
     let pass_limit = limits.get("function-passes");
+    let function_limit = limits.get("pass-functions");
     let root = summary.project_root.as_path();
     let mut strings = Strings::default();
     let origin = session.start_ns;
 
     let mut units = UnitColumns {
         phases: vec![Vec::new(); Phase::ALL.len()],
+        gc_phases: vec![Vec::new(); Phase::ALL.len()],
         ..Default::default()
     };
     let mut by_index: Vec<Option<&crate::summary::UnitStats>> = vec![None; records.len()];
@@ -195,6 +206,9 @@ pub fn build<'a>(
         for (p, (_, ns)) in r.phases().into_iter().enumerate() {
             units.phases[p].push(ns);
         }
+        for (p, (_, ns)) in r.gc_by_phase().into_iter().enumerate() {
+            units.gc_phases[p].push(ns);
+        }
     }
 
     let mut functions = FunctionColumns::default();
@@ -202,6 +216,8 @@ pub fn build<'a>(
     let mut function_passes = FunctionPasses::default();
     let mut build_function_passes = FunctionPasses::default();
     let mut build_by_key = ByKey::new();
+    let mut unit_passes = UnitPasses::default();
+    let mut pass_functions = PassFunctions::default();
     let mut passes = PassColumns::default();
     let mut includes = IncludeColumns::default();
     let mut header_bytes: HashMap<Sid, u64> = HashMap::new();
@@ -211,6 +227,7 @@ pub fn build<'a>(
         let display = |path: &str| display_path(&r.process.cwd, path, root);
 
         let pass_nodes = pass_tree.nodes_of(r, |s| strings.id(s));
+        unit_passes.push(unit, r, &pass_nodes);
         let mut unit_by_key = ByKey::new();
         for f in r.functions.iter().filter(|f| f.passes_ns > 0) {
             let file = f.file.map(display);
@@ -242,6 +259,7 @@ pub fn build<'a>(
             &unit_by_key,
             pass_limit,
         );
+        pass_functions.push_all(&pass_tree, unit as i64, &unit_by_key, function_limit);
 
         // By name, as the reports list passes.
         for p in &r.passes_by_name() {
@@ -308,6 +326,11 @@ pub fn build<'a>(
         phases: Phase::ALL.iter().map(|p| p.name()).collect(),
         units,
         functions,
+        pass_functions: {
+            pass_functions.push_all(&pass_tree, -1, &build_by_key, function_limit);
+            pass_functions
+        },
+        unit_passes,
         build_function_passes: {
             push_all(
                 &mut build_function_passes,

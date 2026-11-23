@@ -11,12 +11,21 @@ import { href } from "../route";
 import { BarTree, STEP, orderedChildren, type TreeState } from "./BarTree";
 import { Flame } from "./Flame";
 
-export function TimeTree({ m, root }: { m: Model; root: FlameNode }) {
+interface Props {
+  m: Model;
+  root: FlameNode;
+  /** The unit the tree is of (null: all units), for links to pass pages. */
+  unit?: number | null;
+  /** Blocks open in the bars at first (default: the front end and optimization). */
+  initiallyOpen?: (n: FlameNode) => boolean;
+}
+
+export function TimeTree({ m, root, unit = null, initiallyOpen }: Props) {
   const [selected, setSelected] = useState<FlameNode>(root);
   const [hovered, setHovered] = useState<FlameNode | null>(null);
   const [reveal, setReveal] = useState<FlameNode | null>(null);
   const [state, setState] = useState<TreeState>(() => ({
-    open: new Set([root, ...root.children.filter((c) => c.ref === "frontend" || c.ref === "backend")]),
+    open: new Set([root, ...root.children.filter(initiallyOpen ?? ((c) => c.ref === "frontend" || c.ref === "backend"))]),
     shown: new Map(),
   }));
 
@@ -45,6 +54,7 @@ export function TimeTree({ m, root }: { m: Model; root: FlameNode }) {
     if (typeof n.ref !== "number") return undefined;
     if (n.kind === "header" && m.headerMap.has(n.ref)) return href.header(n.ref);
     if (n.kind === "group" && m.groupMap.has(n.ref)) return href.group(n.ref);
+    if (n.kind === "pass") return href.pass(n.ref, unit);
     const f = n.kind === "fn" ? m.fnMap.get(n.ref) : undefined;
     return f && href.fn(f.group, f.key);
   };

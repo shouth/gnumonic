@@ -15,6 +15,16 @@ export interface View {
   functions: Functions;
   /** GCC's pass pipeline, one node per pass instance; absent in older reports. */
   pass_tree?: PassTree;
+  /** Each unit's passes on the tree: self time and runs of each node. */
+  unit_passes?: { unit: number[]; node: number[]; self_ns: number[]; gc_ns?: number[]; count: number[] };
+  /** For each pass node, the functions with the most time in it (inclusive), per unit and over all units (unit -1). */
+  pass_functions?: {
+    unit: number[];
+    node: number[];
+    key: Sid[];
+    ns: number[];
+    omitted: { unit: number[]; node: number[]; count: number[]; ns: number[] };
+  };
   /** Pass times of each function (by key) in each unit, as many as the report keeps. */
   function_passes?: FunctionPasses;
   /** The same summed over all units (unit is -1). */
@@ -65,6 +75,8 @@ export interface Units {
   argv: Sid[][];
   /** phases[p][u] */
   phases: number[][];
+  /** gc_phases[p][u]: garbage collection that started in phase p; absent in older reports. */
+  gc_phases?: number[][];
 }
 
 export interface Functions {

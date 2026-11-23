@@ -109,6 +109,7 @@ export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
       {hover && (
         <div className="tooltip" style={{ left: Math.min(hover.x + 12, width - 320), top: hover.y + 16 }}>
           <div className="mono strong">{hover.n.label}</div>
+          {hover.n.title && <div className="muted">{hover.n.title}</div>}
           <div>
             {dur(hover.n.value)}
             {hover.n.parent && <span className="muted"> · {pct(hover.n.value, hover.n.parent.value)} of {hover.n.parent.label}</span>}
@@ -137,5 +138,6 @@ export function colorClass(n: FlameNode): string {
     case "unit": return "fl-unit";
     case "pass": return "fl-p" + (hash(n.label) % 3);
     case "omitted": return "fl-omit";
+    case "gc": return "fl-gc";
   }
 }

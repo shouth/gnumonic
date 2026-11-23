@@ -166,6 +166,100 @@ pub fn push_all(out: &mut FunctionPasses, tree: &PassTree, unit: i64, map: &ByKe
     }
 }
 
+/// Each unit's passes on the tree: the self time, garbage collection (while
+/// the node was the innermost pass) and runs of each node.
+#[derive(Serialize, Default)]
+pub struct UnitPasses {
+    pub unit: Vec<u32>,
+    pub node: Vec<i64>,
+    pub self_ns: Vec<u64>,
+    pub gc_ns: Vec<u64>,
+    pub count: Vec<u64>,
+}
+
+impl UnitPasses {
+    pub fn push(&mut self, unit: u32, r: &Invocation, nodes: &[usize]) {
+        let mut by_node: HashMap<usize, (u64, u64, u64)> = HashMap::new();
+        for (p, &n) in r.passes.iter().zip(nodes) {
+            let e = by_node.entry(n).or_default();
+            e.0 += p.self_ns;
+            e.1 += p.gc_ns;
+            e.2 += p.count;
+        }
+        let mut rows: Vec<_> = by_node
+            .into_iter()
+            .filter(|(_, (ns, gc, c))| *ns > 0 || *gc > 0 || *c > 0)
+            .collect();
+        rows.sort();
+        for (n, (ns, gc, count)) in rows {
+            self.unit.push(unit);
+            self.node.push(n as i64);
+            self.self_ns.push(ns);
+            self.gc_ns.push(gc);
+            self.count.push(count);
+        }
+    }
+}
+
+/// For each pass node, the functions with the most time in it (inclusive of
+/// nested passes), as many as the pass-functions limit keeps; unit -1 for
+/// all units. What the limit leaves out of a node is a count and a total.
+#[derive(Serialize, Default)]
+pub struct PassFunctions {
+    pub unit: Vec<i64>,
+    pub node: Vec<i64>,
+    pub key: Vec<Sid>,
+    pub ns: Vec<u64>,
+    pub omitted: PassOmitted,
+}
+
+#[derive(Serialize, Default)]
+pub struct PassOmitted {
+    pub unit: Vec<i64>,
+    pub node: Vec<i64>,
+    pub count: Vec<u32>,
+    pub ns: Vec<u64>,
+}
+
+impl PassFunctions {
+    /// Adds the functions of `map` (one unit, or all) under each node.
+    pub fn push_all(&mut self, tree: &PassTree, unit: i64, map: &ByKey, limit: Limit) {
+        let mut by_node: HashMap<usize, Vec<(Sid, u64)>> = HashMap::new();
+        for (&key, times) in map {
+            let mut inclusive: HashMap<usize, u64> = HashMap::new();
+            for (&n, &ns) in times {
+                let mut at = n as i64;
+                while at >= 0 {
+                    *inclusive.entry(at as usize).or_default() += ns;
+                    at = tree.parent[at as usize];
+                }
+            }
+            for (n, ns) in inclusive {
+                by_node.entry(n).or_default().push((key, ns));
+            }
+        }
+        let mut nodes: Vec<_> = by_node.into_iter().collect();
+        nodes.sort_by_key(|(n, _)| *n);
+        for (n, mut fns) in nodes {
+            fns.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+            let keep = limit.keep(fns.len());
+            for &(key, ns) in &fns[..keep] {
+                self.unit.push(unit);
+                self.node.push(n as i64);
+                self.key.push(key);
+                self.ns.push(ns);
+            }
+            if keep < fns.len() {
+                let o = &mut self.omitted;
+                o.unit.push(unit);
+                o.node.push(n as i64);
+                o.count.push((fns.len() - keep) as u32);
+                o.ns.push(fns[keep..].iter().map(|f| f.1).sum());
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,5 +342,30 @@ mod tests {
         // Everything adds up: kept self times plus what was left out.
         let kept: u64 = out.self_ns.iter().sum();
         assert_eq!(kept + out.omitted.inclusive_ns.iter().sum::<u64>(), 86);
+    }
+
+    #[test]
+    fn pass_functions_are_inclusive_and_limited() {
+        // list > opt > a; f spends 50 in a and 1 in opt itself, g 30 in a.
+        let mut tree = PassTree::default();
+        let list = tree.node(-1, 100, 1);
+        let opt = tree.node(list as i64, 101, 1);
+        let a = tree.node(opt as i64, 102, 1);
+        let mut map = ByKey::new();
+        add_times(&mut map, 7, [(a, 50), (opt, 1)].into_iter());
+        add_times(&mut map, 8, [(a, 30)].into_iter());
+        let mut out = PassFunctions::default();
+        out.push_all(&tree, -1, &map, Limit::Count(1));
+        // Under opt: f with 51 (its own 1 and a's 50); g left out with 30.
+        let at = |n: usize| out.node.iter().position(|&x| x == n as i64).unwrap();
+        assert_eq!((out.key[at(opt)], out.ns[at(opt)]), (7, 51));
+        let o = out
+            .omitted
+            .node
+            .iter()
+            .position(|&x| x == opt as i64)
+            .unwrap();
+        assert_eq!((out.omitted.count[o], out.omitted.ns[o]), (1, 30));
+        assert_eq!((out.key[at(a)], out.ns[at(a)]), (7, 50));
     }
 }

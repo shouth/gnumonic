@@ -25,6 +25,7 @@
   --fl-rest: #eceef1; --fl-rest-line: #d3d7dc;
   --fl-p0: #b7a6e3; --fl-p1: #c9bcea; --fl-p2: #a693dc;
   --fl-omit: #dfe2e6;
+  --fl-gc: #d4d8dd;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   color-scheme: light;
@@ -55,6 +56,7 @@
     --fl-rest: #22272d; --fl-rest-line: #2f363e;
     --fl-p0: #6c5ba6; --fl-p1: #5e4f94; --fl-p2: #7a68b6;
     --fl-omit: #2c3238;
+    --fl-gc: #353c44;
     color-scheme: dark;
   }
 }
@@ -128,12 +130,6 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .more:hover { background: var(--bg-2); }
 .tag { font-family: system-ui, sans-serif; font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-right: 6px; vertical-align: 1px; }
 
-/* Phases */
-.stack { display: flex; height: 12px; border-radius: 3px; overflow: hidden; background: var(--line-2); margin: 4px 0 8px; }
-.stack span { display: block; height: 100%; }
-.phase-table { border-collapse: collapse; font-size: 13px; }
-.phase-table td { padding: 2px 16px 2px 0; }
-.phase-table i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 8px; }
 
 /* Include tree */
 ul.tree { list-style: none; margin: 0; padding-left: 20px; }
@@ -226,3 +222,5 @@ details summary { cursor: pointer; }
 .fl-omit { --fill: var(--fl-omit); }
 .fl-omit text { fill: var(--muted); }
 .bt-row.omitted .bt-label { color: var(--muted); font-style: italic; }
+.fl-gc { --fill: var(--fl-gc); }
+.fl-gc text { fill: var(--muted); }

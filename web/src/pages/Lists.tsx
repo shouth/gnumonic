@@ -2,11 +2,12 @@
 //
 // Every item of a kind, in one table.
 
-import type { GroupEntry, HeaderEntry, Model, PassEntry, TimevarEntry } from "../data/model";
+import { useMemo } from "react";
+import type { GroupEntry, HeaderEntry, Model } from "../data/model";
 import { abbreviate, basename, bytes, dur, pct, size } from "../format";
 import { href } from "../route";
 import { Table } from "../components/Table";
-import { PageHead, Phases, Section } from "../components/ui";
+import { PageHead } from "../components/ui";
 
 export function UnitName({ m, u }: { m: Model; u: number }) {
   return (
@@ -117,49 +118,68 @@ export function HeadersPage({ m }: { m: Model }) {
   );
 }
 
-export function CompilerPage({ m }: { m: Model }) {
-  const b = m.view.build;
+interface PassRow {
+  node: number;
+  name: string;
+  within: string;
+  self: number;
+  inclusive: number;
+  units: number;
+  runs: number;
+}
+
+export function PassesPage({ m }: { m: Model }) {
+  const rows = useMemo(() => {
+    const tree = m.view.pass_tree;
+    if (!tree) return [];
+    const self = m.passSelf(null);
+    const runs = m.passRuns();
+    const name = (n: number) => m.str(tree.name[n]) + (tree.occurrence[n] > 1 ? ` #${tree.occurrence[n]}` : "");
+    const out: PassRow[] = [];
+    for (let n = 0; n < tree.parent.length; n++) {
+      if (tree.parent[n] < 0) continue; // the pass lists themselves
+      const byUnit = m.passByUnit(n);
+      if (byUnit.size === 0 && !runs.get(n)) continue;
+      const within: string[] = [];
+      for (let at = tree.parent[n]; at >= 0; at = tree.parent[at]) within.unshift(name(at));
+      out.push({
+        node: n,
+        name: name(n),
+        within: within.join(" › "),
+        self: self.get(n) ?? 0,
+        inclusive: [...byUnit.values()].reduce((a, b) => a + b, 0),
+        units: byUnit.size,
+        runs: runs.get(n) ?? 0,
+      });
+    }
+    return out;
+  }, [m]);
   return (
     <div className="page">
-      <PageHead title="Compiler" />
-      <p className="lead">Where GCC spent its time, summed over all units.</p>
-      <Section title="Phases" note={`Share of compile time (${dur(b.compiler_wall_ns)})`}>
-        <Phases names={m.view.phases} values={m.phases.map((p) => p.total)} total={b.compiler_wall_ns} totalLabel="compile time" />
-      </Section>
-      <Section title="Optimization passes" note="Self time of each pass">
-        <Table<PassEntry>
-          rows={m.passes}
-          rowKey={(p) => p.id}
+      <PageHead title="Passes" />
+      <p className="lead">
+        Each pass of GCC's pipeline where it runs (a pass can run at several places), with the time it took summed over units. Self: the pass alone;
+        including nested: with the passes nested in it. Garbage collection is in neither.
+      </p>
+      {rows.length === 0 ? (
+        <p>Not recorded in this session.</p>
+      ) : (
+        <Table<PassRow>
+          rows={rows}
+          rowKey={(r) => r.node}
+          href={(r) => href.pass(r.node)}
           noun="passes"
-          sort="time"
-          limit={15}
-          search={(p) => m.str(p.name)}
+          sort="self"
+          search={(r) => r.name + " " + r.within}
           columns={[
-            { id: "name", label: "Pass", value: (p) => m.str(p.name), render: (p) => <span className="mono">{m.str(p.name)}</span> },
-            { id: "kind", label: "Type", width: "100px", value: (p) => m.str(p.kind), render: (p) => <span className="muted">{m.str(p.kind)}</span> },
-            { id: "time", label: "Self time", num: true, value: (p) => p.self, render: (p) => dur(p.self) },
-            { id: "share", label: "Of compile", num: true, value: (p) => p.self, render: (p) => pct(p.self, b.compiler_wall_ns) },
-            { id: "count", label: "Runs", num: true, title: "Times the pass ran", value: (p) => p.count },
+            { id: "name", label: "Pass", width: "minmax(0, 0.6fr)", value: (r) => r.name, render: (r) => <span className="mono">{r.name}</span> },
+            { id: "within", label: "Within", value: (r) => r.within, render: (r) => <span className="mono muted" title={r.within}>{r.within}</span> },
+            { id: "self", label: "Self", num: true, title: "The pass alone, summed over units", value: (r) => r.self, render: (r) => dur(r.self) },
+            { id: "incl", label: "Including nested", num: true, width: "140px", title: "With the passes nested in it, summed over units", value: (r) => r.inclusive, render: (r) => dur(r.inclusive) },
+            { id: "units", label: "Units", num: true, width: "70px", value: (r) => r.units },
+            { id: "runs", label: "Runs", num: true, width: "90px", title: "Times it ran, over all units (once per function for most passes)", value: (r) => r.runs },
           ]}
         />
-      </Section>
-      {m.timevars.length > 0 && (
-        <Section title="GCC timevars" note={`Reported by GCC in ${m.timevarUnits} of ${m.nUnits} units; categories overlap`}>
-          <Table<TimevarEntry>
-            rows={m.timevars}
-            rowKey={(t) => t.name}
-            noun="timevars"
-            sort="time"
-            limit={15}
-            search={(t) => t.name}
-            columns={[
-              { id: "name", label: "Timevar", value: (t) => t.name, render: (t) => <span className="mono">{t.name.replace(/^\|/, "")}</span> },
-              { id: "time", label: "Wall", num: true, value: (t) => t.wall, render: (t) => dur(t.wall) },
-              { id: "share", label: "Of compile", num: true, value: (t) => t.wall, render: (t) => pct(t.wall, b.compiler_wall_ns) },
-              { id: "units", label: "Units", num: true, width: "70px", value: (t) => t.units.size },
-            ]}
-          />
-        </Section>
       )}
     </div>
   );
