@@ -29,8 +29,8 @@ export interface View {
   function_passes?: FunctionPasses;
   /** The same summed over all units (unit is -1). */
   build_function_passes?: FunctionPasses;
-  /** The front end's time in function bodies, in each unit and over all (unit -1); absent in older reports. */
-  body_tree?: BodyTree | null;
+  /** The front end's time in function bodies; absent in older reports. */
+  body_tree?: BodyTrees | null;
   /** The front end's time in the bodies of a function's or template's instances (not its definition) over all units, also those not optimized. */
   group_bodies?: { group: Sid[]; ns: number[]; bodies: number[] };
   /** The limits the report was made with, by list (null: all). */
@@ -96,12 +96,20 @@ export interface Functions {
   body_ns?: number[];
 }
 
-/** Self times of function bodies, one tree per unit (-1: over all units), parents before their children. */
-export interface BodyTree {
+/** Self times of function bodies. */
+export interface BodyTrees {
   /** Names of the kinds of bodies. */
   kinds: string[];
+  /** One tree per unit and over all units (unit -1), from kinds down. */
+  units: BodyRows;
+  /** One tree per file, over all units, from the file down. */
+  files: BodyRows;
+}
+
+/** Nodes of trees, parents before their children. */
+export interface BodyRows {
   unit: number[];
-  /** Row of the parent, -1 for a kind. */
+  /** Row of the parent, -1 at the top. */
   parent: number[];
   /** 0 kind, 1 file, 2 function or template, 3 function, 4 what the limits left out. */
   level: number[];

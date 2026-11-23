@@ -4,7 +4,7 @@
 // defined as in the text reports (cli/src/summary.rs, functions.rs, causes.rs);
 // nothing here depends on GCC's details.
 
-import type { IncludeCost, Sid, View } from "./types";
+import type { BodyRows, IncludeCost, Sid, View } from "./types";
 
 export const BACKEND = ["lowering", "ipa", "late_ipa", "optimize_codegen"];
 
@@ -67,7 +67,7 @@ export interface PhaseEntry {
   total: number;
 }
 
-/** A node of the front end's time in function bodies (see BodyTree). */
+/** A node of the front end's time in function bodies (see BodyTrees). */
 export interface BodyNode {
   level: number;
   name: number;
@@ -127,6 +127,8 @@ export interface Model {
   passRuns(): Map<number, number>;
   /** The front end's time in function bodies by kind, in a unit or over all units (null); empty when the report has none. */
   bodiesOf(unit: number | null): BodyNode[];
+  /** The same over all units for the functions defined in a file. */
+  bodiesIn(file: Sid): BodyNode[];
   /** A function by its printed name. */
   fnByName: Map<Sid, FnEntry>;
   /** The functions with the most time in a pass node, and what the report left out. */
@@ -184,23 +186,15 @@ function perPassNode(view: View, column: number[] | undefined) {
   return (unit: number | null): Map<number, number> => byUnit.get(unit ?? -1) ?? new Map();
 }
 
-/** The trees of the front end's time in function bodies by unit (-1 for all units). */
-function indexBodies(view: View) {
-  const index = new Map<number, BodyNode[]>();
-  const t = view.body_tree;
-  if (!t) return index;
+/** The nodes of body trees; `top` gets the top ones, with their row. */
+function bodyNodes(t: BodyRows, top: (n: BodyNode, row: number) => void) {
   const nodes: BodyNode[] = [];
   for (let i = 0; i < t.unit.length; i++) {
     const n: BodyNode = { level: t.level[i], name: t.name[i], ns: t.ns[i], bodies: t.bodies[i], units: t.units[i], children: [] };
     nodes.push(n);
     if (t.parent[i] >= 0) nodes[t.parent[i]].children.push(n);
-    else {
-      const kinds = index.get(t.unit[i]);
-      if (kinds) kinds.push(n);
-      else index.set(t.unit[i], [n]);
-    }
+    else top(n, i);
   }
-  return index;
 }
 
 /** Index of pass times by unit (-1 for all units), then key. */
@@ -341,8 +335,21 @@ export function buildModel(view: View): Model {
     fnMap,
     fnByName: new Map([...fnMap.values()].map((f) => [f.name, f])),
     bodiesOf: (() => {
-      const index = indexBodies(view);
+      const index = new Map<number, BodyNode[]>();
+      const t = view.body_tree?.units;
+      if (t) {
+        bodyNodes(t, (n, row) => {
+          const kinds = index.get(t.unit[row]);
+          if (kinds) kinds.push(n);
+          else index.set(t.unit[row], [n]);
+        });
+      }
       return (unit: number | null) => index.get(unit ?? -1) ?? [];
+    })(),
+    bodiesIn: (() => {
+      const index = new Map<Sid, BodyNode[]>();
+      if (view.body_tree) bodyNodes(view.body_tree.files, (n) => index.set(n.name, n.children));
+      return (file: Sid) => index.get(file) ?? [];
     })(),
     groups,
     groupMap,

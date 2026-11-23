@@ -203,12 +203,11 @@ const plural = (n: number, what: string) => `${n} ${n === 1 ? what : PLURALS[wha
 
 /** What the limits leave out: what it is, the list, what it keeps; by the level of what is left out. */
 const BODY_LISTS: Record<number, [string, string, string]> = {
-  1: ["file", "body-files", "files under each kind of body, the largest first"],
-  2: ["function or template", "body-functions", "functions and templates under each file, the largest first"],
+  2: ["function or template", "body-functions", "functions and templates under each kind of body, the largest first"],
   3: ["function", "body-instances", "functions under each template, the largest first"],
 };
 
-/** The front end's time in function bodies: by kind, then file, then function or template, then function. */
+/** The front end's time in function bodies: by kind, then function or template, then function. */
 function bodies(m: Model, unit: number | null): FlameNode[] {
   return m.bodiesOf(unit).map((b) => bodyNode(m, unit, b));
 }
@@ -218,11 +217,7 @@ function bodies(m: Model, unit: number | null): FlameNode[] {
  * end's in their bodies, and that of the optimization passes run on them.
  */
 export function fileTree(m: Model, file: number): FlameNode | null {
-  const parts: FlameNode[] = [];
-  for (const kind of m.bodiesOf(null)) {
-    const here = kind.children.find((c) => c.level === 1 && c.name === file);
-    if (here) parts.push(bodyNode(m, null, { ...here, level: 0, name: kind.name }));
-  }
+  const parts = m.bodiesIn(file).map((b) => bodyNode(m, null, b));
   const sum = (ns: FlameNode[]) => ns.reduce((a, n) => a + n.value, 0);
   const F = m.view.functions;
   const groups = optimized(m, [...F.file.keys()].filter((i) => F.file[i] === file), null);
@@ -244,10 +239,6 @@ function bodyNode(m: Model, unit: number | null, top: BodyNode): FlameNode {
         n.title = title;
         return n;
       }
-      case 1:
-        n = node(b.name >= 0 ? m.str(b.name) : "(no file)", "header", b.ns, b.name, children);
-        n.title = `Functions defined in this file: ${counts}`;
-        return n;
       case 2:
         n = node(m.str(b.name), "group", b.ns, b.name, children);
         n.title = counts;
@@ -256,7 +247,7 @@ function bodyNode(m: Model, unit: number | null, top: BodyNode): FlameNode {
         return instanceNode(m.str(parent?.name ?? -1), m.str(b.name), b.ns, m.fnByName.get(b.name)?.key, [], counts);
       default: {
         // The limits keep at least one of what they cut.
-        const [what, list, kept] = BODY_LISTS[parent?.children[0]?.level ?? 1];
+        const [what, list, kept] = BODY_LISTS[parent?.children[0]?.level ?? 2];
         n = node(`${plural(b.name, "other " + what)} (not in this report)`, "omitted", b.ns);
         n.title = `${plural(b.bodies, "body")}. ${limitNote(m.view, list, kept)}`;
         return n;

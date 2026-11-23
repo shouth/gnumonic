@@ -3,7 +3,7 @@
 // One unit, one function or template, one header.
 
 import { useMemo, type ReactNode } from "react";
-import { limitNote, rowsOf, type Model, type PerUnit } from "../data/model";
+import { rowsOf, type Model, type PerUnit } from "../data/model";
 import { abbreviate, bytes, dur, pct, size } from "../format";
 import { href } from "../route";
 import { Table } from "../components/Table";
@@ -186,7 +186,6 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
     return [...c.entries()].map(([f, us]) => ({ f, n: us.size }));
   }, [m, file]);
   const functions = useMemo(() => fileTree(m, file), [m, file]);
-  const bodiesCut = m.view.limits?.find(([name]) => name === "body-files")?.[1] != null;
   if (!h) return <NotFound />;
   const inC = [...h.units.keys()].some((u) => m.str(m.view.units.frontend[u]) === "cc1");
   return (
@@ -233,7 +232,6 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
               The front end's time in the bodies of the functions defined in this file, and the time of the optimization passes run on them, summed over
               units. It tells where the code is written, not what removing an include would save.
               {inC && <> In C, the front end's time in them is part of preprocessing.</>}
-              {bodiesCut && <> {limitNote(m.view, "body-files", "files under each kind of body, the largest first")}</>}
             </>
           }
         >

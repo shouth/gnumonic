@@ -52,14 +52,9 @@ pub const LISTS: &[List] = &[
         default: Limit::Count(10),
     },
     List {
-        name: "body-files",
-        what: "files under a kind of function body",
-        default: Limit::All,
-    },
-    List {
         name: "body-functions",
-        what: "functions and templates under a file, by their bodies",
-        default: Limit::Count(10),
+        what: "functions and templates under a kind of function body",
+        default: Limit::Count(200),
     },
     List {
         name: "body-instances",

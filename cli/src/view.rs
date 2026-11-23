@@ -13,7 +13,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::body_tree::{Bodies, BodyLimits, BodyTree};
+use crate::body_tree::{Bodies, BodyLimits, BodyTrees};
 use crate::causes::display_path;
 use crate::functions::{group_key, identity};
 use crate::include_cost::Measurement;
@@ -50,9 +50,8 @@ pub struct View<'a> {
     /// The same over all units: summed over the units, then kept by the
     /// limit (unit is -1).
     build_function_passes: FunctionPasses,
-    /// The front end's time in function bodies, in each unit and over all
-    /// units (unit -1); null when no unit has it.
-    body_tree: Option<BodyTree>,
+    /// The front end's time in function bodies; null when no unit has it.
+    body_tree: Option<BodyTrees>,
     /// Of the functions and templates with optimization time.
     group_bodies: GroupBodyColumns,
     /// The limits the report was made with, by list (null: all).
@@ -236,7 +235,7 @@ pub fn build<'a>(
     let mut build_by_key = ByKey::new();
     let mut unit_passes = UnitPasses::default();
     let mut pass_functions = PassFunctions::default();
-    let mut body_tree = BodyTree::default();
+    let mut body_tree = BodyTrees::default();
     let mut build_bodies = Bodies::default();
     let mut groups_with_time: HashSet<String> = HashSet::new();
     let mut group_totals: HashMap<String, (u64, u32)> = HashMap::new();
@@ -307,7 +306,7 @@ pub fn build<'a>(
             let file = f.file.map(display).map_or(-1, |p| body_names.id(&p));
             bodies.add(&f, file, body_names.id(&group), body_names.id(f.name));
         }
-        body_tree.push(unit as i64, &bodies, &body_limits, |n| {
+        body_tree.push_unit(unit as i64, &bodies, &body_limits, &mut |n| {
             usize::try_from(n).map_or(-1, |n| strings.id(&body_names.table[n]))
         });
         build_bodies.merge(&bodies);
@@ -362,7 +361,7 @@ pub fn build<'a>(
     let mut header_bytes: Vec<(Sid, u64)> = header_bytes.into_iter().collect();
     header_bytes.sort();
 
-    body_tree.push(-1, &build_bodies, &body_limits, |n| {
+    body_tree.push_all(&build_bodies, &body_limits, &mut |n| {
         usize::try_from(n).map_or(-1, |n| strings.id(&body_names.table[n]))
     });
 
