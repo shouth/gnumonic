@@ -33,6 +33,10 @@ timeline of the compiler processes, sortable and filterable lists of units,
 functions and templates, headers, phases, passes and timevars, and the details
 of each unit, function, template and header. It needs a browser with
 `DecompressionStream` (any current one) and loads nothing from the network.
+The session keeps every measurement; the report embeds as much as `--limit`
+allows (`--limit 20` keeps up to 20 items per parent in every list, `--limit
+all` everything, `--limit function-passes=all` one list), counting what it
+leaves out, and says how large the file is.
 
 The reports show measured data only; they do not judge or advise.
 

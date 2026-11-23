@@ -5,9 +5,9 @@
 // not attribute to children is left as a "not attributed" node, so that the
 // chart never suggests more is known than was measured.
 
-import { BACKEND, rowsOf, type Model } from "./model";
+import { BACKEND, rowsOf, type FnPasses, type Model } from "./model";
 
-export type FlameKind = "root" | "phase" | "header" | "group" | "fn" | "unit" | "rest";
+export type FlameKind = "root" | "phase" | "header" | "group" | "fn" | "pass" | "unit" | "rest" | "omitted";
 
 export interface FlameNode {
   label: string;
@@ -44,7 +44,40 @@ function withUnits(n: FlameNode, units: Map<number, number> | Set<number> | null
   return n;
 }
 
-/** Optimization time of one unit (or all), by function or template, then by instance. */
+/**
+ * A function's passes as blocks, nested as in GCC's pipeline: a pass's block
+ * holds its nested passes, its own time as "(itself)", and what the report
+ * left out under it. Values are inclusive, built from these parts.
+ */
+function passNodes(m: Model, p: FnPasses | undefined): FlameNode[] {
+  const tree = m.view.pass_tree;
+  if (!p || !tree) return [];
+  const byNode = new Map<number, FlameNode>();
+  const self = new Map<number, number>();
+  for (const [n, ns] of p.nodes) {
+    const occurrence = tree.occurrence[n];
+    byNode.set(n, node(m.str(tree.name[n]) + (occurrence > 1 ? ` #${occurrence}` : ""), "pass", 0, n));
+    self.set(n, ns);
+  }
+  const top: FlameNode[] = [];
+  const under = (parent: number) => (parent >= 0 ? byNode.get(parent)?.children : undefined) ?? top;
+  for (const [n, f] of byNode) under(tree.parent[n]).push(f);
+  for (const [parent, count, ns] of p.omitted) {
+    under(parent).push(node(`${count} other pass${count === 1 ? "" : "es"} (not in this report)`, "omitted", ns));
+  }
+  // Inclusive values, from the leaves up; a pass's own time beside its nested ones.
+  const settle = (f: FlameNode): number => {
+    const own = typeof f.ref === "number" && f.kind === "pass" ? self.get(f.ref) ?? 0 : 0;
+    const nested = f.children.reduce((a, c) => a + settle(c), 0);
+    if (f.children.length > 0 && own > 0) f.children.push(node("(itself)", "pass", own, f.ref));
+    if (f.kind !== "omitted") f.value = own + nested;
+    return f.value;
+  };
+  top.forEach(settle);
+  return top;
+}
+
+/** Optimization time of one unit (or all), by function or template, then by instance, then by pass. */
 function optimization(m: Model, value: number, units: number[] | null): FlameNode {
   const F = m.view.functions;
   const groups = new Map<number, { total: number; keys: Map<number, number> }>();
@@ -56,12 +89,17 @@ function optimization(m: Model, value: number, units: number[] | null): FlameNod
   };
   if (units) for (const u of units) for (const i of rowsOf(m.fnRows, u)) addRow(i);
   else for (let i = 0; i < F.unit.length; i++) addRow(i);
+  // A function's passes: in its unit, or summed over all units.
+  const scope = units && units.length === 1 ? units[0] : null;
+  const passes = (k: number) => passNodes(m, m.passesOf(scope, k));
   const children: FlameNode[] = [];
   for (const [g, e] of groups) {
     const kids =
       e.keys.size > 1 || m.groupMap.get(g)?.isTemplate
-        ? [...e.keys].map(([k, ns]) => withUnits(node(m.str(m.fnMap.get(k)?.name ?? -1), "fn", ns, k), units ? null : m.fnMap.get(k)?.units)).sort(byValue)
-        : [];
+        ? [...e.keys]
+            .map(([k, ns]) => withUnits(node(m.str(m.fnMap.get(k)?.name ?? -1), "fn", ns, k, passes(k)), units ? null : m.fnMap.get(k)?.units))
+            .sort(byValue)
+        : passes([...e.keys.keys()][0]);
     children.push(withUnits(node(m.str(g), "group", e.total, g, kids), units ? null : m.groupMap.get(g)?.units));
   }
   children.sort(byValue);

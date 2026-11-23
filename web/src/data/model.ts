@@ -65,6 +65,14 @@ export interface PhaseEntry {
   total: number;
 }
 
+/** The passes of a function as the report has them. */
+export interface FnPasses {
+  /** [pass tree node, self ns]. */
+  nodes: [number, number][];
+  /** What the report's limit left out: [parent node or -1, count, inclusive ns]. */
+  omitted: [number, number, number][];
+}
+
 /** Row range [start, end) of a column set, per unit. */
 type Ranges = Int32Array;
 
@@ -97,6 +105,8 @@ export interface Model {
   timevarRows: Ranges;
   /** Groups whose definition is in a file. */
   groupsByFile: Map<Sid, GroupEntry[]>;
+  /** A function's passes in a unit, or over all units (unit null); undefined when the report has none. */
+  passesOf(unit: number | null, key: Sid): FnPasses | undefined;
 }
 
 /** The work beyond optimizing a function once (as in the text report). */
@@ -125,6 +135,25 @@ export function rowsOf(r: Ranges, u: number): number[] {
   const out: number[] = [];
   for (let i = s; i < r[u * 2 + 1]; i++) out.push(i);
   return out;
+}
+
+/** Index of pass times by unit (-1 for all units), then key. */
+function indexFunctionPasses(view: View) {
+  const index = new Map<number, Map<Sid, FnPasses>>();
+  const entry = (u: number, k: Sid) => {
+    let byKey = index.get(u);
+    if (!byKey) index.set(u, (byKey = new Map()));
+    let e = byKey.get(k);
+    if (!e) byKey.set(k, (e = { nodes: [], omitted: [] }));
+    return e;
+  };
+  for (const t of [view.function_passes, view.build_function_passes]) {
+    if (!t || !view.pass_tree) continue;
+    for (let i = 0; i < t.key.length; i++) entry(t.unit[i], t.key[i]).nodes.push([t.node[i], t.self_ns[i]]);
+    const o = t.omitted;
+    for (let i = 0; i < o.key.length; i++) entry(o.unit[i], o.key[i]).omitted.push([o.parent[i], o.count[i], o.inclusive_ns[i]]);
+  }
+  return index;
 }
 
 export function buildModel(view: View): Model {
@@ -266,5 +295,9 @@ export function buildModel(view: View): Model {
     includeRows: ranges(I.unit, nUnits),
     timevarRows: ranges(T.unit, nUnits),
     groupsByFile,
+    passesOf: (() => {
+      const index = indexFunctionPasses(view);
+      return (unit: number | null, key: Sid) => index.get(unit ?? -1)?.get(key);
+    })(),
   };
 }

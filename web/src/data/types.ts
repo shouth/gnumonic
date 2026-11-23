@@ -13,6 +13,14 @@ export interface View {
   phases: string[];
   units: Units;
   functions: Functions;
+  /** GCC's pass pipeline, one node per pass instance; absent in older reports. */
+  pass_tree?: PassTree;
+  /** Pass times of each function (by key) in each unit, as many as the report keeps. */
+  function_passes?: FunctionPasses;
+  /** The same summed over all units (unit is -1). */
+  build_function_passes?: FunctionPasses;
+  /** The limits the report was made with, by list (null: all). */
+  limits?: [string, number | null][];
   passes: Passes;
   includes: Includes;
   /** [display path, size in bytes] */
@@ -68,6 +76,23 @@ export interface Functions {
   file: Sid[];
   line: number[];
   passes_ns: number[];
+}
+
+export interface PassTree {
+  /** -1 for the pass lists at the top. */
+  parent: number[];
+  name: Sid[];
+  /** 1 for the first pass of this name under its parent, 2 for the second... */
+  occurrence: number[];
+}
+
+export interface FunctionPasses {
+  unit: number[];
+  key: Sid[];
+  node: number[];
+  self_ns: number[];
+  /** What the report's limit left out under a node (-1: under the function): how many, and their inclusive time. */
+  omitted: { unit: number[]; key: Sid[]; parent: number[]; count: number[]; inclusive_ns: number[] };
 }
 
 export interface Passes {

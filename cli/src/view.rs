@@ -17,6 +17,8 @@ use crate::causes::display_path;
 use crate::functions::{group_key, identity};
 use crate::include_cost::Measurement;
 use crate::invocation::{Invocation, Phase};
+use crate::limits::{Limit, Limits};
+use crate::pass_tree::{ByKey, FunctionPasses, PassTree, add_times, push_all};
 use crate::summary::{BuildStats, SessionExit, SessionInfo, Summary, UnmeasuredCompiler};
 
 pub const VIEW_SCHEMA: &str = "gnumonic.view/1";
@@ -32,6 +34,16 @@ pub struct View<'a> {
     phases: Vec<&'static str>,
     units: UnitColumns,
     functions: FunctionColumns,
+    /// GCC's pass pipeline, one node per pass instance (see pass_tree).
+    pass_tree: PassTree,
+    /// The self time of each pass instance on each function (by identity
+    /// key) in each unit, kept at every level by the function-passes limit.
+    function_passes: FunctionPasses,
+    /// The same over all units: summed over the units, then kept by the
+    /// limit (unit is -1).
+    build_function_passes: FunctionPasses,
+    /// The limits the report was made with, by list (null: all).
+    limits: Vec<(&'static str, Limit)>,
     passes: PassColumns,
     includes: IncludeColumns,
     /// Size of included files, by display path.
@@ -140,7 +152,9 @@ pub fn build<'a>(
     records: &[Invocation],
     summary: &'a Summary,
     include_costs: &'a [Measurement],
+    limits: &Limits,
 ) -> View<'a> {
+    let pass_limit = limits.get("function-passes");
     let root = summary.project_root.as_path();
     let mut strings = Strings::default();
     let origin = session.start_ns;
@@ -184,6 +198,10 @@ pub fn build<'a>(
     }
 
     let mut functions = FunctionColumns::default();
+    let mut pass_tree = PassTree::default();
+    let mut function_passes = FunctionPasses::default();
+    let mut build_function_passes = FunctionPasses::default();
+    let mut build_by_key = ByKey::new();
     let mut passes = PassColumns::default();
     let mut includes = IncludeColumns::default();
     let mut header_bytes: HashMap<Sid, u64> = HashMap::new();
@@ -192,14 +210,22 @@ pub fn build<'a>(
         let unit = u as u32;
         let display = |path: &str| display_path(&r.process.cwd, path, root);
 
+        let pass_nodes = pass_tree.nodes_of(r, |s| strings.id(s));
+        let mut unit_by_key = ByKey::new();
         for f in r.functions.iter().filter(|f| f.passes_ns > 0) {
             let file = f.file.map(display);
             let (group, is_template) = group_key(crate::functions::strip_clone_suffix(f.name));
+            let key = strings.id(&identity(&f, file.as_deref()));
+            let times = || {
+                f.pass_times
+                    .iter()
+                    .filter_map(|&(p, ns)| pass_nodes.get(p).map(|&n| (n, ns)))
+            };
+            add_times(&mut unit_by_key, key, times());
+            add_times(&mut build_by_key, key, times());
             functions.unit.push(unit);
             functions.name.push(strings.id(f.name));
-            functions
-                .key
-                .push(strings.id(&identity(&f, file.as_deref())));
+            functions.key.push(key);
             functions.group.push(strings.id(&group));
             functions.is_template.push(is_template);
             functions
@@ -208,6 +234,14 @@ pub fn build<'a>(
             functions.line.push(f.line);
             functions.passes_ns.push(f.passes_ns);
         }
+
+        push_all(
+            &mut function_passes,
+            &pass_tree,
+            unit as i64,
+            &unit_by_key,
+            pass_limit,
+        );
 
         // By name, as the reports list passes.
         for p in &r.passes_by_name() {
@@ -274,6 +308,19 @@ pub fn build<'a>(
         phases: Phase::ALL.iter().map(|p| p.name()).collect(),
         units,
         functions,
+        build_function_passes: {
+            push_all(
+                &mut build_function_passes,
+                &pass_tree,
+                -1,
+                &build_by_key,
+                pass_limit,
+            );
+            build_function_passes
+        },
+        function_passes,
+        pass_tree,
+        limits: limits.resolved(),
         passes,
         includes,
         header_bytes,

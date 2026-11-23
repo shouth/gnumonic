@@ -12,6 +12,8 @@ pub mod functions;
 pub mod html;
 pub mod include_cost;
 pub mod invocation;
+pub mod limits;
+pub mod pass_tree;
 pub mod plugin_cache;
 pub mod report;
 pub mod run;

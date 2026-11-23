@@ -89,8 +89,8 @@ enum Cmd {
     Export {
         /// Session directory (default: the latest in ./.gnumonic).
         session: Option<PathBuf>,
-        /// Directory to write units.csv, functions.csv, includes.csv,
-        /// passes.csv and timevars.csv into.
+        /// Directory to write units.csv, functions.csv, function_passes.csv,
+        /// includes.csv, passes.csv and timevars.csv into.
         #[arg(long, value_name = "DIR")]
         out: PathBuf,
     },
@@ -110,6 +110,9 @@ enum Cmd {
         /// Write an HTML report (default path: <session>/report.html).
         #[arg(long, value_name = "FILE", num_args = 0..=1, conflicts_with_all = ["json", "brief"])]
         html: Option<Option<PathBuf>>,
+        /// How much of the session the HTML report embeds (see --help).
+        #[arg(long, value_name = "[LIST=]N|all", requires = "html", long_help = gnumonic::limits::help())]
+        limit: Vec<String>,
     },
 }
 
@@ -138,7 +141,8 @@ fn main() -> ExitCode {
             json,
             brief,
             html,
-        }) => report_command(session, top, json, brief, html),
+            limit,
+        }) => report_command(session, top, json, brief, html, &limit),
         None if cli.build.is_empty() => {
             use clap::CommandFactory;
             Cli::command().print_help().ok();
@@ -170,7 +174,9 @@ fn report_command(
     json: bool,
     brief: bool,
     html: Option<Option<PathBuf>>,
+    limit: &[String],
 ) -> anyhow::Result<()> {
+    let limits = gnumonic::limits::Limits::parse(limit)?;
     let dir = match session {
         Some(dir) => dir,
         None => summary::latest_session(&std::env::current_dir()?)?,
@@ -180,8 +186,12 @@ fn report_command(
     if let Some(path) = html {
         let path = path.unwrap_or_else(|| dir.join("report.html"));
         let costs = gnumonic::include_cost::load(&dir);
-        let page = gnumonic::html::render(&info, &records, &summary, &costs)?;
+        let page = gnumonic::html::render(&info, &records, &summary, &costs, &limits)?;
         gnumonic::html::write(&path, &page)?;
+        eprintln!(
+            "gnumonic: wrote the HTML report ({:.1} MB)",
+            page.len() as f64 / 1e6
+        );
         println!("{}", path.display());
     } else if json {
         println!("{}", serde_json::to_string_pretty(&summary)?);

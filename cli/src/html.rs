@@ -13,6 +13,7 @@ use base64::Engine;
 
 use crate::include_cost::Measurement;
 use crate::invocation::Invocation;
+use crate::limits::Limits;
 use crate::summary::{SessionInfo, Summary};
 use crate::view;
 
@@ -24,8 +25,9 @@ pub fn render(
     records: &[Invocation],
     summary: &Summary,
     include_costs: &[Measurement],
+    limits: &Limits,
 ) -> Result<String> {
-    let view = view::build(session, records, summary, include_costs);
+    let view = view::build(session, records, summary, include_costs, limits);
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     serde_json::to_writer(&mut encoder, &view)?;
     let compressed = encoder.finish()?;

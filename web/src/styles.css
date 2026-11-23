@@ -23,6 +23,8 @@
   --fl-c0: #f2b277; --fl-c1: #f5c597; --fl-c2: #eea25e;
   --fl-text: #1b1f24;
   --fl-rest: #eceef1; --fl-rest-line: #d3d7dc;
+  --fl-p0: #b7a6e3; --fl-p1: #c9bcea; --fl-p2: #a693dc;
+  --fl-omit: #dfe2e6;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   color-scheme: light;
@@ -51,6 +53,8 @@
     --fl-c0: #a8682d; --fl-c1: #96592a; --fl-c2: #b57536;
     --fl-text: #eef1f4;
     --fl-rest: #22272d; --fl-rest-line: #2f363e;
+    --fl-p0: #6c5ba6; --fl-p1: #5e4f94; --fl-p2: #7a68b6;
+    --fl-omit: #2c3238;
     color-scheme: dark;
   }
 }
@@ -216,3 +220,9 @@ details summary { cursor: pointer; }
 .facts-line { display: flex; flex-wrap: wrap; gap: 4px 24px; font-size: 13px; color: var(--muted); margin: 10px 0 0; }
 .facts-line b { color: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; margin-left: 4px; }
 .facts-line span[title] { cursor: help; }
+.fl-p0 { --fill: var(--fl-p0); }
+.fl-p1 { --fill: var(--fl-p1); }
+.fl-p2 { --fill: var(--fl-p2); }
+.fl-omit { --fill: var(--fl-omit); }
+.fl-omit text { fill: var(--muted); }
+.bt-row.omitted .bt-label { color: var(--muted); font-style: italic; }

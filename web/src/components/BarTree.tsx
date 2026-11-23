@@ -12,12 +12,16 @@ import { colorClass } from "./Flame";
 
 export const STEP = 10;
 
-/** Children in display order: phases as GCC runs them, the rest by time; what is not attributed last. */
+/**
+ * Children in display order: phases as GCC runs them, the rest by time; what
+ * is not attributed, or not in the report, always shows, last.
+ */
 export function orderedChildren(n: FlameNode): { kids: FlameNode[]; unattributed: FlameNode[] } {
   if (n.kind === "root") return { kids: n.children, unattributed: [] };
+  const last = (c: FlameNode) => c.kind === "rest" || c.kind === "omitted";
   return {
-    kids: n.children.filter((c) => c.kind !== "rest").sort((a, b) => b.value - a.value),
-    unattributed: n.children.filter((c) => c.kind === "rest"),
+    kids: n.children.filter((c) => !last(c)).sort((a, b) => b.value - a.value),
+    unattributed: n.children.filter(last),
   };
 }
 
@@ -115,7 +119,7 @@ export function BarTree(p: Props) {
             className={
               "bt-row " +
               colorClass(n) +
-              (n.kind === "rest" ? " rest" : "") +
+              (n.kind === "rest" ? " rest" : n.kind === "omitted" ? " omitted" : "") +
               (r.depth === 0 || n.kind === "phase" ? " top" : "") +
               (n === p.selected && n !== root ? " selected" : "") +
               (n === p.hovered ? " hovered" : "")
@@ -137,7 +141,7 @@ export function BarTree(p: Props) {
                   {has ? (open ? "▾" : "▸") : ""}
                 </button>
               )}
-              <span className={"bt-label" + (n.kind === "header" || n.kind === "group" || n.kind === "fn" || n.kind === "unit" ? " mono" : "")}>{n.label}</span>
+              <span className={"bt-label" + (n.kind === "header" || n.kind === "group" || n.kind === "fn" || n.kind === "pass" || n.kind === "unit" ? " mono" : "")}>{n.label}</span>
               {link && (
                 <a className="bt-link" href={link} onClick={(e) => e.stopPropagation()} title="Open its page">
                   →
