@@ -211,21 +211,126 @@ fn no_parent() -> i64 {
     -1
 }
 
-/// [name, assembler name, file index or -1, line, passes_ns, parse_ns, flags]
-pub type FunctionRow = (String, Option<String>, i64, i64, u64, u64, u8);
+/// A function as the plugin writes it: [name, assembler name, file index or
+/// -1, line, passes_ns, flags (1 comdat, 2 public, 4 declared inline)].
+/// Records written before function bodies were measured have another number
+/// before the flags, the time of some functions' parsing; it is not read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FunctionRow {
+    pub name: String,
+    pub asm_name: Option<String>,
+    pub file: i64,
+    pub line: i64,
+    pub passes_ns: u64,
+    pub flags: u8,
+}
+
+impl<'de> Deserialize<'de> for FunctionRow {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::{Error, SeqAccess, Visitor};
+        struct Row;
+        impl<'de> Visitor<'de> for Row {
+            type Value = FunctionRow;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a function row")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<FunctionRow, A::Error> {
+                fn next<'de, T: Deserialize<'de>, A: SeqAccess<'de>>(
+                    seq: &mut A,
+                ) -> Result<T, A::Error> {
+                    seq.next_element()?
+                        .ok_or_else(|| A::Error::custom("function row too short"))
+                }
+                let name = next(&mut seq)?;
+                let asm_name = next(&mut seq)?;
+                let file = next(&mut seq)?;
+                let line = next(&mut seq)?;
+                let passes_ns = next(&mut seq)?;
+                let mut flags: u64 = next(&mut seq)?;
+                if let Some(last) = seq.next_element()? {
+                    flags = last;
+                }
+                Ok(FunctionRow {
+                    name,
+                    asm_name,
+                    file,
+                    line,
+                    passes_ns,
+                    flags: flags as u8,
+                })
+            }
+        }
+        d.deserialize_seq(Row)
+    }
+}
+
+/// What a function body the front end processed is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BodyKind {
+    /// A template's instance.
+    Instance,
+    /// A template's definition.
+    Template,
+    /// A function defined outside of a class.
+    Source,
+    /// Functions defined in a class, lambdas, implicit members.
+    Other,
+}
+
+impl BodyKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            BodyKind::Instance => "instance",
+            BodyKind::Template => "template",
+            BodyKind::Source => "source",
+            BodyKind::Other => "other",
+        }
+    }
+
+    fn from_code(code: u8) -> Self {
+        match code {
+            0 => BodyKind::Instance,
+            1 => BodyKind::Template,
+            2 => BodyKind::Source,
+            _ => BodyKind::Other,
+        }
+    }
+}
+
+/// [kind (0 instance, 1 template, 2 source, 3 other), 1 for a clone,
+/// inclusive ns, self ns]
+pub type BodyRow = (u8, u8, u64, u64);
+
+/// The front end's time in a function's body, with what it does while in it
+/// (like instantiating classes the body needs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Body {
+    pub kind: BodyKind,
+    /// A constructor or destructor variant made from another one.
+    pub clone: bool,
+    /// With the bodies processed while this one was; they overlap, so
+    /// inclusive times do not add up.
+    pub inclusive_ns: u64,
+    /// Without those bodies and garbage collection.
+    pub self_ns: u64,
+}
 
 /// Functions as written by the plugin: file paths once, then one row per
 /// function.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct FunctionTable {
-    /// [name, assembler name, file index or -1, line, passes_ns, parse_ns,
-    /// flags (1 comdat, 2 public, 4 declared inline)]
     pub list: Vec<FunctionRow>,
     pub files: Vec<String>,
     /// Parallel to `list`: (index into the record's passes, self ns) for
     /// every pass run on the function. Empty in records without it.
     #[serde(default)]
     pub passes: Vec<Vec<(usize, u64)>>,
+    /// Parallel to `list`: the front end's time in the function's body.
+    /// Empty in records without it.
+    #[serde(default)]
+    pub bodies: Vec<Option<BodyRow>>,
 }
 
 /// One function of a unit.
@@ -243,8 +348,9 @@ pub struct Function<'a> {
     /// The same by pass: (index into the record's passes, self ns); empty
     /// when not recorded.
     pub pass_times: &'a [(usize, u64)],
-    /// Parse time; only known for some functions (see the plugin).
-    pub parse_ns: u64,
+    /// The front end's time in its body; None when the front end did not
+    /// process one (an IPA clone, say) or it was not recorded.
+    pub body: Option<Body>,
     /// Linkage flags describe the function in the source; for an IPA clone
     /// (".isra", ".constprop", ...), the function it was cloned from.
     ///
@@ -257,26 +363,28 @@ pub struct Function<'a> {
 
 impl FunctionTable {
     pub fn iter(&self) -> impl Iterator<Item = Function<'_>> {
-        self.list
-            .iter()
-            .enumerate()
-            .map(
-                |(i, (name, asm, file, line, passes, parse, flags))| Function {
-                    name,
-                    asm_name: asm.as_deref(),
-                    file: usize::try_from(*file)
-                        .ok()
-                        .and_then(|i| self.files.get(i))
-                        .map(String::as_str),
-                    line: *line,
-                    passes_ns: *passes,
-                    pass_times: self.passes.get(i).map_or(&[], Vec::as_slice),
-                    parse_ns: *parse,
-                    comdat: flags & 1 != 0,
-                    public: flags & 2 != 0,
-                    declared_inline: flags & 4 != 0,
+        self.list.iter().enumerate().map(|(i, f)| Function {
+            name: &f.name,
+            asm_name: f.asm_name.as_deref(),
+            file: usize::try_from(f.file)
+                .ok()
+                .and_then(|i| self.files.get(i))
+                .map(String::as_str),
+            line: f.line,
+            passes_ns: f.passes_ns,
+            pass_times: self.passes.get(i).map_or(&[], Vec::as_slice),
+            body: self.bodies.get(i).copied().flatten().map(
+                |(kind, clone, inclusive_ns, self_ns)| Body {
+                    kind: BodyKind::from_code(kind),
+                    clone: clone != 0,
+                    inclusive_ns,
+                    self_ns,
                 },
-            )
+            ),
+            comdat: f.flags & 1 != 0,
+            public: f.flags & 2 != 0,
+            declared_inline: f.flags & 4 != 0,
+        })
     }
 }
 
@@ -313,6 +421,18 @@ pub struct Status {
 pub struct Diagnostics {
     pub markers_without_pass: u64,
     pub stale_pass_frames: u64,
+    /// Function bodies whose end was seen without a start.
+    #[serde(default)]
+    pub bodies_unmatched: u64,
+    /// Function bodies given up because an enclosing one ended first, and
+    /// their time, which no other body has.
+    #[serde(default)]
+    pub bodies_dropped: u64,
+    #[serde(default)]
+    pub bodies_dropped_ns: u64,
+    /// Function bodies still open at the end.
+    #[serde(default)]
+    pub bodies_open: u64,
     pub timer_owned: bool,
     pub finish_ns: u64,
 }
@@ -612,6 +732,16 @@ Time variable                                   usr           sys          wall 
             "diagnostics": {"markers_without_pass": 0, "stale_pass_frames": 0, "timer_owned": false, "finish_ns": 0}
         });
         Invocation::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn function_rows_with_and_without_the_old_parse_time() {
+        let rows: Vec<FunctionRow> = serde_json::from_str(
+            r#"[["f", "_Z1fv", 0, 3, 100, 2], ["f", "_Z1fv", 0, 3, 100, 55, 2]]"#,
+        )
+        .unwrap();
+        assert_eq!(rows[0], rows[1]);
+        assert_eq!((rows[0].passes_ns, rows[0].flags), (100, 2));
     }
 
     #[test]

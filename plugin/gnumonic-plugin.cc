@@ -10,9 +10,9 @@
 //   - GCC's own timevar report (the data behind -ftime-report)
 //   - per optimization pass instance (with the instance it is nested in):
 //     execution count, inclusive and self wall time
-//   - every function that was parsed or optimized: names, definition site,
-//     linkage, its parse time, and the self time of each optimization pass
-//     run on it
+//   - every function whose body the front end processed or that was
+//     optimized: names, definition site, linkage, the front end's time in its
+//     body, and the self time of each optimization pass run on it
 //   - the include tree of C-family translation units, and every #include
 //     directive (also those an include guard skips)
 //   - garbage collection: every collection's start and duration, and per pass
@@ -41,6 +41,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -55,7 +56,6 @@
 
 #include <context.h>
 #include <coretypes.h>
-#include <diagnostic-core.h>
 #include <function.h>
 #include <input.h>
 #include <langhooks.h>
@@ -63,18 +63,30 @@
 #include <opts.h>
 #include <pass_manager.h>
 #include <plugin-version.h>
+#include <target.h>
 #include <timevar.h>
 #include <toplev.h>
 #include <tree-pass.h>
 #include <tree.h>
 
+// cp-tree.h must come before diagnostic-core.h.
+#include <cp/cp-tree.h>
+
 #include <c-family/c-pragma.h>
 #include <cpplib.h>
+#include <diagnostic-core.h>
 #include <line-map.h>
+
+// From GCC 15, cp-tree.h makes this a function of the C++ front end.
+#undef seen_error
 
 // parse_in only exists in the C-family front ends; lto1 loads the plugin too,
 // so the reference must not be required to resolve.
 extern cpp_reader *parse_in __attribute__((weak));
+// Only in the C++ front end (read by processing_template_decl and by
+// DECL_CLONED_FUNCTION_P).
+extern struct saved_scope *scope_chain __attribute__((weak));
+extern tree cp_global_trees[CPTI_MAX] __attribute__((weak));
 #if GCCPLUGIN_VERSION_MAJOR >= 14
 #include <json.h>
 #endif
@@ -133,6 +145,27 @@ struct PassStat
   std::uint64_t gc_ns = 0;
 };
 
+// What a function body the front end processed is; see classify_body().
+enum class BodyKind
+{
+  Instance,
+  Template,
+  Source,
+  Other
+};
+
+// The front end's time in a function's body.
+struct Body
+{
+  BodyKind kind;
+  // A constructor or destructor variant GCC made from another one.
+  bool clone;
+  std::uint64_t inclusive_ns;
+  // Without the bodies processed while this one was, garbage collection and
+  // the plugin's own work.
+  std::uint64_t self_ns;
+};
+
 struct FunctionStat
 {
   std::string name;
@@ -151,11 +184,8 @@ struct FunctionStat
   // The same by pass (index into pass_stats), in the order first run; a
   // function runs some tens of passes, so a linear search is cheap.
   std::vector<std::pair<std::size_t, std::uint64_t>> by_pass;
-  // PLUGIN_START_PARSE_FUNCTION to PLUGIN_FINISH_PARSE_FUNCTION. The C++ front
-  // end only reports the start for functions parsed by start_function, i.e.
-  // not for template instantiations or member functions defined in a class
-  // body, so this is zero for many functions.
-  std::uint64_t parse_ns = 0;
+  bool has_body = false;
+  Body body { };
 };
 
 struct Frame
@@ -167,10 +197,15 @@ struct Frame
   std::uint64_t children_ns;
 };
 
-struct ParseFrame
+struct BodyFrame
 {
   unsigned uid;
+  BodyKind kind;
+  // When the plugin saw the body, and when its own work at that was done.
+  std::uint64_t enter;
   std::uint64_t start;
+  // What is not this body's own time.
+  std::uint64_t children_ns;
 };
 
 Config config;
@@ -184,7 +219,6 @@ std::vector<PassStat> pass_stats;
 std::unordered_map<const opt_pass *, std::size_t> pass_index_by_ptr;
 
 std::vector<Frame> pass_stack;
-std::vector<ParseFrame> parse_stack;
 std::unordered_map<unsigned, FunctionStat> function_stats;
 
 std::uint64_t markers_without_pass;
@@ -564,30 +598,134 @@ void on_override_gate(void *, void *)
 }
 
 // ---------------------------------------------------------------------------
-// Front end
+// Front end: function bodies
+//
+// PLUGIN_FINISH_PARSE_FUNCTION marks the end of every body the C and C++ front
+// ends process, but PLUGIN_START_PARSE_FUNCTION the start only of some: not of
+// template instances or of functions defined in a class. Every body starts with
+// allocate_struct_function, though, which calls the target's
+// set_current_function hook, so that hook is wrapped. It also runs on every
+// later switch of the current function; only the first call for a function is
+// its start.
+//
+// The time of a body includes what the front end does while in it, like
+// instantiating classes it needs. Not in any body: declarations, classes,
+// variables, and what comes before and after a body.
+
+std::vector<BodyFrame> body_stack;
+std::unordered_set<unsigned> finished_bodies;
+// Functions PLUGIN_START_PARSE_FUNCTION was reported for.
+std::unordered_set<unsigned> started_by_parser;
+bool is_cxx;
+void (*previous_set_current_function)(tree);
+
+// Ends without a start; starts given up because an enclosing body ended first,
+// and their time, which is not added to any other body. GCC 13 and 14 do not
+// report the end of the functions they make of a coroutine, so those are given
+// up.
+std::uint64_t bodies_unmatched;
+std::uint64_t bodies_dropped;
+std::uint64_t bodies_dropped_ns;
+
+BodyKind classify_body(tree decl)
+{
+  if (!is_cxx) {
+    return BodyKind::Source;
+  }
+  if (&scope_chain && scope_chain && processing_template_decl) {
+    return BodyKind::Template;
+  }
+  if (DECL_LANG_SPECIFIC(decl) && DECL_TEMPLATE_INSTANTIATION(decl)) {
+    return BodyKind::Instance;
+  }
+  // What is left are functions defined in a class, lambdas, and functions
+  // without a definition in the source (implicit members...).
+  return started_by_parser.count(DECL_UID(decl)) ? BodyKind::Source : BodyKind::Other;
+}
+
+void on_set_current_function(tree decl)
+{
+  previous_set_current_function(decl);
+  // Passes switch functions too, and the front end is done by then.
+  if (!decl || TREE_CODE(decl) != FUNCTION_DECL || marks.first_pass) {
+    return;
+  }
+  std::uint64_t enter = now_ns();
+  unsigned uid = DECL_UID(decl);
+  if (finished_bodies.count(uid)) {
+    return;
+  }
+  for (auto it = body_stack.rbegin(); it != body_stack.rend(); ++it) {
+    if (it->uid == uid) {
+      return;
+    }
+  }
+  body_stack.push_back(BodyFrame { uid, classify_body(decl), enter, 0, 0 });
+  body_stack.back().start = now_ns();
+}
 
 void on_start_parse_function(void *gcc_data, void *)
 {
   tree decl = static_cast<tree>(gcc_data);
   // The C++ front end reports error_mark_node for invalid declarators.
   if (decl && TREE_CODE(decl) == FUNCTION_DECL) {
-    parse_stack.push_back(ParseFrame { DECL_UID(decl), now_ns() });
+    started_by_parser.insert(DECL_UID(decl));
   }
 }
 
 void on_finish_parse_function(void *gcc_data, void *)
 {
   tree decl = static_cast<tree>(gcc_data);
-  if (!decl || TREE_CODE(decl) != FUNCTION_DECL || parse_stack.empty()) {
+  std::uint64_t t = now_ns();
+  if (!previous_set_current_function || !decl || TREE_CODE(decl) != FUNCTION_DECL) {
     return;
   }
   unsigned uid = DECL_UID(decl);
-  for (auto it = parse_stack.rbegin(); it != parse_stack.rend(); ++it) {
-    if (it->uid == uid) {
-      function_stat(decl).parse_ns += now_ns() - it->start;
-      parse_stack.erase(std::next(it).base(), parse_stack.end());
-      return;
-    }
+  std::size_t i = body_stack.size();
+  while (i > 0 && body_stack[i - 1].uid != uid) {
+    --i;
+  }
+  if (i == 0) {
+    ++bodies_unmatched;
+    return;
+  }
+  --i;
+  if (body_stack.size() > i + 1) {
+    // Bodies that started in this one and never ended. When they were left is
+    // not known, so their time is nobody's.
+    std::uint64_t lost = t - body_stack[i + 1].enter;
+    bodies_dropped += body_stack.size() - (i + 1);
+    bodies_dropped_ns += lost;
+    body_stack[i].children_ns += lost;
+    body_stack.resize(i + 1);
+  }
+  Body body { };
+  body.kind = body_stack[i].kind;
+  body.clone = is_cxx && DECL_LANG_SPECIFIC(decl) && DECL_CLONED_FUNCTION_P(decl);
+  body.inclusive_ns = t - body_stack[i].start;
+  body.self_ns = body.inclusive_ns - std::min(body.inclusive_ns, body_stack[i].children_ns);
+  finished_bodies.insert(uid);
+  // Looking up the name can make the front end process another body, so the
+  // frame stays until it is done: that body is then a child of this one, whose
+  // times are settled, and not also of the enclosing one.
+  FunctionStat &stat = function_stat(decl);
+  stat.has_body = true;
+  stat.body = body;
+  std::uint64_t enter = body_stack[i].enter;
+  body_stack.resize(i);
+  if (!body_stack.empty()) {
+    body_stack.back().children_ns += now_ns() - enter;
+  }
+}
+
+// Only for C and C++: other front ends do not report the end of a body, and
+// lto1 reads bodies instead of processing them.
+void hook_bodies()
+{
+  if (&parse_in) {
+    is_cxx = std::strncmp(lang_hooks.name, "GNU C++", 7) == 0 || std::strcmp(lang_hooks.name, "GNU Objective-C++") == 0;
+    previous_set_current_function = targetm.set_current_function;
+    targetm.set_current_function = on_set_current_function;
   }
 }
 
@@ -614,6 +752,9 @@ void on_ggc_end(void *, void *)
   if (!pass_stack.empty()) {
     pass_stack.back().children_ns += dt;
     pass_stats[pass_stack.back().stat].gc_ns += dt;
+  }
+  if (!body_stack.empty()) {
+    body_stack.back().children_ns += dt;
   }
 }
 
@@ -796,8 +937,7 @@ bool write_file_atomically(const std::string &path, const std::string &contents)
 
 // Every function, in a compact form: file paths are listed once, and each
 // function is [name, assembler name or null, file index or -1, line,
-// passes_ns, parse_ns, flags] with flags 1 = comdat, 2 = public,
-// 4 = declared inline.
+// passes_ns, flags] with flags 1 = comdat, 2 = public, 4 = declared inline.
 void write_functions(JsonWriter &w)
 {
   std::vector<std::string> files;
@@ -825,7 +965,6 @@ void write_functions(JsonWriter &w)
     }
     w.value(f.line);
     w.value(f.passes_ns);
-    w.value(f.parse_ns);
     w.value((f.comdat ? 1 : 0) | (f.is_public ? 2 : 0) | (f.declared_inline ? 4 : 0));
     w.end_array();
   }
@@ -843,6 +982,23 @@ void write_functions(JsonWriter &w)
     for (const auto &e : entry.second.by_pass) {
       w.begin_array().value(static_cast<std::uint64_t>(e.first)).value(e.second).end_array();
     }
+    w.end_array();
+  }
+  w.end_array();
+  // Parallel to "list": the front end's time in the function's body as [kind
+  // (a BodyKind), 1 for a clone, inclusive ns, self ns], null without one.
+  w.key("bodies").begin_array();
+  for (const auto &entry : function_stats) {
+    const FunctionStat &f = entry.second;
+    if (!f.has_body) {
+      w.null();
+      continue;
+    }
+    w.begin_array();
+    w.value(static_cast<int>(f.body.kind));
+    w.value(f.body.clone ? 1 : 0);
+    w.value(f.body.inclusive_ns);
+    w.value(f.body.self_ns);
     w.end_array();
   }
   w.end_array();
@@ -999,6 +1155,10 @@ void on_finish(void *, void *)
   w.key("diagnostics").begin_object();
   w.field("markers_without_pass", markers_without_pass);
   w.field("stale_pass_frames", stale_pass_frames);
+  w.field("bodies_unmatched", bodies_unmatched);
+  w.field("bodies_dropped", bodies_dropped);
+  w.field("bodies_dropped_ns", bodies_dropped_ns);
+  w.field("bodies_open", static_cast<std::uint64_t>(body_stack.size()));
   w.field("timer_owned", timer_owned);
   w.field("finish_ns", now_ns() - finish_start);
   w.end_object();
@@ -1085,6 +1245,7 @@ int plugin_init(plugin_name_args *args, plugin_gcc_version *version)
   }
 
   register_markers();
+  hook_bodies();
 
   const char *name = args->base_name;
   register_callback(name, PLUGIN_PASS_EXECUTION, on_pass_execution, nullptr);

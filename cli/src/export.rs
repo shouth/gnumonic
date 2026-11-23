@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use crate::invocation::{Invocation, Phase};
+use crate::invocation::{Body, Invocation, Phase};
 use crate::summary;
 
 pub struct Args {
@@ -108,7 +108,11 @@ pub fn write_tables(out: &Path, records: &[Invocation]) -> Result<()> {
         "file",
         "line",
         "passes_ns",
-        "parse_ns",
+        // The front end's time in the function's body (empty without one).
+        "body_kind",
+        "body_clone",
+        "body_inclusive_ns",
+        "body_self_ns",
         "comdat",
         "public",
         "declared_inline",
@@ -125,6 +129,7 @@ pub fn write_tables(out: &Path, records: &[Invocation]) -> Result<()> {
                     ns.to_string(),
                 ])?;
             }
+            let body = |get: &dyn Fn(&Body) -> String| f.body.as_ref().map(get).unwrap_or_default();
             functions.row(&[
                 u.to_string(),
                 i.to_string(),
@@ -133,7 +138,10 @@ pub fn write_tables(out: &Path, records: &[Invocation]) -> Result<()> {
                 f.file.unwrap_or_default().to_owned(),
                 f.line.to_string(),
                 f.passes_ns.to_string(),
-                f.parse_ns.to_string(),
+                body(&|b| b.kind.name().to_owned()),
+                body(&|b| b.clone.to_string()),
+                body(&|b| b.inclusive_ns.to_string()),
+                body(&|b| b.self_ns.to_string()),
                 f.comdat.to_string(),
                 f.public.to_string(),
                 f.declared_inline.to_string(),

@@ -21,8 +21,9 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::invocation::{
-    Diagnostics, FunctionTable, GcStats, GccInfo, IncludedFile, Includes, Invocation, MemoryInfo,
-    PassStat, PhaseMarks, ProcessInfo, RawTimevars, Status, TimeInfo, Timevar, UnitInfo,
+    Diagnostics, FunctionRow, FunctionTable, GcStats, GccInfo, IncludedFile, Includes, Invocation,
+    MemoryInfo, PassStat, PhaseMarks, ProcessInfo, RawTimevars, Status, TimeInfo, Timevar,
+    UnitInfo,
 };
 
 pub const STORE_SCHEMA: &str = "gnumonic.store/1";
@@ -40,6 +41,9 @@ struct Store {
     /// Absent in stores written before it was recorded.
     #[serde(default)]
     function_passes: FunctionPassColumns,
+    /// Absent in stores written before it was recorded.
+    #[serde(default)]
+    bodies: BodyColumns,
     includes: IncludeColumns,
     /// Size of each included file, by path.
     include_bytes: Vec<(Sid, u64)>,
@@ -77,8 +81,18 @@ struct FunctionColumns {
     file: Vec<Sid>,
     line: Vec<i64>,
     passes_ns: Vec<u64>,
-    parse_ns: Vec<u64>,
     flags: Vec<u8>,
+}
+
+/// The front end's time in function bodies: `function` is the row in
+/// `functions`.
+#[derive(Serialize, Deserialize, Default)]
+struct BodyColumns {
+    function: Vec<u32>,
+    kind: Vec<u8>,
+    clone: Vec<u8>,
+    inclusive_ns: Vec<u64>,
+    self_ns: Vec<u64>,
 }
 
 /// The self time of each pass run on each function: `function` is the row in
@@ -175,6 +189,7 @@ pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Resu
         units: Vec::with_capacity(records.len()),
         functions: FunctionColumns::default(),
         function_passes: FunctionPassColumns::default(),
+        bodies: BodyColumns::default(),
         includes: IncludeColumns::default(),
         include_bytes: Vec::new(),
         passes: PassColumns::default(),
@@ -208,9 +223,7 @@ pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Resu
         });
 
         let f = &mut store.functions;
-        for (i, (name, asm, file, line, passes, parse, flags)) in
-            r.functions.list.iter().enumerate()
-        {
+        for (i, function) in r.functions.list.iter().enumerate() {
             let row = f.unit.len() as u32;
             for &(pass, ns) in r.functions.passes.get(i).map_or(&[][..], Vec::as_slice) {
                 store.function_passes.function.push(row);
@@ -218,16 +231,25 @@ pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Resu
                 store.function_passes.self_ns.push(ns);
             }
             f.unit.push(u);
-            f.name.push(strings.id(name));
-            f.asm_name.push(strings.opt(asm.as_deref()));
-            let path = usize::try_from(*file)
+            if let Some((kind, clone, inclusive, own)) =
+                r.functions.bodies.get(i).copied().flatten()
+            {
+                let b = &mut store.bodies;
+                b.function.push(row);
+                b.kind.push(kind);
+                b.clone.push(clone);
+                b.inclusive_ns.push(inclusive);
+                b.self_ns.push(own);
+            }
+            f.name.push(strings.id(&function.name));
+            f.asm_name.push(strings.opt(function.asm_name.as_deref()));
+            let path = usize::try_from(function.file)
                 .ok()
                 .and_then(|i| r.functions.files.get(i));
             f.file.push(strings.opt(path.map(String::as_str)));
-            f.line.push(*line);
-            f.passes_ns.push(*passes);
-            f.parse_ns.push(*parse);
-            f.flags.push(*flags);
+            f.line.push(function.line);
+            f.passes_ns.push(function.passes_ns);
+            f.flags.push(function.flags);
         }
 
         if let Some(inc) = &r.includes {
@@ -391,15 +413,31 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
             })
         };
         local[i] = r.functions.list.len();
-        r.functions.list.push((
-            s(f.name[i]),
-            (f.asm_name[i] >= 0).then(|| s(f.asm_name[i])),
+        r.functions.list.push(FunctionRow {
+            name: s(f.name[i]),
+            asm_name: (f.asm_name[i] >= 0).then(|| s(f.asm_name[i])),
             file,
-            f.line[i],
-            f.passes_ns[i],
-            f.parse_ns[i],
-            f.flags[i],
-        ));
+            line: f.line[i],
+            passes_ns: f.passes_ns[i],
+            flags: f.flags[i],
+        });
+    }
+
+    // Function bodies, for stores that have them.
+    let b = &store.bodies;
+    if !b.function.is_empty() {
+        for r in &mut records {
+            r.functions.bodies = vec![None; r.functions.list.len()];
+        }
+        for i in 0..b.function.len() {
+            let row = b.function[i] as usize;
+            let Some(r) = f.unit.get(row).and_then(|&u| records.get_mut(u as usize)) else {
+                continue;
+            };
+            if let Some(body) = r.functions.bodies.get_mut(local[row]) {
+                *body = Some((b.kind[i], b.clone[i], b.inclusive_ns[i], b.self_ns[i]));
+            }
+        }
     }
 
     // Pass times of functions, for stores that have them.
@@ -536,10 +574,11 @@ mod tests {
             "passes": [{"name": "pre", "type": "gimple", "list": "rest", "count": 3, "inclusive_ns": 9, "self_ns": 8},
                        {"name": "ira", "type": "rtl", "list": "rest", "count": 1, "inclusive_ns": 4, "self_ns": 4}],
             "functions": {"files": ["/p/a.h", "/p/a.cc"], "list": [
-                ["f<int>", "_Z1fIiEvv", 0, 3, 100, 5, 1],
-                ["main", "main", 1, 9, 50, 0, 2],
-                ["anon", null, -1, 0, 0, 7, 0]
-            ], "passes": [[[0, 60], [1, 40]], [[0, 50]], []]},
+                ["f<int>", "_Z1fIiEvv", 0, 3, 100, 1],
+                ["main", "main", 1, 9, 50, 2],
+                ["anon", null, -1, 0, 0, 0]
+            ], "passes": [[[0, 60], [1, 40]], [[0, 50]], []],
+               "bodies": [[0, 1, 9, 5], null, [3, 0, 7, 7]]},
             "includes": {"files": [{"path": "/p/a.h", "bytes": 42}, {"path": "<built-in>", "bytes": null}],
                          "nodes": [[0, -1, 11], [1, 0, 2]],
                          "directives": [[-1, "include", "a.h", 0, 1, 0], [0, "include", "a.h", 0, 2, -1]]},

@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use gnumonic::invocation::{Invocation, Phase, Timevar};
+use gnumonic::invocation::{BodyKind, Invocation, Phase, Timevar};
 
 const SAMPLE_CXX: &str = r#"
 #include <algorithm>
@@ -44,6 +44,36 @@ int sum(const int *a, int n) { int s = 0; for (int i = 0; i < n; ++i) s += squar
 "#;
 
 const BROKEN_CXX: &str = "int main() { return undefined_name; }\n";
+
+// Every function template and member of a class template here is named
+// t_<times its body is instantiated>_...; heavy's body has most of the time.
+const BODIES_CXX: &str = r#"
+template <int N> constexpr int t_1_burn() { int s = 0; for (int i = 0; i < N; ++i) s += i % 7; return s; }
+template <class T> auto t_1_inner(T t) { return t + 1; }
+template <class T> auto t_1_outer(T t) { auto x = t_1_inner(t); static_assert(sizeof x == sizeof(int), ""); return x; }
+template <class T> int t_1_local(T t) { struct L { T v; int t_1_get() const { return v; } }; return L{t}.t_1_get(); }
+template <class T> struct C { T v; C(T t) : v(t) {} int t_1_used() const { return v; } int t_0_unused() const { return v.nope; } };
+template <int N> int t_1_heavy() { constexpr int v = t_1_burn<N>(); return v; }
+template <class T> int t_2_twice(T t) { return t * 2; }
+template <int N> int t_6_rec() { if constexpr (N > 0) return t_6_rec<N - 1>() + 1; else return 0; }
+int plain(int x) { return x; }
+struct Plain { int in_class() const { return 4; } };
+int main()
+{
+  return t_1_outer(1) + t_1_local(1) + C<int>{1}.t_1_used() + t_1_heavy<200000>() + t_2_twice(1) + t_2_twice(1L)
+    + t_6_rec<5>() + plain(1) + Plain().in_class();
+}
+"#;
+
+// Errors in the middle of bodies.
+const BROKEN_BODIES_CXX: &str = r#"
+template <class T> int bad(T t) { return t.nope + [&] { return t.also_nope; }(); }
+template <class T> auto bad2(T t) { struct L { int f() { return undeclared; } }; return L{}.f(); }
+int ok() { return 1; }
+int broken() { return undeclared + [] { return also_undeclared; }(); }
+int main() { return bad(1) + bad2(2) + ok(); }
+int after() { return ok(); }
+"#;
 
 fn compilers() -> Vec<PathBuf> {
     env::var("GNUMONIC_TEST_COMPILERS")
@@ -106,6 +136,8 @@ impl Fixture {
         fs::write(dir.path().join("sample.cc"), SAMPLE_CXX).unwrap();
         fs::write(dir.path().join("sample.c"), SAMPLE_C).unwrap();
         fs::write(dir.path().join("broken.cc"), BROKEN_CXX).unwrap();
+        fs::write(dir.path().join("bodies.cc"), BODIES_CXX).unwrap();
+        fs::write(dir.path().join("broken-bodies.cc"), BROKEN_BODIES_CXX).unwrap();
         Fixture {
             cxx: cxx.to_path_buf(),
             version: query(cxx, "-dumpfullversion"),
@@ -291,6 +323,144 @@ fn check_compiler(cxx: &Path) {
     let records = f.take_records();
     assert_eq!(records.len(), 1);
     assert!(records[0].status.errors);
+
+    check_bodies(&f, &tag);
+}
+
+/// The front end's time in function bodies: every body once, what it is, and
+/// self times that add up to no more than the front end's time.
+fn check_bodies(f: &Fixture, tag: &str) {
+    let flags = ["-std=c++17"];
+    let without = f.compile("bodies.cc", "b.o", None, &flags);
+    let with = f.compile("bodies.cc", "b-plugin.o", Some(&[]), &flags);
+    assert!(without.status.success(), "{tag}: bodies.cc");
+    assert_same_output(&with, &without, &format!("{tag} bodies.cc"));
+    assert_eq!(
+        fs::read(f.path("b.o")).unwrap(),
+        fs::read(f.path("b-plugin.o")).unwrap(),
+        "{tag} bodies.cc: object files differ"
+    );
+    let records = f.take_records();
+    let r = &records[0];
+    let d = &r.diagnostics;
+    assert_eq!(
+        (d.bodies_unmatched, d.bodies_dropped, d.bodies_open),
+        (0, 0, 0),
+        "{tag}"
+    );
+
+    let bodies: Vec<_> = r
+        .functions
+        .iter()
+        .filter_map(|f| Some((f.name.to_owned(), f.body?)))
+        .collect();
+    let of = |kind: BodyKind, part: &str| {
+        bodies
+            .iter()
+            .filter(|(n, b)| b.kind == kind && !b.clone && n.contains(part))
+            .count()
+    };
+    for (name, count) in [
+        ("t_1_burn", 1),
+        ("t_1_inner", 1),
+        ("t_1_outer", 1),
+        ("t_1_local", 1),
+        ("t_1_used", 1),
+        ("t_0_unused", 0),
+        ("t_1_heavy", 1),
+        ("t_2_twice", 2),
+        ("t_6_rec", 6),
+    ] {
+        let named = |kind| {
+            // "t_1_local" also names its local class's members.
+            bodies
+                .iter()
+                .filter(|(n, b)| {
+                    b.kind == kind && !b.clone && n.contains(name) && !n.contains("t_1_get")
+                })
+                .count()
+        };
+        assert_eq!(
+            named(BodyKind::Instance),
+            count,
+            "{tag}: {name}: {bodies:?}"
+        );
+        assert_eq!(named(BodyKind::Template), 1, "{tag}: {name}: {bodies:?}");
+    }
+    assert_eq!(of(BodyKind::Instance, "t_1_get"), 1, "{tag}: {bodies:?}");
+    assert_eq!(of(BodyKind::Source, "plain"), 1, "{tag}: {bodies:?}");
+    assert_eq!(of(BodyKind::Other, "in_class"), 1, "{tag}: {bodies:?}");
+    // The constructor's variants are made from it.
+    assert!(
+        bodies.iter().any(|(n, b)| b.clone && n.contains("C<")),
+        "{tag}: {bodies:?}"
+    );
+
+    let own: u64 = bodies.iter().map(|(_, b)| b.self_ns).sum();
+    let frontend = r
+        .phases()
+        .iter()
+        .find(|(p, _)| *p == Phase::Frontend)
+        .unwrap()
+        .1;
+    assert!(
+        own <= frontend,
+        "{tag}: bodies {own} > front end {frontend}"
+    );
+    assert!(bodies.iter().all(|(_, b)| b.self_ns <= b.inclusive_ns));
+    // Evaluating the constant is part of the body that needs it.
+    let heaviest = bodies.iter().max_by_key(|(_, b)| b.self_ns).unwrap();
+    assert!(heaviest.0.contains("t_1_heavy"), "{tag}: {heaviest:?}");
+
+    let without = f.compile("broken-bodies.cc", "x.o", None, &flags);
+    let with = f.compile("broken-bodies.cc", "x.o", Some(&[]), &flags);
+    assert!(!without.status.success());
+    assert_same_output(&with, &without, &format!("{tag} broken-bodies.cc"));
+    let records = f.take_records();
+    let after = records[0]
+        .functions
+        .iter()
+        .any(|f| f.name.contains("after") && f.body.is_some_and(|b| b.kind == BodyKind::Source));
+    assert!(after, "{tag}: no body after the errors");
+
+    // C: every body is one in the source.
+    let with = f.compile("sample.c", "c.o", Some(&[]), &["-x", "c"]);
+    assert!(with.status.success());
+    let records = f.take_records();
+    let mut names: Vec<_> = records[0]
+        .functions
+        .iter()
+        .filter(|f| f.body.is_some_and(|b| b.kind == BodyKind::Source))
+        .map(|f| f.name.to_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["square", "sum"], "{tag}");
+    let d = &records[0].diagnostics;
+    assert_eq!((d.bodies_unmatched, d.bodies_open), (0, 0), "{tag}");
+
+    // Link-time optimization loads the plugin into lto1, which has no bodies.
+    let with = f.compile("bodies.cc", "lto.o", Some(&[]), &["-std=c++17", "-flto"]);
+    assert!(with.status.success(), "{tag}: -flto");
+    f.take_records();
+    let mut link = Command::new(&f.cxx);
+    link.current_dir(f.dir.path())
+        .args(["-O2", "-flto", "lto.o", "-o", "lto"])
+        .arg(format!("-fplugin={}", f.plugin.display()))
+        .arg(format!(
+            "-fplugin-arg-gnumonic-out={}",
+            f.path("out").display()
+        ));
+    let out = run(&mut link);
+    assert!(
+        out.status.success(),
+        "{tag}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for r in f.take_records() {
+        assert_eq!(r.gcc.frontend.as_deref(), Some("lto1"), "{tag}");
+        assert!(r.functions.iter().all(|f| f.body.is_none()), "{tag}");
+        assert_eq!(r.diagnostics.bodies_open, 0, "{tag}");
+    }
 }
 
 /// The coarse phases cover the whole process and agree with GCC's own phase

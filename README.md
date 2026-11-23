@@ -11,9 +11,9 @@ gnumonic cmake --build build
 Every GCC compiler process the build starts loads a measurement plugin, which
 writes one record per process into a session directory
 (`.gnumonic/<timestamp>-<pid>/` by default). After the build the records are
-packed into `data.json.gz` (strings shared across units, about 2.5 MB for 50
-C++ units). The build itself runs unchanged: same output, environment, signals
-and exit status.
+packed into `data.json.gz` (strings shared across units; for 50 C++ units that
+use templates heavily, around 20 MB). The build itself runs unchanged: same
+output, environment, signals and exit status.
 
 After the build, an overview on stderr shows the build as a whole, the slowest
 translation units (with their share of the build's wall time, accounting for

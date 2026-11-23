@@ -92,7 +92,7 @@ pub fn analyze(records: &[Invocation], root: &Path, share_factor: &[f64]) -> Fun
     let mut by_key: HashMap<String, Acc> = HashMap::new();
     for (unit, r) in records.iter().enumerate() {
         for f in r.functions.iter() {
-            if f.passes_ns == 0 && f.parse_ns == 0 {
+            if f.passes_ns == 0 {
                 continue;
             }
             let file = f.file.map(|file| display_path(&r.process.cwd, file, root));
