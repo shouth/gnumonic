@@ -16,7 +16,7 @@ export interface View {
   /** GCC's pass pipeline, one node per pass instance; absent in older reports. */
   pass_tree?: PassTree;
   /** Each unit's passes on the tree: self time and runs of each node. */
-  unit_passes?: { unit: number[]; node: number[]; self_ns: number[]; gc_ns?: number[]; count: number[] };
+  unit_passes?: { unit: number[]; node: number[]; self_ns: number[]; /** On the unit as a whole, not on a function; absent in older reports. */ whole_ns?: number[]; gc_ns?: number[]; count: number[] };
   /** For each pass node, the functions with the most time in it (inclusive), per unit and over all units (unit -1). */
   pass_functions?: {
     unit: number[];

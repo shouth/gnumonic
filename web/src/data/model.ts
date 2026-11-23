@@ -119,6 +119,8 @@ export interface Model {
   passesOf(unit: number | null, key: Sid): FnPasses | undefined;
   /** Self time of each pass node in a unit, or summed over all units (null). */
   passSelf(unit: number | null): Map<number, number>;
+  /** The same for the part on units as a whole, not on a function. */
+  passWhole(unit: number | null): Map<number, number>;
   /** A pass node's time including its nested passes, in each unit. */
   passByUnit(node: number): Map<number, number>;
   /** How many times each pass node ran, over all units. */
@@ -164,6 +166,22 @@ export function rowsOf(r: Ranges, u: number): number[] {
   const out: number[] = [];
   for (let i = s; i < r[u * 2 + 1]; i++) out.push(i);
   return out;
+}
+
+/** A column of unit_passes by pass node, in a unit or summed over all (null). */
+function perPassNode(view: View, column: number[] | undefined) {
+  const byUnit = new Map<number, Map<number, number>>();
+  const t = view.unit_passes;
+  if (t && column) {
+    for (let i = 0; i < t.node.length; i++) {
+      for (const u of [t.unit[i], -1]) {
+        let mm = byUnit.get(u);
+        if (!mm) byUnit.set(u, (mm = new Map()));
+        mm.set(t.node[i], (mm.get(t.node[i]) ?? 0) + column[i]);
+      }
+    }
+  }
+  return (unit: number | null): Map<number, number> => byUnit.get(unit ?? -1) ?? new Map();
 }
 
 /** The trees of the front end's time in function bodies by unit (-1 for all units). */
@@ -341,20 +359,8 @@ export function buildModel(view: View): Model {
     passRows: ranges(P.unit, nUnits),
     includeRows: ranges(I.unit, nUnits),
     timevarRows: ranges(T.unit, nUnits),
-    passSelf: (() => {
-      const byUnit = new Map<number, Map<number, number>>();
-      const t = view.unit_passes;
-      if (t) {
-        for (let i = 0; i < t.node.length; i++) {
-          for (const u of [t.unit[i], -1]) {
-            let mm = byUnit.get(u);
-            if (!mm) byUnit.set(u, (mm = new Map()));
-            mm.set(t.node[i], (mm.get(t.node[i]) ?? 0) + t.self_ns[i]);
-          }
-        }
-      }
-      return (unit: number | null) => byUnit.get(unit ?? -1) ?? new Map();
-    })(),
+    passSelf: perPassNode(view, view.unit_passes?.self_ns),
+    passWhole: perPassNode(view, view.unit_passes?.whole_ns),
     passByUnit: (() => {
       let index: Map<number, Map<number, number>> | null = null;
       return (n: number) => {

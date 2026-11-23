@@ -11,7 +11,7 @@ import { Timeline } from "../components/Timeline";
 import { PageHead, Section } from "../components/ui";
 import { UnitBars } from "../components/UnitBars";
 import { TimeTree } from "../components/TimeTree";
-import { fileTree, functionTree, groupTree, passTree, unitTree, type FlameNode } from "../data/flame";
+import { fileTree, functionTree, groupTree, unitTree, type FlameNode } from "../data/flame";
 import { Timevars } from "../components/Timevars";
 
 function NotFound() {
@@ -26,10 +26,9 @@ function NotFound() {
 }
 
 export function UnitPage({ m, u }: { m: Model; u: number }) {
-  // The trees' blocks are what is open and selected: keep them across renders.
+  // The tree's blocks are what is open and selected: keep them across renders.
   const tree = useMemo(() => (u < m.nUnits ? unitTree(m, u) : null), [m, u]);
-  const passes = useMemo(() => (u < m.nUnits ? passTree(m, u) : null), [m, u]);
-  if (!tree || !passes) return <NotFound />;
+  if (!tree) return <NotFound />;
   const V = m.view;
   const U = V.units;
   const wall = m.wall(u);
@@ -61,12 +60,6 @@ export function UnitPage({ m, u }: { m: Model; u: number }) {
       </Section>
       <Section title="Inside this unit" note="Measured time, each part under the one it belongs to: the phases in the order GCC runs them, then headers and functions.">
         <TimeTree key={u} m={m} root={tree} unit={u} />
-      </Section>
-      <Section
-        title="Optimization by pass"
-        note="GCC's passes nested as in its pipeline, each with the time it took in this unit; it includes passes that run on the unit as a whole (IPA)."
-      >
-        <TimeTree key={"passes" + u} m={m} root={passes} unit={u} initiallyOpen={() => true} />
       </Section>
       <Timevars m={m} unit={u} />
       <Section title="Compiler command">

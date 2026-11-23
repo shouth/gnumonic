@@ -173,6 +173,9 @@ pub struct UnitPasses {
     pub unit: Vec<u32>,
     pub node: Vec<i64>,
     pub self_ns: Vec<u64>,
+    /// The part of `self_ns` on the unit as a whole, not on a function (0 for
+    /// units without functions' pass times).
+    pub whole_ns: Vec<u64>,
     pub gc_ns: Vec<u64>,
     pub count: Vec<u64>,
 }
@@ -186,6 +189,15 @@ impl UnitPasses {
             e.1 += p.gc_ns;
             e.2 += p.count;
         }
+        let mut on_functions: HashMap<usize, u64> = HashMap::new();
+        let recorded = !r.functions.passes.is_empty();
+        for f in r.functions.iter() {
+            for &(p, ns) in f.pass_times {
+                if let Some(&n) = nodes.get(p) {
+                    *on_functions.entry(n).or_default() += ns;
+                }
+            }
+        }
         let mut rows: Vec<_> = by_node
             .into_iter()
             .filter(|(_, (ns, gc, c))| *ns > 0 || *gc > 0 || *c > 0)
@@ -195,6 +207,12 @@ impl UnitPasses {
             self.unit.push(unit);
             self.node.push(n as i64);
             self.self_ns.push(ns);
+            let functions = on_functions.get(&n).copied().unwrap_or(0);
+            self.whole_ns.push(if recorded {
+                ns.saturating_sub(functions)
+            } else {
+                0
+            });
             self.gc_ns.push(gc);
             self.count.push(count);
         }
@@ -295,6 +313,31 @@ mod tests {
                 table.len() as Sid - 1
             }
         }
+    }
+
+    #[test]
+    fn what_passes_spend_on_no_function_is_on_the_unit() {
+        let mut value = vec![pass("inline", -1), pass("ccp", -1)];
+        value[0]["self_ns"] = 50.into();
+        value[1]["self_ns"] = 30.into();
+        let mut r = record(value.into());
+        let mut sid = strings();
+        let mut tree = PassTree::default();
+        let nodes = tree.nodes_of(&r, &mut sid);
+        let whole = |r: &Invocation| {
+            let mut u = UnitPasses::default();
+            u.push(0, r, &nodes);
+            (u.self_ns, u.whole_ns)
+        };
+        // Without functions' pass times it is not known.
+        assert_eq!(whole(&r), (vec![50, 30], vec![0, 0]));
+        r.functions = serde_json::from_value(serde_json::json!({
+            "files": [],
+            "list": [["f", null, -1, 0, 40, 0], ["g", null, -1, 0, 0, 0]],
+            "passes": [[[0, 10], [1, 30]], []]
+        }))
+        .unwrap();
+        assert_eq!(whole(&r), (vec![50, 30], vec![40, 0]));
     }
 
     #[test]
