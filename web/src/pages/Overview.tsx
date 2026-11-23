@@ -1,79 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The build at a glance: a few numbers, when each compiler ran, and the top
-// items of each list.
+// The build at a glance: its wall time with when each compiler ran, and the
+// compile time with what it went to.
 
 import type { Model } from "../data/model";
-import { abbreviate, basename, dur, pct } from "../format";
+import { basename, dur, pct } from "../format";
 import { href } from "../route";
-import { Timeline } from "../components/Timeline";
-import { Ranking, Section, Stats } from "../components/ui";
+import { UnitBars } from "../components/UnitBars";
+import { Section } from "../components/ui";
+import { TimeTree } from "../components/TimeTree";
+import { buildTree } from "../data/flame";
+import { useMemo } from "react";
 
 export function Overview({ m }: { m: Model }) {
   const b = m.view.build;
-  const slowest = [...m.units].sort((x, y) => m.wall(y) - m.wall(x));
-  const longest = slowest[0];
+  const longest = [...m.units].sort((x, y) => m.wall(y) - m.wall(x))[0];
+  const tree = useMemo(() => buildTree(m), [m]);
+  const walls = useMemo(() => new Map(m.units.map((u) => [u, m.wall(u)])), [m]);
   return (
     <div className="page">
-      <Stats
-        items={[
-          { label: "Build", value: dur(b.wall_ns), note: `${b.compiler_runs} compiler runs`, title: "Wall time of the build command" },
-          {
-            label: "Compile time",
-            value: dur(b.compiler_wall_ns),
-            note: "summed over compiler runs",
-            title: "Wall time of all compiler processes, summed",
-          },
-          {
-            label: "Parallelism",
-            value: b.average_parallelism.toFixed(1),
-            note: `compilers at once on average, ${b.cpus} CPUs`,
-            title: "Average number of compilers running while any was running",
-          },
-          {
-            label: "Repeated optimization",
-            value: dur(m.repeatedTotal),
-            note: `${pct(m.repeatedTotal, b.compiler_wall_ns)} of compile time`,
-            title: "Time optimizing functions that another unit also optimizes",
-          },
-        ]}
-      />
-
       <Section
-        title="Timeline"
+        title="Build"
+        aside={<span className="head-value" title="Wall time of the build command">{dur(b.wall_ns)}</span>}
         note={
           longest !== undefined && (
             <>
-              Each bar is one compiler run. The longest,{" "}
+              Wall time of the build command. Each bar is one of its {b.compiler_runs} compiler runs, on {b.cpus} CPUs. The longest,{" "}
               <a href={href.unit(longest)} className="mono">{basename(m.unitName(longest))}</a>, took {dur(m.wall(longest))} (
               {pct(m.wall(longest), b.wall_ns)} of the build).
             </>
           )
         }
       >
-        <Timeline m={m} />
+        <UnitBars m={m} values={walls} label="build" total={b.wall_ns} measure="wall" partition={false} />
       </Section>
 
-      <div className="columns">
-        <Section title="Slowest units" note="Wall time of the compiler run">
-          <Ranking
-            items={slowest.slice(0, 5).map((u) => ({ href: href.unit(u), label: m.unitName(u), value: m.wall(u) }))}
-            more={{ href: href.units, label: `All ${m.nUnits} units` }}
-          />
-        </Section>
-        <Section title="Functions and templates" note="Optimization time, summed over units">
-          <Ranking
-            items={m.groups.slice(0, 5).map((g) => ({ href: href.group(g.group), label: abbreviate(m.str(g.group), 60), value: g.total }))}
-            more={{ href: href.functions, label: `All ${m.groups.length} functions and templates` }}
-          />
-        </Section>
-        <Section title="Headers" note="Preprocessing time, summed over the units including them">
-          <Ranking
-            items={m.headers.slice(0, 5).map((h) => ({ href: href.header(h.file), label: m.str(h.file), value: h.preprocess }))}
-            more={{ href: href.headers, label: `All ${m.headers.length} headers` }}
-          />
-        </Section>
-      </div>
+      <Section
+        title="Compile time"
+        aside={<span className="head-value" title="Wall time of all compiler runs, summed">{dur(b.compiler_wall_ns)}</span>}
+        note="Wall time of the compiler runs, summed, and what it went to. The same header or function in several units adds up."
+      >
+        <TimeTree m={m} root={tree} />
+      </Section>
 
       {(b.ccache || b.unmeasured.length > 0) && (
         <div className="notes">

@@ -2,14 +2,17 @@
 //
 // One unit, one function or template, one header.
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { rowsOf, type FnEntry, type GroupEntry, type Model, type PerUnit } from "../data/model";
 import { abbreviate, basename, bytes, dur, pct, size } from "../format";
 import { href } from "../route";
 import { Table } from "../components/Table";
 import { Timeline } from "../components/Timeline";
-import { PageHead, Phases, Section, Stats } from "../components/ui";
-import { GroupName, UnitName } from "./Lists";
+import { PageHead, Section } from "../components/ui";
+import { UnitBars } from "../components/UnitBars";
+import { TimeTree } from "../components/TimeTree";
+import { unitTree } from "../data/flame";
+import { GroupName } from "./Lists";
 
 function NotFound() {
   return (
@@ -22,74 +25,40 @@ function NotFound() {
   );
 }
 
-/** The units something accounts time in: where they ran, and how much. */
-function UnitsInvolved({ m, units, label, title }: { m: Model; units: PerUnit; label: string; title: string }) {
-  const rows = useMemo(() => [...units.entries()], [units]);
-  return (
-    <>
-      <Timeline m={m} highlight={{ units, label }} lane={8} />
-      <Table<[number, number]>
-        rows={rows}
-        rowKey={(e) => e[0]}
-        href={(e) => href.unit(e[0])}
-        noun="units"
-        sort="v"
-        limit={10}
-        search={(e) => m.unitName(e[0])}
-        columns={[
-          { id: "name", label: "Unit", value: (e) => m.unitName(e[0]), render: (e) => <UnitName m={m} u={e[0]} /> },
-          { id: "v", label: label[0].toUpperCase() + label.slice(1), num: true, width: "130px", title, value: (e) => e[1], render: (e) => dur(e[1]) },
-          { id: "wall", label: "Of unit's wall", num: true, width: "120px", value: (e) => e[1] / Math.max(m.wall(e[0]), 1), render: (e) => pct(e[1], m.wall(e[0])) },
-        ]}
-      />
-    </>
-  );
-}
-
 export function UnitPage({ m, u }: { m: Model; u: number }) {
   if (!(u < m.nUnits)) return <NotFound />;
   const V = m.view;
   const U = V.units;
   const wall = m.wall(u);
-  const F = V.functions;
-  const fnRows = rowsOf(m.fnRows, u);
   const self = new Map([[u, wall]]);
   return (
     <div className="page">
       <PageHead crumbs={[{ label: "Units", href: href.units }]} kind="unit" title={m.unitName(u)} mono />
       {U.errors[u] && <p className="err">The compiler reported errors.</p>}
-      <Stats
-        items={[
-          { label: "Wall", value: dur(wall), note: `${pct(wall, V.build.wall_ns)} of the build's wall time`, title: "From the start to the end of the compiler run" },
-          { label: "Share of build", value: dur(U.share_ns[u]), note: "wall time divided among the compilers running at once" },
-          { label: "CPU", value: dur(U.cpu_ns[u]), note: "user and system" },
-          { label: "Peak memory", value: bytes(U.peak_rss_bytes[u]), note: "RSS" },
-        ]}
-      />
-      <Section title="When it ran" note={<>From {dur(U.start_ns[u])} to {dur(U.end_ns[u])} after the build started.</>}>
+      <Section
+        title="Wall"
+        aside={<span className="head-value" title="From the start to the end of the compiler run">{dur(wall)}</span>}
+        note={
+          <>
+            From {dur(U.start_ns[u])} to {dur(U.end_ns[u])} after the build started; {pct(wall, V.build.wall_ns)} of the build's wall time.
+          </>
+        }
+      >
         <Timeline m={m} highlight={{ units: self, label: "wall" }} lane={8} />
+        <p className="facts-line">
+          <span title="User and system time of the compiler run">
+            CPU <b>{dur(U.cpu_ns[u])}</b>
+          </span>
+          <span title="Peak resident set size of the compiler run">
+            Peak memory <b>{bytes(U.peak_rss_bytes[u])}</b>
+          </span>
+          <span title="The build's wall time, each instant divided among the compilers running then">
+            Share of the build <b>{dur(U.share_ns[u])}</b>
+          </span>
+        </p>
       </Section>
-      <Section title="Phases" note="Share of the unit's wall time">
-        <Phases names={V.phases} values={V.phases.map((_, i) => U.phases[i][u])} total={wall} totalLabel="the unit's wall time" />
-      </Section>
-      <Section title="Functions optimized" note="Optimization time in this unit. Also in: how many units optimize the same function.">
-        <Table<number>
-          rows={fnRows}
-          rowKey={(i) => i}
-          href={(i) => href.fn(F.group[i], F.key[i])}
-          noun="functions"
-          sort="time"
-          limit={10}
-          search={(i) => m.str(F.name[i])}
-          columns={[
-            { id: "name", label: "Function", value: (i) => m.str(F.name[i]), render: (i) => <span className="mono" title={m.str(F.name[i])}>{m.str(F.name[i])}</span> },
-            { id: "time", label: "Optimization", num: true, width: "130px", value: (i) => F.passes_ns[i], render: (i) => dur(F.passes_ns[i]) },
-            { id: "units", label: "Also in", num: true, width: "100px", title: "Units optimizing the same function", value: (i) => m.fnMap.get(F.key[i])!.units.size, render: (i) => { const n = m.fnMap.get(F.key[i])!.units.size; return n > 1 ? `${n} units` : "–"; } },
-          ]}
-        />
-      </Section>
-      <Section title="Includes" note="Preprocessing time of each header, including the headers it includes">
-        <IncludeTree m={m} u={u} />
+      <Section title="Inside this unit" note="Measured time, each part under the one it belongs to: the phases in the order GCC runs them, then headers and functions.">
+        <TimeTree key={u} m={m} root={unitTree(m, u)} />
       </Section>
       <Section title="Compiler command">
         <details>
@@ -98,60 +67,6 @@ export function UnitPage({ m, u }: { m: Model; u: number }) {
         </details>
       </Section>
     </div>
-  );
-}
-
-function IncludeTree({ m, u }: { m: Model; u: number }) {
-  const I = m.view.includes;
-  const nodes = useMemo(() => rowsOf(m.includeRows, u), [m, u]);
-  const children = useMemo(() => {
-    const c = new Map<number, number[]>();
-    nodes.forEach((i, n) => {
-      const list = c.get(I.parent[i]);
-      if (list) list.push(n);
-      else c.set(I.parent[i], [n]);
-    });
-    for (const list of c.values()) list.sort((a, b) => I.preprocess_ns[nodes[b]] - I.preprocess_ns[nodes[a]]);
-    return c;
-  }, [nodes]);
-  if (!nodes.length) return <p className="note">No include data.</p>;
-  return (
-    <ul className="tree root">
-      {(children.get(-1) ?? []).map((n) => (
-        <TreeNode key={n} n={n} nodes={nodes} children={children} m={m} />
-      ))}
-    </ul>
-  );
-}
-
-function TreeNode({ n, nodes, children, m }: { n: number; nodes: number[]; children: Map<number, number[]>; m: Model }) {
-  const I = m.view.includes;
-  const i = nodes[n];
-  const kids = children.get(n) ?? [];
-  const [open, setOpen] = useState(false);
-  const file = I.file[i];
-  return (
-    <li>
-      <div className="tree-row">
-        <button className={"twisty" + (kids.length ? "" : " leaf")} onClick={() => setOpen(!open)} disabled={!kids.length} aria-label={open ? "Collapse" : "Expand"}>
-          {kids.length ? (open ? "▾" : "▸") : ""}
-        </button>
-        <span className="tree-ns">{dur(I.preprocess_ns[i])}</span>
-        {m.headerMap.has(file) ? (
-          <a className="mono" href={href.header(file)}>{m.str(file)}</a>
-        ) : (
-          <span className="mono">{m.str(file)}</span>
-        )}
-        {kids.length > 0 && <span className="muted small">{kids.length} included</span>}
-      </div>
-      {open && (
-        <ul className="tree">
-          {kids.map((k) => (
-            <TreeNode key={k} n={k} nodes={nodes} children={children} m={m} />
-          ))}
-        </ul>
-      )}
-    </li>
   );
 }
 
@@ -174,25 +89,27 @@ export function GroupPage({ m, g }: { m: Model; g: number }) {
         Defined in <DefinedIn m={m} file={grp.file} line={single?.line} />
         {grp.isTemplate && <>. Template arguments are collapsed: its {grp.keys.length} instances are grouped.</>}
       </p>
-      <OptimizationStats m={m} total={grp.total} repeated={grp.repeated} units={grp.units.size} instances={grp.isTemplate || grp.keys.length > 1 ? grp.keys.length : undefined} />
-      <Section title="Units optimizing it" note="Highlighted on the build's timeline; time spent optimizing it in each">
-        <UnitsInvolved m={m} units={grp.units} label="optimization" title="Optimization time in the unit" />
-      </Section>
+      <Optimization m={m} total={grp.total} repeated={grp.repeated} units={grp.units} />
       {!single && <Instances m={m} grp={grp} />}
     </div>
   );
 }
 
-function OptimizationStats({ m, total, repeated, units, instances }: { m: Model; total: number; repeated: number; units: number; instances?: number }) {
+/** Optimization time of a function or template: its total, and each unit's part on the build's timeline. */
+function Optimization({ m, total, repeated, units }: { m: Model; total: number; repeated: number; units: PerUnit }) {
   return (
-    <Stats
-      items={[
-        { label: "Optimization", value: dur(total), note: `summed over units, ${pct(total, m.view.build.compiler_wall_ns)} of compile time` },
-        { label: "Repeated", value: repeated ? dur(repeated) : "–", note: repeated ? `${pct(repeated, total)} of it, beyond optimizing each function once` : "optimized in one unit only", title: "Time beyond optimizing each function once" },
-        { label: "Units", value: String(units), note: `of ${m.nUnits}` },
-        ...(instances !== undefined ? [{ label: "Instances", value: String(instances), note: "distinct functions" }] : []),
-      ]}
-    />
+    <Section
+      title="Optimization"
+      aside={<span className="head-value" title="Optimization pass time, summed over units">{dur(total)}</span>}
+      note={
+        <>
+          Summed over the {units.size} of {m.nUnits} units optimizing it; {pct(total, m.view.build.compiler_wall_ns)} of compile time.{" "}
+          {repeated ? <>{dur(repeated)} of it is beyond optimizing each function once.</> : <>Optimized in one unit only.</>}
+        </>
+      }
+    >
+      <UnitBars m={m} values={units} label="all units" total={total} measure="optimization" partition lane={8} />
+    </Section>
   );
 }
 
@@ -258,10 +175,7 @@ export function FunctionPage({ m, g, k }: { m: Model; g: number; k: number }) {
       <p className="lead">
         Defined at <DefinedIn m={m} file={f.file} line={f.line} />
       </p>
-      <OptimizationStats m={m} total={f.total} repeated={f.repeated} units={f.units.size} />
-      <Section title="Units optimizing it" note="Highlighted on the build's timeline; time spent optimizing it in each">
-        <UnitsInvolved m={m} units={f.units} label="optimization" title="Optimization time in the unit" />
-      </Section>
+      <Optimization m={m} total={f.total} repeated={f.repeated} units={f.units} />
     </div>
   );
 }
@@ -289,16 +203,23 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
   return (
     <div className="page">
       <PageHead crumbs={[{ label: "Headers", href: href.headers }]} kind="header" title={m.str(file)} mono />
-      <Stats
-        items={[
-          { label: "Preprocessing", value: dur(h.preprocess), note: "including nested headers, summed over units" },
-          { label: "Units including it", value: String(h.units.size), note: `of ${m.nUnits}` },
-          ...(h.cost ? [{ label: "Compiled alone", value: h.cost.standalone_ns != null ? dur(h.cost.standalone_ns) : "–", note: h.cost.error ?? "measured by gnumonic headers" }] : []),
-          { label: "Size", value: h.bytes != null ? size(h.bytes) : "–", note: "the file alone" },
-        ]}
-      />
-      <Section title="Units including it" note="Highlighted on the build's timeline; preprocessing time of this header in each">
-        <UnitsInvolved m={m} units={h.units} label="preprocessing" title="Preprocessing time, including nested headers" />
+      <Section
+        title="Preprocessing"
+        aside={<span className="head-value" title="Preprocessing time, including the headers it includes, summed over units">{dur(h.preprocess)}</span>}
+        note={<>Including the headers it includes, summed over the {h.units.size} of {m.nUnits} units including it.</>}
+      >
+        <UnitBars m={m} values={h.units} label="all units" total={h.preprocess} measure="preprocessing" partition lane={8} />
+        <p className="facts-line">
+          <span title="Size of the file alone">
+            Size <b>{h.bytes != null ? size(h.bytes) : "unknown"}</b>
+          </span>
+          {h.cost && (
+            <span title="Compile time of the header on its own, measured by gnumonic headers">
+              Compiled alone <b>{h.cost.standalone_ns != null ? dur(h.cost.standalone_ns) : "–"}</b>
+              {h.cost.error && <> ({h.cost.error})</>}
+            </span>
+          )}
+        </p>
       </Section>
       <Section title="Included from" note="Files that include it directly">
         <Table<{ f: number; n: number }>

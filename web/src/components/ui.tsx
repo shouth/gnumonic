@@ -3,21 +3,6 @@
 import type { ReactNode } from "react";
 import { dur, pct } from "../format";
 
-/** A row of key numbers; each says what it measures. */
-export function Stats({ items }: { items: { label: string; value: ReactNode; note?: ReactNode; title?: string }[] }) {
-  return (
-    <div className="stats">
-      {items.map((s) => (
-        <div className="stat" key={s.label} title={s.title}>
-          <div className="stat-label">{s.label}</div>
-          <div className="stat-value">{s.value}</div>
-          {s.note && <div className="stat-note">{s.note}</div>}
-        </div>
-      ))}
-    </div>
-  );
-}
-
 export function Section({ title, note, children, aside }: { title: string; note?: ReactNode; children: ReactNode; aside?: ReactNode }) {
   return (
     <section className="section">
@@ -46,30 +31,6 @@ export function PageHead({ crumbs, title, kind, mono }: { crumbs?: { label: stri
         </nav>
       )}
       <h1 className={mono ? "mono" : ""}>{title}</h1>
-    </div>
-  );
-}
-
-/** The top items of a list, with bars relative to the first. */
-export function Ranking({ items, more }: { items: { href: string; label: string; value: number; note?: string }[]; more?: { href: string; label: string } }) {
-  const max = Math.max(1, ...items.map((i) => i.value));
-  return (
-    <div className="ranking">
-      {items.map((it) => (
-        <a key={it.href} href={it.href} className="rank-row">
-          <span className="rank-label mono" title={it.label}>{it.label}</span>
-          <span className="rank-bar">
-            <span style={{ width: `${(it.value * 100) / max}%` }} />
-          </span>
-          <span className="rank-value">{dur(it.value)}</span>
-          {it.note !== undefined && <span className="rank-note muted">{it.note}</span>}
-        </a>
-      ))}
-      {more && (
-        <a className="rank-more" href={more.href}>
-          {more.label} →
-        </a>
-      )}
     </div>
   );
 }
