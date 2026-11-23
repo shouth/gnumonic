@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::invocation::{
     Diagnostics, FunctionRow, FunctionTable, GcStats, GccInfo, IncludedFile, Includes, Invocation,
-    MemoryInfo, PassStat, PhaseMarks, ProcessInfo, RawTimevars, Status, TimeInfo, Timevar,
+    MemoryInfo, Own, PassStat, PhaseMarks, ProcessInfo, RawTimevars, Status, TimeInfo, Timevar,
     UnitInfo,
 };
 
@@ -65,6 +65,9 @@ struct UnitRow {
     time: TimeInfo,
     memory: MemoryInfo,
     gc: GcStats,
+    /// Absent in stores written before it was recorded.
+    #[serde(default)]
+    own: Own,
     phase_marks: PhaseMarks,
     status: Status,
     diagnostics: Diagnostics,
@@ -218,6 +221,7 @@ pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Resu
             time: r.time.clone(),
             memory: r.memory.clone(),
             gc: r.gc.clone(),
+            own: r.own.clone(),
             phase_marks: r.phase_marks.clone(),
             status: r.status.clone(),
             diagnostics: r.diagnostics.clone(),
@@ -388,6 +392,7 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
             time: u.time.clone(),
             memory: u.memory.clone(),
             gc: u.gc.clone(),
+            own: u.own.clone(),
             phase_marks: u.phase_marks.clone(),
             timevars: u.has_timevars.then(|| RawTimevars::Normalized(Vec::new())),
             passes: Vec::new(),
@@ -584,6 +589,7 @@ mod tests {
             "time": {"start_ns": 10, "end_ns": 90, "user_ns": 5, "sys_ns": 1},
             "memory": {"peak_rss_bytes": 1024},
             "gc": {"count": 2, "wall_ns": 3, "events": [[30, 1], [60, 2]]},
+            "own": {"phases": [0, 2, 0, 0, 0, 1, 0, 0], "hooks": [["pass_end", 3, 1]]},
             "phase_marks": {"start_unit": 20, "first_pass": 50},
             "timevars": {"format": "gcc-json", "data": {"timevars": [
                 {"name": "phase parsing", "elapsed": {"wall": 0.5, "ggc_mem": 10},
@@ -642,5 +648,6 @@ mod tests {
         assert_eq!(named(ib), [Some("/p/a.h".to_owned()), None]);
         assert_eq!(b.passes[0].self_ns, 8);
         assert_eq!(b.gc.events, a.gc.events);
+        assert_eq!(b.own, a.own);
     }
 }

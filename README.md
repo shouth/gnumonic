@@ -27,7 +27,7 @@ an include saves: what a header contains can depend on what comes before it, and
 the costs of headers overlap.
 `gnumonic export --out DIR` writes the data as CSV tables (units, functions,
 the time of each pass on each function, includes and every #include directive,
-passes, garbage collections, timevars) for DuckDB, pandas or SQLite.
+passes, garbage collections, gnumonic's own time, timevars) for DuckDB, pandas or SQLite.
 
 `gnumonic report --html [FILE]` writes a single self-contained HTML file
 (default: `report.html` in the session directory) to explore the same data: a

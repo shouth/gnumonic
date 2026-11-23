@@ -241,6 +241,15 @@ fn check_capture(cxx: &Path) {
         let vector: Vec<_> = inc.directives.iter().filter(|d| d.2 == "vector").collect();
         assert!(vector.iter().any(|d| d.5 >= 0), "{}", cxx.display());
 
+        // gnumonic's own time, by phase and by what for, is the same time.
+        let by_phase: u64 = r.own.phases.iter().sum();
+        let by_hook: u64 = r.own.hooks.iter().map(|h| h.2).sum();
+        assert_eq!(by_phase, by_hook, "{}", cxx.display());
+        assert!(by_hook > 0, "{}", cxx.display());
+        for ((phase, own), (_, all)) in r.own_by_phase().iter().zip(r.phases()) {
+            assert!(*own <= all, "{}: {phase:?}", cxx.display());
+        }
+
         // Every collection is listed; what passes got of it is part of it.
         let events: u64 = r.gc.events.iter().map(|&(_, ns)| ns).sum();
         assert_eq!(events, r.gc.wall_ns, "{}", cxx.display());
@@ -347,6 +356,7 @@ fn check_capture(cxx: &Path) {
         "passes.csv",
         "timevars.csv",
         "gc_events.csv",
+        "plugin_time.csv",
     ] {
         assert!(dir.join("csv").join(table).is_file(), "{table}");
     }

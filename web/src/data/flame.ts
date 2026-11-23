@@ -46,24 +46,24 @@ function withRest(n: FlameNode, what: string, title?: string): FlameNode {
 
 const byValue = (a: FlameNode, b: FlameNode) => b.value - a.value;
 
-/** Garbage collection that started in the given phases, in some units (all when null). */
-function gcIn(m: Model, units: number[] | null, phases: string[]): number {
-  const G = m.view.units.gc_phases;
-  if (!G) return 0;
+/** The part of a table by phase and unit in the given phases, in some units (all when null). */
+function inPhases(m: Model, table: number[][] | undefined, units: number[] | null, phases: string[]): number {
+  if (!table) return 0;
   let ns = 0;
   for (const p of phases) {
-    const row = G[m.view.phases.indexOf(p)] ?? [];
+    const row = table[m.view.phases.indexOf(p)] ?? [];
     for (const u of units ?? m.units) ns += row[u] ?? 0;
   }
   return ns;
 }
 
-/** One block for the garbage collection of a phase: it is no one pass's or function's. */
-function gcNode(ns: number): FlameNode[] {
-  if (ns <= 0) return [];
-  const n = node("garbage collection", "gc", ns);
-  n.title = "GCC's garbage collection while in this phase; it belongs to no pass, function or header";
-  return [n];
+/** Blocks for what is no one pass's, function's or header's in the phases: garbage collection and gnumonic. */
+function apart(m: Model, units: number[] | null, phases: string[]): FlameNode[] {
+  const gc = node("garbage collection", "gc", inPhases(m, m.view.units.gc_phases, units, phases));
+  gc.title = "GCC's garbage collection while in this phase; it belongs to no pass, function or header";
+  const own = node("gnumonic", "gc", inPhases(m, m.view.units.own_phases, units, phases));
+  own.title = "gnumonic's own work while measuring; it is in no other block. What it slows down otherwise is not known";
+  return [gc, own].filter((n) => n.value > 0);
 }
 
 function withUnits(n: FlameNode, units: Map<number, number> | Set<number> | null | undefined): FlameNode {
@@ -186,7 +186,7 @@ function optimization(m: Model, value: number, units: number[] | null): FlameNod
   const children = optimized(m, rows, units);
   const whole = wholeUnitPasses(m, units && units.length === 1 ? units[0] : null);
   if (whole) children.push(whole);
-  children.push(...gcNode(gcIn(m, units, BACKEND)));
+  children.push(...apart(m, units, BACKEND));
   return withRest(node("optimization and code generation", "phase", value, "backend", children), whole ? "outside any pass" : "not attributed to functions", whole ? "Time in these phases that no pass accounts for" : undefined);
 }
 
@@ -267,9 +267,9 @@ function frontEnd(m: Model, units: number[], value: number, timeOrder: boolean, 
     pre.title = "Reading the included files: preprocessing and lexing (in C, also parsing them)";
     front.children = [...(pre.value > 0 ? [pre] : []), ...inBodies];
   }
-  front.children.push(...gcNode(gcIn(m, units, ["frontend"])));
+  front.children.push(...apart(m, units, ["frontend"]));
   return inBodies.length > 0
-    ? withRest(front, "everything else (not measured separately)", "What is left of the front end: declarations, classes, variables, what comes before and after a function body, and gnumonic's own work")
+    ? withRest(front, "everything else (not measured separately)", "What is left of the front end: declarations, classes, variables, and what comes before and after a function body" + (m.view.units.own_phases ? "" : ", and gnumonic's own work"))
     : withRest(front, "parsing and template instantiation (not measured per header)");
 }
 

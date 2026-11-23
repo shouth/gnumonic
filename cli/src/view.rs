@@ -97,6 +97,10 @@ struct UnitColumns {
     phases: Vec<Vec<u64>>,
     /// gc_phases[p][u]: garbage collection that started in phase p.
     gc_phases: Vec<Vec<u64>>,
+    /// own_phases[p][u]: the plugin's own time in phase p.
+    own_phases: Vec<Vec<u64>>,
+    /// Writing the plugin's record, after the unit's end.
+    write_ns: Vec<u64>,
 }
 
 /// Functions with optimization time.
@@ -191,6 +195,7 @@ pub fn build<'a>(
     let mut units = UnitColumns {
         phases: vec![Vec::new(); Phase::ALL.len()],
         gc_phases: vec![Vec::new(); Phase::ALL.len()],
+        own_phases: vec![Vec::new(); Phase::ALL.len()],
         ..Default::default()
     };
     let mut by_index: Vec<Option<&crate::summary::UnitStats>> = vec![None; records.len()];
@@ -228,6 +233,10 @@ pub fn build<'a>(
         for (p, (_, ns)) in r.gc_by_phase().into_iter().enumerate() {
             units.gc_phases[p].push(ns);
         }
+        for (p, (_, ns)) in r.own_by_phase().into_iter().enumerate() {
+            units.own_phases[p].push(ns);
+        }
+        units.write_ns.push(r.diagnostics.finish_ns);
     }
 
     let mut functions = FunctionColumns::default();

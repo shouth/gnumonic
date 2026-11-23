@@ -81,6 +81,10 @@ export interface Units {
   phases: number[][];
   /** gc_phases[p][u]: garbage collection that started in phase p; absent in older reports. */
   gc_phases?: number[][];
+  /** own_phases[p][u]: gnumonic's own time in phase p; absent in older reports. */
+  own_phases?: number[][];
+  /** Writing gnumonic's record, after the unit's end; absent in older reports. */
+  write_ns?: number[];
 }
 
 export interface Functions {

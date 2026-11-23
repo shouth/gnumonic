@@ -18,6 +18,8 @@
 //   - garbage collection: every collection's start and duration, and per pass
 //     instance the time collected while it was the innermost pass; it is
 //     excluded from pass and function times (GCC collects between passes)
+//   - the plugin's own time, by the phase it was spent in and what it was for;
+//     it is excluded from pass, function and include times
 //   - timestamps of compilation milestones, from which the CLI derives a
 //     coarse phase breakdown that is available with every GCC version
 //
@@ -168,8 +170,7 @@ struct Body
   // A constructor or destructor variant GCC made from another one.
   bool clone;
   std::uint64_t inclusive_ns;
-  // Without the bodies processed while this one was, garbage collection and
-  // the plugin's own work.
+  // Without the bodies processed while this one was, and garbage collection.
   std::uint64_t self_ns;
 };
 
@@ -208,8 +209,6 @@ struct BodyFrame
 {
   unsigned uid;
   BodyKind kind;
-  // When the plugin saw the body, and when its own work at that was done.
-  std::uint64_t enter;
   std::uint64_t start;
   // What is not this body's own time.
   std::uint64_t children_ns;
@@ -256,6 +255,101 @@ void set_once(std::uint64_t &mark, std::uint64_t t)
   }
 }
 std::uint64_t stale_pass_frames;
+
+// ---------------------------------------------------------------------------
+// The plugin's own time
+//
+// The time of passes, function bodies and includes is taken from a clock that
+// stands still while the plugin works, so that none of it is in them. What the
+// plugin makes the compiler do (looking up a name can instantiate a template)
+// is its own time too. Not in it: loading the plugin, running the marker
+// passes, and effects on caches and the like.
+
+enum class Hook
+{
+  PassStart,
+  PassEnd,
+  BodyStart,
+  BodyEnd,
+  ParseStart,
+  Include,
+  FileChange,
+  DirectiveFiles
+};
+const char *const kHooks[] = { "pass_start", "pass_end", "body_start", "body_end", "parse_start", "include",
+  "file_change", "directive_files" };
+constexpr std::size_t kHookCount = sizeof kHooks / sizeof *kHooks;
+
+struct HookStat
+{
+  std::uint64_t count = 0;
+  std::uint64_t ns = 0;
+};
+HookStat hook_stats[kHookCount];
+// By phase, as the CLI derives them from the milestones; what comes after the
+// last function counts as compiling functions.
+constexpr std::size_t kPhaseCount = 8;
+std::uint64_t own_phase_ns[kPhaseCount];
+std::uint64_t own_ns;
+// Garbage collection while the plugin works; it is listed with the others.
+std::uint64_t own_gc_ns;
+int own_depth;
+std::uint64_t own_start;
+
+std::size_t current_phase()
+{
+  if (marks.finish_unit) {
+    return 7;
+  }
+  if (marks.first_all_passes) {
+    return 5;
+  }
+  if (marks.ipa_end) {
+    return 4;
+  }
+  if (marks.ipa_start) {
+    return 3;
+  }
+  if (marks.first_pass) {
+    return 2;
+  }
+  return marks.start_unit ? 1 : 0;
+}
+
+// The plugin works while one exists. Nested ones are part of the outer one.
+class OwnTime
+{
+public:
+  explicit OwnTime(Hook hook)
+    : m_hook(hook)
+  {
+    if (own_depth++ == 0) {
+      own_start = now_ns();
+    }
+  }
+  OwnTime(const OwnTime &) = delete;
+  OwnTime &operator=(const OwnTime &) = delete;
+  ~OwnTime()
+  {
+    if (--own_depth > 0) {
+      return;
+    }
+    std::uint64_t ns = now_ns() - own_start - own_gc_ns;
+    own_gc_ns = 0;
+    HookStat &stat = hook_stats[static_cast<std::size_t>(m_hook)];
+    ++stat.count;
+    stat.ns += ns;
+    own_phase_ns[current_phase()] += ns;
+    own_ns += ns;
+  }
+  // When the plugin started to work.
+  std::uint64_t started() const { return own_start; }
+  // The same on the clock without the plugin's work.
+  std::uint64_t compiler_time() const { return own_start - own_ns; }
+
+private:
+  Hook m_hook;
+};
 
 // ---------------------------------------------------------------------------
 // Marker passes
@@ -480,11 +574,14 @@ void (*previous_include)(cpp_reader *, location_t, const unsigned char *, const 
 void on_include(cpp_reader *reader, location_t loc, const unsigned char *directive, const char *name, int angle,
   const cpp_token **comments)
 {
-  int includer = include_stack.empty() ? -1 : include_stack.back();
-  const char *kind = directive ? reinterpret_cast<const char *>(directive) : "";
-  pending_directive = static_cast<long>(include_directives.size());
-  include_directives.push_back(
-    IncludeDirective { includer, kind, name ? name : "", angle != 0, expand_location(loc).line, -1, -1 });
+  {
+    OwnTime own(Hook::Include);
+    int includer = include_stack.empty() ? -1 : include_stack.back();
+    const char *kind = directive ? reinterpret_cast<const char *>(directive) : "";
+    pending_directive = static_cast<long>(include_directives.size());
+    include_directives.push_back(
+      IncludeDirective { includer, kind, name ? name : "", angle != 0, expand_location(loc).line, -1, -1 });
+  }
   if (previous_include) {
     previous_include(reader, loc, directive, name, angle, comments);
   }
@@ -492,7 +589,8 @@ void on_include(cpp_reader *reader, location_t loc, const unsigned char *directi
 
 void on_file_change(cpp_reader *reader, const line_map_ordinary *map)
 {
-  if (map) {
+  if (map && (map->reason == LC_ENTER || map->reason == LC_LEAVE)) {
+    OwnTime own(Hook::FileChange);
     if (map->reason == LC_ENTER) {
       std::size_t file = include_file(ORDINARY_MAP_FILE_NAME(map));
       int parent = include_stack.empty() ? -1 : include_stack.back();
@@ -502,10 +600,10 @@ void on_file_change(cpp_reader *reader, const line_map_ordinary *map)
       }
       pending_directive = -1;
       include_stack.push_back(static_cast<int>(include_nodes.size()));
-      include_nodes.push_back(IncludeNode { file, parent, now_ns(), 0 });
+      include_nodes.push_back(IncludeNode { file, parent, own.compiler_time(), 0 });
     } else if (map->reason == LC_LEAVE && !include_stack.empty()) {
       pending_directive = -1;
-      include_nodes[include_stack.back()].leave = now_ns();
+      include_nodes[include_stack.back()].leave = own.compiler_time();
       include_stack.pop_back();
     }
   }
@@ -707,9 +805,10 @@ void drop_stale_frames(function *fn, std::uint64_t t)
 
 void on_pass_execution(void *gcc_data, void *)
 {
+  OwnTime own(Hook::PassStart);
   auto *pass = static_cast<opt_pass *>(gcc_data);
-  std::uint64_t t = now_ns();
-  set_once(marks.first_pass, t);
+  std::uint64_t t = own.compiler_time();
+  set_once(marks.first_pass, own.started());
   drop_stale_frames(cfun, t);
   pass_stack.push_back(Frame { pass, pass_stat_index(pass), cfun, t, 0 });
 }
@@ -720,13 +819,14 @@ void on_override_gate(void *, void *)
   if (!target) {
     return;
   }
+  OwnTime own(Hook::PassEnd);
   // The pass before this marker may not have run (gate false or skipped), in
   // which case nothing was pushed and the top frame belongs to an outer pass.
   if (pass_stack.empty() || std::strcmp(pass_stack.back().pass->name, target) != 0) {
     ++markers_without_pass;
     return;
   }
-  close_frame(now_ns());
+  close_frame(own.compiler_time());
 }
 
 // ---------------------------------------------------------------------------
@@ -782,7 +882,7 @@ void on_set_current_function(tree decl)
   if (!decl || TREE_CODE(decl) != FUNCTION_DECL || marks.first_pass) {
     return;
   }
-  std::uint64_t enter = now_ns();
+  OwnTime own(Hook::BodyStart);
   unsigned uid = DECL_UID(decl);
   if (finished_bodies.count(uid)) {
     return;
@@ -792,12 +892,12 @@ void on_set_current_function(tree decl)
       return;
     }
   }
-  body_stack.push_back(BodyFrame { uid, classify_body(decl), enter, 0, 0 });
-  body_stack.back().start = now_ns();
+  body_stack.push_back(BodyFrame { uid, classify_body(decl), own.compiler_time(), 0 });
 }
 
 void on_start_parse_function(void *gcc_data, void *)
 {
+  OwnTime own(Hook::ParseStart);
   tree decl = static_cast<tree>(gcc_data);
   // The C++ front end reports error_mark_node for invalid declarators.
   if (decl && TREE_CODE(decl) == FUNCTION_DECL) {
@@ -807,8 +907,9 @@ void on_start_parse_function(void *gcc_data, void *)
 
 void on_finish_parse_function(void *gcc_data, void *)
 {
+  OwnTime own(Hook::BodyEnd);
   tree decl = static_cast<tree>(gcc_data);
-  std::uint64_t t = now_ns();
+  std::uint64_t t = own.compiler_time();
   if (!previous_set_current_function || !decl || TREE_CODE(decl) != FUNCTION_DECL) {
     return;
   }
@@ -825,7 +926,7 @@ void on_finish_parse_function(void *gcc_data, void *)
   if (body_stack.size() > i + 1) {
     // Bodies that started in this one and never ended. When they were left is
     // not known, so their time is nobody's.
-    std::uint64_t lost = t - body_stack[i + 1].enter;
+    std::uint64_t lost = t - body_stack[i + 1].start;
     bodies_dropped += body_stack.size() - (i + 1);
     bodies_dropped_ns += lost;
     body_stack[i].children_ns += lost;
@@ -837,16 +938,14 @@ void on_finish_parse_function(void *gcc_data, void *)
   body.inclusive_ns = t - body_stack[i].start;
   body.self_ns = body.inclusive_ns - std::min(body.inclusive_ns, body_stack[i].children_ns);
   finished_bodies.insert(uid);
-  // Looking up the name can make the front end process another body, so the
-  // frame stays until it is done: that body is then a child of this one, whose
-  // times are settled, and not also of the enclosing one.
+  // Looking up the name can make the front end process another body, which
+  // takes none of the compiler's time.
   FunctionStat &stat = function_stat(decl);
   stat.has_body = true;
   stat.body = body;
-  std::uint64_t enter = body_stack[i].enter;
   body_stack.resize(i);
   if (!body_stack.empty()) {
-    body_stack.back().children_ns += now_ns() - enter;
+    body_stack.back().children_ns += body.inclusive_ns;
   }
 }
 
@@ -881,6 +980,9 @@ void on_ggc_end(void *, void *)
   gc_start = 0;
   gc_ns += dt;
   ++gc_count;
+  if (own_depth > 0) {
+    own_gc_ns += dt;
+  }
   if (!pass_stack.empty()) {
     pass_stack.back().children_ns += dt;
     pass_stats[pass_stack.back().stat].gc_ns += dt;
@@ -906,6 +1008,7 @@ void on_all_passes_end(void *, void *) { marks.last_all_passes_end = now_ns(); }
 void on_finish_unit(void *, void *)
 {
   marks.finish_unit = now_ns();
+  OwnTime own(Hook::DirectiveFiles);
   find_directive_files();
 }
 
@@ -1200,7 +1303,7 @@ void on_finish(void *, void *)
 {
   std::uint64_t finish_start = now_ns();
   while (!pass_stack.empty()) {
-    close_frame(finish_start);
+    close_frame(finish_start - own_ns);
     ++stale_pass_frames;
   }
 
@@ -1268,6 +1371,20 @@ void on_finish(void *, void *)
   write_mark(w, "first_all_passes", marks.first_all_passes);
   write_mark(w, "last_all_passes_end", marks.last_all_passes_end);
   write_mark(w, "finish_unit", marks.finish_unit);
+  w.end_object();
+
+  w.key("own").begin_object();
+  w.key("phases").begin_array();
+  for (std::uint64_t ns : own_phase_ns) {
+    w.value(ns);
+  }
+  w.end_array();
+  // [what for, times, ns]
+  w.key("hooks").begin_array();
+  for (std::size_t i = 0; i < kHookCount; ++i) {
+    w.begin_array().value(kHooks[i]).value(hook_stats[i].count).value(hook_stats[i].ns).end_array();
+  }
+  w.end_array();
   w.end_object();
 
   write_timevars(w);

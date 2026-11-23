@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 pub const SCHEMA: &str = "gnumonic.invocation/1";
 
@@ -21,6 +21,9 @@ pub struct Invocation {
     pub memory: MemoryInfo,
     #[serde(default)]
     pub gc: GcStats,
+    /// The plugin's own time; empty in records without it.
+    #[serde(default)]
+    pub own: Own,
     #[serde(default)]
     pub phase_marks: PhaseMarks,
     pub timevars: Option<RawTimevars>,
@@ -434,6 +437,16 @@ impl Includes {
 /// entered or -1 when it read nothing).
 pub type IncludeDirective = (i64, String, String, u8, i64, i64);
 
+/// The plugin's own time. It is in no pass's, function body's or include's
+/// time, but in the phases'. Only what it does itself, not its side effects.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Own {
+    /// By phase (as Phase::ALL).
+    pub phases: Vec<u64>,
+    /// (what for, times, ns)
+    pub hooks: Vec<(String, u64, u64)>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct IncludedFile {
     pub path: String,
@@ -558,6 +571,16 @@ impl Invocation {
             out[i].1 += ns;
         }
         out
+    }
+
+    /// The plugin's own time by phase; zero everywhere for records without it.
+    pub fn own_by_phase(&self) -> Vec<(Phase, u64)> {
+        let ns = |i: usize| self.own.phases.get(i).copied().unwrap_or(0);
+        Phase::ALL
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| (p, ns(i)))
+            .collect()
     }
 
     /// Start of each phase, then the end of the last.

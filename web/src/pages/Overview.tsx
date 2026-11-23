@@ -17,6 +17,9 @@ export function Overview({ m }: { m: Model }) {
   const b = m.view.build;
   const longest = [...m.units].sort((x, y) => m.wall(y) - m.wall(x))[0];
   const tree = useMemo(() => buildTree(m), [m]);
+  const sum = (xs: number[] | undefined) => (xs ?? []).reduce((a, x) => a + x, 0);
+  const own = sum((m.view.units.own_phases ?? []).map(sum));
+  const write = sum(m.view.units.write_ns);
   const walls = useMemo(() => new Map(m.units.map((u) => [u, m.wall(u)])), [m]);
   return (
     <div className="page">
@@ -39,7 +42,17 @@ export function Overview({ m }: { m: Model }) {
       <Section
         title="Compile time"
         aside={<span className="head-value" title="Wall time of all compiler runs, summed">{dur(b.compiler_wall_ns)}</span>}
-        note="Wall time of the compiler runs, summed, and what it went to. The same header or function in several units adds up."
+        note={
+          <>
+            Wall time of the compiler runs, summed, and what it went to. The same header or function in several units adds up.
+            {own > 0 && (
+              <>
+                {" "}
+                It includes {dur(own)} of gnumonic's own work; writing its records after each run took {dur(write)} more.
+              </>
+            )}
+          </>
+        }
       >
         <TimeTree m={m} root={tree} />
       </Section>

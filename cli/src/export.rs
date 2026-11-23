@@ -38,7 +38,7 @@ pub fn run(args: Args) -> Result<()> {
         .with_context(|| format!("cannot create {}", args.out.display()))?;
     write_tables(&args.out, &records)?;
     println!(
-        "wrote units, functions, function_passes, includes, include_directives, passes, gc_events and timevars tables ({} units) to {}",
+        "wrote units, functions, function_passes, includes, include_directives, passes, gc_events, plugin_time and timevars tables ({} units) to {}",
         records.len(),
         args.out.display()
     );
@@ -210,6 +210,23 @@ pub fn write_tables(out: &Path, records: &[Invocation]) -> Result<()> {
         }
     }
     directives.finish()?;
+
+    // gnumonic's own time, by what for; writing the record is after the unit's
+    // end, the rest is within its time.
+    let mut own = Table::create(out, "plugin_time.csv")?;
+    own.row(&["unit", "what", "count", "ns"])?;
+    for (u, r) in records.iter().enumerate() {
+        let write = ("write_record".to_owned(), 1, r.diagnostics.finish_ns);
+        for (what, count, ns) in r.own.hooks.iter().chain([&write]) {
+            own.row(&[
+                u.to_string(),
+                what.clone(),
+                count.to_string(),
+                ns.to_string(),
+            ])?;
+        }
+    }
+    own.finish()?;
 
     let mut passes = Table::create(out, "passes.csv")?;
     passes.row(&[
