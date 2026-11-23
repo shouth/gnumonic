@@ -37,6 +37,9 @@ struct Store {
     strings: Vec<String>,
     units: Vec<UnitRow>,
     functions: FunctionColumns,
+    /// Absent in stores written before it was recorded.
+    #[serde(default)]
+    function_passes: FunctionPassColumns,
     includes: IncludeColumns,
     /// Size of each included file, by path.
     include_bytes: Vec<(Sid, u64)>,
@@ -78,6 +81,15 @@ struct FunctionColumns {
     flags: Vec<u8>,
 }
 
+/// The self time of each pass run on each function: `function` is the row in
+/// `functions`, `pass` the index into that unit's passes (in record order).
+#[derive(Serialize, Deserialize, Default)]
+struct FunctionPassColumns {
+    function: Vec<u32>,
+    pass: Vec<u32>,
+    self_ns: Vec<u64>,
+}
+
 #[derive(Serialize, Deserialize, Default)]
 struct IncludeColumns {
     unit: Vec<u32>,
@@ -93,6 +105,12 @@ struct PassColumns {
     name: Vec<Sid>,
     kind: Vec<Sid>,
     list: Vec<Sid>,
+    /// Enclosing instance (index among the unit's passes); absent in stores
+    /// written before instances were recorded.
+    #[serde(default)]
+    parent: Vec<i64>,
+    #[serde(default)]
+    instance: Vec<i64>,
     count: Vec<u64>,
     inclusive_ns: Vec<u64>,
     self_ns: Vec<u64>,
@@ -138,6 +156,7 @@ pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Resu
         strings: Vec::new(),
         units: Vec::with_capacity(records.len()),
         functions: FunctionColumns::default(),
+        function_passes: FunctionPassColumns::default(),
         includes: IncludeColumns::default(),
         include_bytes: Vec::new(),
         passes: PassColumns::default(),
@@ -171,7 +190,15 @@ pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Resu
         });
 
         let f = &mut store.functions;
-        for (name, asm, file, line, passes, parse, flags) in &r.functions.list {
+        for (i, (name, asm, file, line, passes, parse, flags)) in
+            r.functions.list.iter().enumerate()
+        {
+            let row = f.unit.len() as u32;
+            for &(pass, ns) in r.functions.passes.get(i).map_or(&[][..], Vec::as_slice) {
+                store.function_passes.function.push(row);
+                store.function_passes.pass.push(pass as u32);
+                store.function_passes.self_ns.push(ns);
+            }
             f.unit.push(u);
             f.name.push(strings.id(name));
             f.asm_name.push(strings.opt(asm.as_deref()));
@@ -207,6 +234,8 @@ pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Resu
             p.name.push(strings.id(&pass.name));
             p.kind.push(strings.id(&pass.kind));
             p.list.push(strings.id(&pass.list));
+            p.parent.push(pass.parent);
+            p.instance.push(pass.instance);
             p.count.push(pass.count);
             p.inclusive_ns.push(pass.inclusive_ns);
             p.self_ns.push(pass.self_ns);
@@ -316,6 +345,8 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
     // Functions, rebuilding each unit's file table.
     let f = &store.functions;
     let mut file_index: Vec<HashMap<Sid, i64>> = vec![HashMap::new(); records.len()];
+    // Each row's index in its unit's function list.
+    let mut local = vec![0usize; f.unit.len()];
     for i in 0..f.unit.len() {
         let u = f.unit[i] as usize;
         let Some(r) = records.get_mut(u) else {
@@ -329,6 +360,7 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
                 r.functions.files.len() as i64 - 1
             })
         };
+        local[i] = r.functions.list.len();
         r.functions.list.push((
             s(f.name[i]),
             (f.asm_name[i] >= 0).then(|| s(f.asm_name[i])),
@@ -338,6 +370,23 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
             f.parse_ns[i],
             f.flags[i],
         ));
+    }
+
+    // Pass times of functions, for stores that have them.
+    let fp = &store.function_passes;
+    if !fp.function.is_empty() {
+        for r in &mut records {
+            r.functions.passes = vec![Vec::new(); r.functions.list.len()];
+        }
+        for i in 0..fp.function.len() {
+            let row = fp.function[i] as usize;
+            let Some(r) = f.unit.get(row).and_then(|&u| records.get_mut(u as usize)) else {
+                continue;
+            };
+            if let Some(list) = r.functions.passes.get_mut(local[row]) {
+                list.push((fp.pass[i] as usize, fp.self_ns[i]));
+            }
+        }
     }
 
     // Include trees.
@@ -368,6 +417,8 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
                 name: s(p.name[i]),
                 kind: s(p.kind[i]),
                 list: s(p.list[i]),
+                parent: p.parent.get(i).copied().unwrap_or(-1),
+                instance: p.instance.get(i).copied().unwrap_or(0),
                 count: p.count[i],
                 inclusive_ns: p.inclusive_ns[i],
                 self_ns: p.self_ns[i],
@@ -435,12 +486,13 @@ mod tests {
                  "children": [{"name": "template instantiation", "elapsed": {"wall": 0.25, "ggc_mem": 4}}]},
                 {"name": "TOTAL", "elapsed": {"wall": 1.0, "ggc_mem": 20}}
             ]}},
-            "passes": [{"name": "pre", "type": "gimple", "list": "rest", "count": 3, "inclusive_ns": 9, "self_ns": 8}],
+            "passes": [{"name": "pre", "type": "gimple", "list": "rest", "count": 3, "inclusive_ns": 9, "self_ns": 8},
+                       {"name": "ira", "type": "rtl", "list": "rest", "count": 1, "inclusive_ns": 4, "self_ns": 4}],
             "functions": {"files": ["/p/a.h", "/p/a.cc"], "list": [
                 ["f<int>", "_Z1fIiEvv", 0, 3, 100, 5, 1],
                 ["main", "main", 1, 9, 50, 0, 2],
                 ["anon", null, -1, 0, 0, 7, 0]
-            ]},
+            ], "passes": [[[0, 60], [1, 40]], [[0, 50]], []]},
             "includes": {"files": [{"path": "/p/a.h", "bytes": 42}, {"path": "<built-in>", "bytes": null}],
                          "nodes": [[0, -1, 11], [1, 0, 2]]},
             "status": {"errors": false},
@@ -466,6 +518,10 @@ mod tests {
         let fa: Vec<_> = a.functions.iter().map(|f| format!("{f:?}")).collect();
         let fb: Vec<_> = b.functions.iter().map(|f| format!("{f:?}")).collect();
         assert_eq!(fa, fb);
+        assert_eq!(
+            b.functions.iter().next().unwrap().pass_times,
+            [(0, 60), (1, 40)]
+        );
         let (ia, ib) = (a.includes.as_ref().unwrap(), b.includes.as_ref().unwrap());
         assert_eq!(ib.nodes.len(), ia.nodes.len());
         assert_eq!(ib.files[0].path, "/p/a.h");

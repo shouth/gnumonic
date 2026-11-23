@@ -209,7 +209,8 @@ pub fn build<'a>(
             functions.passes_ns.push(f.passes_ns);
         }
 
-        for p in &r.passes {
+        // By name, as the reports list passes.
+        for p in &r.passes_by_name() {
             passes.unit.push(unit);
             passes.name.push(strings.id(&p.name));
             passes.kind.push(strings.id(&p.kind));

@@ -24,7 +24,8 @@ included headers (`--brief` for the overview, `--json` for the complete
 machine-readable summary). `gnumonic headers` measures what including the
 project's most included headers costs, by compiling each on its own.
 `gnumonic export --out DIR` writes the data as CSV tables (units, functions,
-includes, passes, timevars) for DuckDB, pandas or SQLite.
+the time of each pass on each function, includes, passes, timevars) for
+DuckDB, pandas or SQLite.
 
 `gnumonic report --html [FILE]` writes a single self-contained HTML file
 (default: `report.html` in the session directory) to explore the same data: a

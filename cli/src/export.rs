@@ -9,7 +9,10 @@
 //              group by 1 order by 2 desc limit 10"
 //
 // Rows of different tables are joined on `unit`, the unit's index in
-// units.csv.
+// units.csv. Passes are pass instances (a name can occur at several places in
+// GCC's pipeline), `pass` their index in the unit and `parent` the enclosing
+// instance's; function_passes.csv joins functions.csv on (unit, function) and
+// passes.csv on (unit, pass).
 
 use std::fs;
 use std::io::{BufWriter, Write};
@@ -35,7 +38,7 @@ pub fn run(args: Args) -> Result<()> {
         .with_context(|| format!("cannot create {}", args.out.display()))?;
     write_tables(&args.out, &records)?;
     println!(
-        "wrote units, functions, includes, passes and timevars tables ({} units) to {}",
+        "wrote units, functions, function_passes, includes, passes and timevars tables ({} units) to {}",
         records.len(),
         args.out.display()
     );
@@ -99,6 +102,7 @@ pub fn write_tables(out: &Path, records: &[Invocation]) -> Result<()> {
     let mut functions = Table::create(out, "functions.csv")?;
     functions.row(&[
         "unit",
+        "function",
         "name",
         "mangled_name",
         "file",
@@ -109,10 +113,21 @@ pub fn write_tables(out: &Path, records: &[Invocation]) -> Result<()> {
         "public",
         "declared_inline",
     ])?;
+    let mut function_passes = Table::create(out, "function_passes.csv")?;
+    function_passes.row(&["unit", "function", "pass", "self_ns"])?;
     for (u, r) in records.iter().enumerate() {
-        for f in r.functions.iter() {
+        for (i, f) in r.functions.iter().enumerate() {
+            for &(pass, ns) in f.pass_times {
+                function_passes.row(&[
+                    u.to_string(),
+                    i.to_string(),
+                    pass.to_string(),
+                    ns.to_string(),
+                ])?;
+            }
             functions.row(&[
                 u.to_string(),
+                i.to_string(),
                 f.name.to_owned(),
                 f.asm_name.unwrap_or_default().to_owned(),
                 f.file.unwrap_or_default().to_owned(),
@@ -126,6 +141,7 @@ pub fn write_tables(out: &Path, records: &[Invocation]) -> Result<()> {
         }
     }
     functions.finish()?;
+    function_passes.finish()?;
 
     let mut includes = Table::create(out, "includes.csv")?;
     includes.row(&[
@@ -161,20 +177,26 @@ pub fn write_tables(out: &Path, records: &[Invocation]) -> Result<()> {
     let mut passes = Table::create(out, "passes.csv")?;
     passes.row(&[
         "unit",
+        "pass",
         "name",
         "type",
         "list",
+        "parent",
+        "instance",
         "count",
         "inclusive_ns",
         "self_ns",
     ])?;
     for (u, r) in records.iter().enumerate() {
-        for p in &r.passes {
+        for (i, p) in r.passes.iter().enumerate() {
             passes.row(&[
                 u.to_string(),
+                i.to_string(),
                 p.name.clone(),
                 p.kind.clone(),
                 p.list.clone(),
+                p.parent.to_string(),
+                p.instance.to_string(),
                 p.count.to_string(),
                 p.inclusive_ns.to_string(),
                 p.self_ns.to_string(),

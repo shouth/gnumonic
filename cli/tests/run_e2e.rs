@@ -178,6 +178,40 @@ fn check_capture(cxx: &Path) {
         .collect();
     assert_eq!(inputs, ["a.cc", "b.cc", "c.cc"], "{}", cxx.display());
 
+    // Every function's optimization time is recorded pass by pass, and the
+    // parts add up to it exactly.
+    for r in &recs {
+        let mut with_passes = 0;
+        for f in r.functions.iter() {
+            let sum: u64 = f.pass_times.iter().map(|&(_, ns)| ns).sum();
+            assert_eq!(sum, f.passes_ns, "{}: {}", cxx.display(), f.name);
+            assert!(f.pass_times.iter().all(|&(p, _)| p < r.passes.len()));
+            with_passes += usize::from(!f.pass_times.is_empty());
+        }
+        assert!(with_passes > 0, "{}: no pass times", cxx.display());
+
+        // Passes are pipeline instances, each after the one it is nested in.
+        for (i, p) in r.passes.iter().enumerate() {
+            assert!(
+                p.parent < i as i64,
+                "{}: {} nested in a later pass",
+                cxx.display(),
+                p.name
+            );
+        }
+        assert!(
+            r.passes.iter().any(|p| p.parent >= 0),
+            "{}: no nesting",
+            cxx.display()
+        );
+        let names: std::collections::HashSet<_> = r.passes.iter().map(|p| &p.name).collect();
+        assert!(
+            names.len() < r.passes.len(),
+            "{}: one entry per name",
+            cxx.display()
+        );
+    }
+
     for name in ["a", "b", "c"] {
         let plain = dir.join(format!("{name}-plain.o"));
         let status = Command::new(&cxx)
@@ -265,8 +299,11 @@ fn check_capture(cxx: &Path) {
     let units = fs::read_to_string(dir.join("csv/units.csv")).unwrap();
     assert_eq!(units.lines().count(), 4, "{units}");
     let functions = fs::read_to_string(dir.join("csv/functions.csv")).unwrap();
-    assert!(functions.starts_with("unit,name,mangled_name,"));
+    assert!(functions.starts_with("unit,function,name,mangled_name,"));
     assert!(functions.lines().count() > 3);
+    let function_passes = fs::read_to_string(dir.join("csv/function_passes.csv")).unwrap();
+    assert!(function_passes.starts_with("unit,function,pass,self_ns\n"));
+    assert!(function_passes.lines().count() > 3);
     for table in ["includes.csv", "passes.csv", "timevars.csv"] {
         assert!(dir.join("csv").join(table).is_file(), "{table}");
     }

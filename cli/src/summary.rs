@@ -212,8 +212,8 @@ pub fn summarize(
         .enumerate()
         .map(|(i, r)| {
             let top_pass = r
-                .passes
-                .iter()
+                .passes_by_name()
+                .into_iter()
                 .max_by_key(|p| p.self_ns)
                 .filter(|p| p.self_ns > 0)
                 .map(|p| (p.name.clone(), p.self_ns));
@@ -261,7 +261,7 @@ pub fn summarize(
 
     let mut passes: HashMap<(String, String), PassTotal> = HashMap::new();
     for r in records {
-        for p in &r.passes {
+        for p in &r.passes_by_name() {
             let entry = passes
                 .entry((p.name.clone(), p.kind.clone()))
                 .or_insert_with(|| PassTotal {

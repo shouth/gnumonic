@@ -3,6 +3,7 @@
 // The per-compiler-process record written by the gnumonic plugin
 // (schema "gnumonic.invocation/1"), and normalization of GCC's timevar report.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -176,6 +177,8 @@ pub enum RawTimevars {
     Normalized(Vec<Timevar>),
 }
 
+/// One pass instance (a pass name can occur at several places in GCC's
+/// pipeline); older records have one entry per name instead.
 #[derive(Debug, Clone, Deserialize)]
 pub struct PassStat {
     pub name: String,
@@ -185,9 +188,20 @@ pub struct PassStat {
     /// Top-level pass list: "lowering", "small_ipa", "regular_ipa",
     /// "late_ipa", "rest" or "other".
     pub list: String,
+    /// Index of the enclosing pass instance in the record's passes, -1 at
+    /// the top of a list (or when not recorded).
+    #[serde(default = "no_parent")]
+    pub parent: i64,
+    /// GCC's static_pass_number of the instance (0 when not recorded).
+    #[serde(default)]
+    pub instance: i64,
     pub count: u64,
     pub inclusive_ns: u64,
     pub self_ns: u64,
+}
+
+fn no_parent() -> i64 {
+    -1
 }
 
 /// [name, assembler name, file index or -1, line, passes_ns, parse_ns, flags]
@@ -201,6 +215,10 @@ pub struct FunctionTable {
     /// flags (1 comdat, 2 public, 4 declared inline)]
     pub list: Vec<FunctionRow>,
     pub files: Vec<String>,
+    /// Parallel to `list`: (index into the record's passes, self ns) for
+    /// every pass run on the function. Empty in records without it.
+    #[serde(default)]
+    pub passes: Vec<Vec<(usize, u64)>>,
 }
 
 /// One function of a unit.
@@ -215,6 +233,9 @@ pub struct Function<'a> {
     pub line: i64,
     /// Self time of the optimization passes run on it.
     pub passes_ns: u64,
+    /// The same by pass: (index into the record's passes, self ns); empty
+    /// when not recorded.
+    pub pass_times: &'a [(usize, u64)],
     /// Parse time; only known for some functions (see the plugin).
     pub parse_ns: u64,
     /// Linkage flags describe the function in the source; for an IPA clone
@@ -231,20 +252,24 @@ impl FunctionTable {
     pub fn iter(&self) -> impl Iterator<Item = Function<'_>> {
         self.list
             .iter()
-            .map(|(name, asm, file, line, passes, parse, flags)| Function {
-                name,
-                asm_name: asm.as_deref(),
-                file: usize::try_from(*file)
-                    .ok()
-                    .and_then(|i| self.files.get(i))
-                    .map(String::as_str),
-                line: *line,
-                passes_ns: *passes,
-                parse_ns: *parse,
-                comdat: flags & 1 != 0,
-                public: flags & 2 != 0,
-                declared_inline: flags & 4 != 0,
-            })
+            .enumerate()
+            .map(
+                |(i, (name, asm, file, line, passes, parse, flags))| Function {
+                    name,
+                    asm_name: asm.as_deref(),
+                    file: usize::try_from(*file)
+                        .ok()
+                        .and_then(|i| self.files.get(i))
+                        .map(String::as_str),
+                    line: *line,
+                    passes_ns: *passes,
+                    pass_times: self.passes.get(i).map_or(&[], Vec::as_slice),
+                    parse_ns: *parse,
+                    comdat: flags & 1 != 0,
+                    public: flags & 2 != 0,
+                    declared_inline: flags & 4 != 0,
+                },
+            )
     }
 }
 
@@ -288,6 +313,32 @@ pub struct Timevar {
 }
 
 impl Invocation {
+    /// The passes summed by name: one entry per pass name, in the order
+    /// first seen, with counts and times added over its instances.
+    pub fn passes_by_name(&self) -> Vec<PassStat> {
+        let mut out: Vec<PassStat> = Vec::new();
+        let mut index: HashMap<&str, usize> = HashMap::new();
+        for p in &self.passes {
+            match index.get(p.name.as_str()) {
+                Some(&i) => {
+                    let e = &mut out[i];
+                    e.count += p.count;
+                    e.inclusive_ns += p.inclusive_ns;
+                    e.self_ns += p.self_ns;
+                }
+                None => {
+                    index.insert(&p.name, out.len());
+                    out.push(PassStat {
+                        parent: -1,
+                        instance: 0,
+                        ..p.clone()
+                    });
+                }
+            }
+        }
+        out
+    }
+
     pub fn from_slice(data: &[u8]) -> Result<Self> {
         let value: serde_json::Value = serde_json::from_slice(data)?;
         match value.get("schema").and_then(|s| s.as_str()) {

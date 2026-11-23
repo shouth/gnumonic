@@ -8,9 +8,11 @@
 // PLUGIN_FINISH:
 //   - process information and resource usage (CPU time, peak RSS)
 //   - GCC's own timevar report (the data behind -ftime-report)
-//   - per optimization pass: execution count, inclusive and self wall time
+//   - per optimization pass instance (with the instance it is nested in):
+//     execution count, inclusive and self wall time
 //   - every function that was parsed or optimized: names, definition site,
-//     linkage, and its parse and optimization pass times
+//     linkage, its parse time, and the self time of each optimization pass
+//     run on it
 //   - the include tree of C-family translation units
 //   - garbage collection time, which is excluded from pass and function times
 //     (GCC collects at the end of arbitrary passes)
@@ -108,11 +110,17 @@ struct Config
   bool timevars = GCCPLUGIN_VERSION_MAJOR >= 15;
 };
 
+// One pass instance of the pipeline (a pass name can occur at several places:
+// fre, ccp, dce...), with the instance it is nested in.
 struct PassStat
 {
   std::string name;
   int type;
   std::string list;
+  // Index of the enclosing pass instance, -1 at the top of a list.
+  long parent = -1;
+  // GCC's static_pass_number of the instance.
+  int instance = 0;
   std::uint64_t count = 0;
   std::uint64_t inclusive_ns = 0;
   std::uint64_t self_ns = 0;
@@ -133,6 +141,9 @@ struct FunctionStat
   bool declared_inline = false;
   // Self time of optimization passes run on this function.
   std::uint64_t passes_ns = 0;
+  // The same by pass (index into pass_stats), in the order first run; a
+  // function runs some tens of passes, so a linear search is cheap.
+  std::vector<std::pair<std::size_t, std::uint64_t>> by_pass;
   // PLUGIN_START_PARSE_FUNCTION to PLUGIN_FINISH_PARSE_FUNCTION. The C++ front
   // end only reports the start for functions parsed by start_function, i.e.
   // not for template instantiations or member functions defined in a class
@@ -160,11 +171,10 @@ std::uint64_t init_ns;
 bool timer_owned;
 const plugin_gcc_version *gcc_ver;
 
+// Every pass instance of the static pipeline, in pipeline order, and any other
+// pass that runs, as it first runs.
 std::vector<PassStat> pass_stats;
-std::unordered_map<std::string, std::size_t> pass_index_by_name;
 std::unordered_map<const opt_pass *, std::size_t> pass_index_by_ptr;
-// Which top-level pass list each pass name belongs to, from the static pipeline.
-std::unordered_map<std::string, std::string> pass_list_of;
 
 std::vector<Frame> pass_stack;
 std::vector<ParseFrame> parse_stack;
@@ -260,33 +270,48 @@ const char *marker_target(const opt_pass *pass)
   return static_cast<const MarkerPass *>(pass)->target;
 }
 
-void collect_passes(opt_pass *pass, const char *list, std::vector<std::pair<opt_pass *, const char *>> &out)
+std::size_t add_pass_stat(const opt_pass *pass, const char *list, long parent)
+{
+  std::size_t index = pass_stats.size();
+  PassStat stat;
+  stat.name = pass->name ? pass->name : "<unnamed>";
+  stat.type = pass->type;
+  stat.list = list;
+  stat.parent = parent;
+  stat.instance = pass->static_pass_number;
+  pass_stats.push_back(std::move(stat));
+  pass_index_by_ptr.emplace(pass, index);
+  return index;
+}
+
+// Walks a pass list and the lists nested in its passes, giving every instance
+// its stats entry and its enclosing instance.
+void collect_passes(opt_pass *pass, const char *list, long parent, std::vector<opt_pass *> &out)
 {
   for (; pass; pass = pass->next) {
-    out.emplace_back(pass, list);
-    collect_passes(pass->sub, list, out);
+    out.push_back(pass);
+    std::size_t index = add_pass_stat(pass, list, parent);
+    collect_passes(pass->sub, list, static_cast<long>(index), out);
   }
 }
 
 void register_markers()
 {
-  std::vector<std::pair<opt_pass *, const char *>> passes;
+  std::vector<opt_pass *> passes;
   gcc::pass_manager *pm = g->get_passes();
-  collect_passes(pm->all_lowering_passes, "lowering", passes);
-  collect_passes(pm->all_small_ipa_passes, "small_ipa", passes);
-  collect_passes(pm->all_regular_ipa_passes, "regular_ipa", passes);
-  collect_passes(pm->all_late_ipa_passes, "late_ipa", passes);
-  collect_passes(pm->all_passes, "rest", passes);
+  collect_passes(pm->all_lowering_passes, "lowering", -1, passes);
+  collect_passes(pm->all_small_ipa_passes, "small_ipa", -1, passes);
+  collect_passes(pm->all_regular_ipa_passes, "regular_ipa", -1, passes);
+  collect_passes(pm->all_late_ipa_passes, "late_ipa", -1, passes);
+  collect_passes(pm->all_passes, "rest", -1, passes);
 
   // register_pass with instance 0 inserts after every instance of the named
   // pass, so register once per distinct (type, name).
   std::vector<std::pair<int, std::string>> done;
-  for (const auto &entry : passes) {
-    opt_pass *pass = entry.first;
+  for (opt_pass *pass : passes) {
     if (!pass->name) {
       continue;
     }
-    pass_list_of.emplace(pass->name, entry.second);
     std::pair<int, std::string> key(pass->type, pass->name);
     if (std::find(done.begin(), done.end(), key) != done.end()) {
       continue;
@@ -416,27 +441,12 @@ void hook_preprocessor()
 
 std::size_t pass_stat_index(const opt_pass *pass)
 {
-  auto by_ptr = pass_index_by_ptr.find(pass);
-  if (by_ptr != pass_index_by_ptr.end()) {
-    return by_ptr->second;
+  auto it = pass_index_by_ptr.find(pass);
+  if (it != pass_index_by_ptr.end()) {
+    return it->second;
   }
-  std::string name = pass->name ? pass->name : "<unnamed>";
-  auto by_name = pass_index_by_name.find(name);
-  std::size_t index;
-  if (by_name != pass_index_by_name.end()) {
-    index = by_name->second;
-  } else {
-    index = pass_stats.size();
-    PassStat stat;
-    stat.name = name;
-    stat.type = pass->type;
-    auto list = pass_list_of.find(name);
-    stat.list = list != pass_list_of.end() ? list->second : "other";
-    pass_stats.push_back(std::move(stat));
-    pass_index_by_name.emplace(name, index);
-  }
-  pass_index_by_ptr.emplace(pass, index);
-  return index;
+  // Not in the static pipeline (added by another plugin, say).
+  return add_pass_stat(pass, "other", -1);
 }
 
 void close_frame(std::uint64_t t)
@@ -457,6 +467,13 @@ void close_frame(std::uint64_t t)
   if (frame.fn && frame.fn->decl) {
     FunctionStat &stat = function_stat(frame.fn->decl);
     stat.passes_ns += self;
+    auto it = std::find_if(stat.by_pass.begin(), stat.by_pass.end(),
+      [&frame](const std::pair<std::size_t, std::uint64_t> &e) { return e.first == frame.stat; });
+    if (it == stat.by_pass.end()) {
+      stat.by_pass.emplace_back(frame.stat, self);
+    } else {
+      it->second += self;
+    }
     update_linkage(stat, frame.fn->decl);
   }
 }
@@ -766,6 +783,17 @@ void write_functions(JsonWriter &w)
     w.value(file);
   }
   w.end_array();
+  // Parallel to "list": each function's [pass index, self ns] for every pass
+  // run on it, the index into the record's "passes".
+  w.key("passes").begin_array();
+  for (const auto &entry : function_stats) {
+    w.begin_array();
+    for (const auto &e : entry.second.by_pass) {
+      w.begin_array().value(static_cast<std::uint64_t>(e.first)).value(e.second).end_array();
+    }
+    w.end_array();
+  }
+  w.end_array();
   w.end_object();
 }
 
@@ -881,6 +909,8 @@ void on_finish(void *, void *)
     w.field("name", stat.name);
     w.field("type", pass_type_name(stat.type));
     w.field("list", stat.list);
+    w.field("parent", static_cast<std::int64_t>(stat.parent));
+    w.field("instance", stat.instance);
     w.field("count", stat.count);
     w.field("inclusive_ns", stat.inclusive_ns);
     w.field("self_ns", stat.self_ns);
