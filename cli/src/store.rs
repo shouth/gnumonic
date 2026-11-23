@@ -97,6 +97,22 @@ struct IncludeColumns {
     /// Index of the parent node within the same unit, -1 for the main file.
     parent: Vec<i64>,
     preprocess_ns: Vec<u64>,
+    /// The #include directives; absent in stores written before.
+    #[serde(default)]
+    directives: DirectiveColumns,
+}
+
+/// `includer` and `target` are node indices within the unit (-1: the main
+/// file, or nothing entered).
+#[derive(Serialize, Deserialize, Default)]
+struct DirectiveColumns {
+    unit: Vec<u32>,
+    includer: Vec<i64>,
+    directive: Vec<Sid>,
+    name: Vec<Sid>,
+    angle: Vec<u8>,
+    line: Vec<i64>,
+    target: Vec<i64>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -228,6 +244,16 @@ pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Resu
                 store.includes.parent.push(parent);
                 store.includes.preprocess_ns.push(ns);
             }
+            let d = &mut store.includes.directives;
+            for (includer, directive, name, angle, line, target) in &inc.directives {
+                d.unit.push(u);
+                d.includer.push(*includer);
+                d.directive.push(strings.id(directive));
+                d.name.push(strings.id(name));
+                d.angle.push(*angle);
+                d.line.push(*line);
+                d.target.push(*target);
+            }
         }
 
         let p = &mut store.passes;
@@ -339,6 +365,7 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
             includes: u.has_includes.then(|| Includes {
                 files: Vec::new(),
                 nodes: Vec::new(),
+                directives: Vec::new(),
             }),
             status: u.status.clone(),
             diagnostics: u.diagnostics.clone(),
@@ -411,6 +438,22 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
         includes
             .nodes
             .push((file, inc.parent[i], inc.preprocess_ns[i]));
+    }
+    let d = &inc.directives;
+    for i in 0..d.unit.len() {
+        if let Some(includes) = records
+            .get_mut(d.unit[i] as usize)
+            .and_then(|r| r.includes.as_mut())
+        {
+            includes.directives.push((
+                d.includer[i],
+                s(d.directive[i]),
+                s(d.name[i]),
+                d.angle[i],
+                d.line[i],
+                d.target[i],
+            ));
+        }
     }
 
     let p = &store.passes;
@@ -498,7 +541,8 @@ mod tests {
                 ["anon", null, -1, 0, 0, 7, 0]
             ], "passes": [[[0, 60], [1, 40]], [[0, 50]], []]},
             "includes": {"files": [{"path": "/p/a.h", "bytes": 42}, {"path": "<built-in>", "bytes": null}],
-                         "nodes": [[0, -1, 11], [1, 0, 2]]},
+                         "nodes": [[0, -1, 11], [1, 0, 2]],
+                         "directives": [[-1, "include", "a.h", 0, 1, 0], [0, "include", "a.h", 0, 2, -1]]},
             "status": {"errors": false},
             "diagnostics": {"markers_without_pass": 1, "stale_pass_frames": 0, "timer_owned": true, "finish_ns": 4}
         });
@@ -530,6 +574,7 @@ mod tests {
         assert_eq!(ib.nodes.len(), ia.nodes.len());
         assert_eq!(ib.files[0].path, "/p/a.h");
         assert_eq!(ib.files[0].bytes, Some(42));
+        assert_eq!(ib.directives, ia.directives);
         assert_eq!(b.passes[0].self_ns, 8);
         assert_eq!(b.gc.events, a.gc.events);
     }

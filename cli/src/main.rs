@@ -89,8 +89,7 @@ enum Cmd {
     Export {
         /// Session directory (default: the latest in ./.gnumonic).
         session: Option<PathBuf>,
-        /// Directory to write units.csv, functions.csv, function_passes.csv,
-        /// includes.csv, passes.csv and timevars.csv into.
+        /// Directory to write the tables (units.csv, functions.csv, ...) into.
         #[arg(long, value_name = "DIR")]
         out: PathBuf,
     },

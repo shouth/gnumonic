@@ -38,7 +38,7 @@ pub fn run(args: Args) -> Result<()> {
         .with_context(|| format!("cannot create {}", args.out.display()))?;
     write_tables(&args.out, &records)?;
     println!(
-        "wrote units, functions, function_passes, includes, passes, gc_events and timevars tables ({} units) to {}",
+        "wrote units, functions, function_passes, includes, include_directives, passes, gc_events and timevars tables ({} units) to {}",
         records.len(),
         args.out.display()
     );
@@ -173,6 +173,35 @@ pub fn write_tables(out: &Path, records: &[Invocation]) -> Result<()> {
         }
     }
     includes.finish()?;
+
+    // Every #include directive; `file` is what it names (empty when
+    // gnumonic could not tell, see include_graph), `read` whether it read it.
+    let mut directives = Table::create(out, "include_directives.csv")?;
+    directives.row(&[
+        "unit",
+        "includer",
+        "line",
+        "directive",
+        "name",
+        "angle",
+        "read",
+        "file",
+    ])?;
+    for (u, r) in records.iter().enumerate() {
+        for e in crate::include_graph::edges(r) {
+            directives.row(&[
+                u.to_string(),
+                e.from.display().to_string(),
+                e.line.to_string(),
+                e.directive,
+                e.name,
+                e.angle.to_string(),
+                e.read.to_string(),
+                e.to.map(|p| p.display().to_string()).unwrap_or_default(),
+            ])?;
+        }
+    }
+    directives.finish()?;
 
     let mut passes = Table::create(out, "passes.csv")?;
     passes.row(&[

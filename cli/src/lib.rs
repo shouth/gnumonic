@@ -11,6 +11,7 @@ pub mod export;
 pub mod functions;
 pub mod html;
 pub mod include_cost;
+pub mod include_graph;
 pub mod invocation;
 pub mod limits;
 pub mod pass_tree;

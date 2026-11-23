@@ -211,6 +211,30 @@ fn check_capture(cxx: &Path) {
             cxx.display()
         );
 
+        // Every #include directive is listed, those that read a file with
+        // the node they entered.
+        let inc = r.includes.as_ref().expect("includes recorded");
+        assert!(
+            !inc.directives.is_empty(),
+            "{}: no directives",
+            cxx.display()
+        );
+        for (includer, _, name, _, _, target) in &inc.directives {
+            assert!(
+                *includer < inc.nodes.len() as i64,
+                "{}: {name}",
+                cxx.display()
+            );
+            assert!(
+                *target < inc.nodes.len() as i64,
+                "{}: {name}",
+                cxx.display()
+            );
+        }
+        // The source's #include <vector> is recorded with what it read.
+        let vector: Vec<_> = inc.directives.iter().filter(|d| d.2 == "vector").collect();
+        assert!(vector.iter().any(|d| d.5 >= 0), "{}", cxx.display());
+
         // Every collection is listed; what passes got of it is part of it.
         let events: u64 = r.gc.events.iter().map(|&(_, ns)| ns).sum();
         assert_eq!(events, r.gc.wall_ns, "{}", cxx.display());
@@ -311,7 +335,13 @@ fn check_capture(cxx: &Path) {
     let function_passes = fs::read_to_string(dir.join("csv/function_passes.csv")).unwrap();
     assert!(function_passes.starts_with("unit,function,pass,self_ns\n"));
     assert!(function_passes.lines().count() > 3);
-    for table in ["includes.csv", "passes.csv", "timevars.csv"] {
+    for table in [
+        "includes.csv",
+        "include_directives.csv",
+        "passes.csv",
+        "timevars.csv",
+        "gc_events.csv",
+    ] {
         assert!(dir.join("csv").join(table).is_file(), "{table}");
     }
 

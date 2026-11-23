@@ -13,7 +13,8 @@
 //   - every function that was parsed or optimized: names, definition site,
 //     linkage, its parse time, and the self time of each optimization pass
 //     run on it
-//   - the include tree of C-family translation units
+//   - the include tree of C-family translation units, and every #include
+//     directive (also those an include guard skips)
 //   - garbage collection: every collection's start and duration, and per pass
 //     instance the time collected while it was the innermost pass; it is
 //     excluded from pass and function times (GCC collects between passes)
@@ -403,6 +404,37 @@ std::vector<IncludeNode> include_nodes;
 std::vector<int> include_stack;
 void (*previous_file_change)(cpp_reader *, const line_map_ordinary *);
 
+// Every #include directive, also those that read nothing (a file already read
+// under an include guard or #pragma once): the node it is in (-1: the main
+// file), the name as written, and the node it entered (-1 if none). libcpp
+// does not tell which file a skipped directive names.
+struct IncludeDirective
+{
+  int includer;
+  // "include", "include_next" or "import": they search from different places.
+  std::string directive;
+  std::string name;
+  bool angle;
+  int line;
+  int target;
+};
+std::vector<IncludeDirective> include_directives;
+long pending_directive = -1;
+void (*previous_include)(cpp_reader *, location_t, const unsigned char *, const char *, int, const cpp_token **);
+
+void on_include(cpp_reader *reader, location_t loc, const unsigned char *directive, const char *name, int angle,
+  const cpp_token **comments)
+{
+  int includer = include_stack.empty() ? -1 : include_stack.back();
+  pending_directive = static_cast<long>(include_directives.size());
+  include_directives.push_back(
+    IncludeDirective { includer, directive ? reinterpret_cast<const char *>(directive) : "", name ? name : "", angle != 0,
+      expand_location(loc).line, -1 });
+  if (previous_include) {
+    previous_include(reader, loc, directive, name, angle, comments);
+  }
+}
+
 void on_file_change(cpp_reader *reader, const line_map_ordinary *map)
 {
   if (map) {
@@ -418,9 +450,15 @@ void on_file_change(cpp_reader *reader, const line_map_ordinary *map)
         include_file_index.emplace(name, file);
       }
       int parent = include_stack.empty() ? -1 : include_stack.back();
+      // The file a directive just named, if it is read from where it was.
+      if (pending_directive >= 0 && include_directives[pending_directive].includer == parent) {
+        include_directives[pending_directive].target = static_cast<int>(include_nodes.size());
+      }
+      pending_directive = -1;
       include_stack.push_back(static_cast<int>(include_nodes.size()));
       include_nodes.push_back(IncludeNode { file, parent, now_ns(), 0 });
     } else if (map->reason == LC_LEAVE && !include_stack.empty()) {
+      pending_directive = -1;
       include_nodes[include_stack.back()].leave = now_ns();
       include_stack.pop_back();
     }
@@ -439,6 +477,10 @@ void hook_preprocessor()
   if (callbacks && callbacks->file_change != on_file_change) {
     previous_file_change = callbacks->file_change;
     callbacks->file_change = on_file_change;
+  }
+  if (callbacks && callbacks->include != on_include) {
+    previous_include = callbacks->include;
+    callbacks->include = on_include;
   }
 }
 
@@ -834,6 +876,19 @@ void write_includes(JsonWriter &w)
     w.value(static_cast<std::uint64_t>(node.file));
     w.value(node.parent);
     w.value(node.leave > node.enter ? node.leave - node.enter : static_cast<std::uint64_t>(0));
+    w.end_array();
+  }
+  w.end_array();
+  // [includer node or -1, directive, name as written, 1 for <...>, line, node entered or -1]
+  w.key("directives").begin_array();
+  for (const IncludeDirective &d : include_directives) {
+    w.begin_array();
+    w.value(d.includer);
+    w.value(d.directive);
+    w.value(d.name);
+    w.value(d.angle ? 1 : 0);
+    w.value(d.line);
+    w.value(d.target);
     w.end_array();
   }
   w.end_array();

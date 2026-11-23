@@ -286,7 +286,17 @@ pub struct Includes {
     /// (file index, parent node index or -1 for the main file, inclusive
     /// preprocessing ns). In C++ this is preprocessing and lexing only.
     pub nodes: Vec<(usize, i64, u64)>,
+    /// Every #include directive, also those that read nothing (a file
+    /// already read under an include guard or #pragma once); empty in
+    /// records without them.
+    #[serde(default)]
+    pub directives: Vec<IncludeDirective>,
 }
+
+/// (includer node or -1 for the main file, directive ("include",
+/// "include_next" or "import"), name as written, 1 for <...>, line, node
+/// entered or -1 when it read nothing).
+pub type IncludeDirective = (i64, String, String, u8, i64, i64);
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct IncludedFile {
