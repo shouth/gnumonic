@@ -73,7 +73,7 @@ button { font: inherit; color: inherit; }
 .splash { padding: 48px; }
 
 /* Top bar */
-.top { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--line); }
+header.top { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--line); }
 .top-inner { max-width: 1200px; margin: 0 auto; padding: 0 24px; display: flex; align-items: center; gap: 28px; height: 48px; }
 .brand { font-weight: 700; color: var(--fg); }
 .brand:hover { text-decoration: none; }
@@ -206,6 +206,7 @@ details summary { cursor: pointer; }
 .bt-bars { display: flex; align-items: center; gap: 8px; padding-right: 8px; min-width: 0; }
 .bt-bar { height: 14px; min-width: 2px; border-radius: 2px; background: var(--fill); flex: none; }
 .bt-row.rest .bt-bar { background: repeating-linear-gradient(45deg, var(--fl-rest), var(--fl-rest) 3px, var(--fl-rest-line) 3px, var(--fl-rest-line) 5px); }
+.bt-row.summed .bt-bar { opacity: 0.45; }
 .bt-value { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .bt-value .muted { margin-left: 6px; }
 .bt-more { color: var(--accent); }
