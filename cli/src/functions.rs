@@ -178,9 +178,21 @@ pub(crate) fn identity(f: &Function, file: Option<&str>) -> String {
 }
 
 /// GCC names clones "<name>.isra.0", "<name>.constprop.1", "<name>.part.0",
-/// "<name>.cold"; mangled names never contain '.'.
+/// "<name>.cold". Elsewhere a '.' is of an ellipsis or a number.
 pub(crate) fn strip_clone_suffix(name: &str) -> &str {
-    name.split_once('.').map_or(name, |(base, _)| base)
+    let word = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    let mut name = name;
+    while let Some((base, suffix)) = name.rsplit_once('.') {
+        if !word(suffix) || base.is_empty() || base.ends_with('.') {
+            break;
+        }
+        name = base;
+    }
+    name
 }
 
 /// Collapse template argument lists: "std::vector<Item<0> >::_M_realloc_insert"
@@ -247,5 +259,12 @@ mod tests {
             "_ZN3fmt6detail13format_dragonE"
         );
         assert_eq!(strip_clone_suffix("foo"), "foo");
+        assert_eq!(strip_clone_suffix("foo.constprop.0.isra.0"), "foo");
+        assert_eq!(strip_clone_suffix("f<Args ...>::g"), "f<Args ...>::g");
+        assert_eq!(
+            strip_clone_suffix("f<Args ...>::g.part.0"),
+            "f<Args ...>::g"
+        );
+        assert_eq!(strip_clone_suffix("f<1.5e+0>"), "f<1.5e+0>");
     }
 }
