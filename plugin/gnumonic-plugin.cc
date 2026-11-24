@@ -193,7 +193,7 @@ struct FunctionStat
   // function runs some tens of passes, so a linear search is cheap.
   std::vector<std::pair<std::size_t, std::uint64_t>> by_pass;
   bool has_body = false;
-  Body body { };
+  Body body {};
 };
 
 struct Frame
@@ -364,7 +364,7 @@ private:
 
 pass_data marker_data(opt_pass_type type)
 {
-  pass_data data { };
+  pass_data data {};
   data.type = type;
   data.name = kMarkerName;
   data.optinfo_flags = OPTGROUP_NONE;
@@ -932,7 +932,7 @@ void on_finish_parse_function(void *gcc_data, void *)
     body_stack[i].children_ns += lost;
     body_stack.resize(i + 1);
   }
-  Body body { };
+  Body body {};
   body.kind = body_stack[i].kind;
   body.clone = is_cxx && DECL_LANG_SPECIFIC(decl) && DECL_CLONED_FUNCTION_P(decl);
   body.inclusive_ns = t - body_stack[i].start;
@@ -1307,7 +1307,7 @@ void on_finish(void *, void *)
     ++stale_pass_frames;
   }
 
-  rusage usage { };
+  rusage usage {};
   getrusage(RUSAGE_SELF, &usage);
 
   char cwd[4096];

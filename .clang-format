@@ -8,3 +8,6 @@ ContinuationIndentWidth: 2
 IndentWidth: 2
 PointerAlignment: Right
 SpaceAfterCStyleCast: true
+# No space in the {} of an initializer. Versions that do not know this option
+# put none there; they need --Wno-error=unknown.
+SpaceInEmptyBraces: Block

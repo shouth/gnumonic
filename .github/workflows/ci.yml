@@ -20,7 +20,7 @@ jobs:
         working-directory: web
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
-      - run: clang-format --dry-run -Werror plugin/*.cc plugin/*.h preload/*.c
+      - run: clang-format --Wno-error=unknown --dry-run -Werror plugin/*.cc plugin/*.h preload/*.c
       - run: cargo test
         env:
           GNUMONIC_TEST_COMPILERS: /usr/bin/g++-13:/usr/bin/g++-14
