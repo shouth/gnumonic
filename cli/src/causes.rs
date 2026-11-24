@@ -2,21 +2,23 @@
 //
 // Causes shared across translation units: headers and templates.
 //
-// Experimental. The include trees tell which units include which headers and
-// how long preprocessing them took; the cost of including a header is
-// measured separately by compiling it alone (`include_cost`). Optimization
-// time by function, template and defining file is in `functions`.
+// Experimental. The includes tell which units include which headers and how
+// long preprocessing what is below them took (`include_reach`); the cost of
+// including a header is measured separately by compiling it alone
+// (`include_cost`). Optimization time by function, template and defining file
+// is in `functions`.
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde::Serialize;
 
+use crate::include_reach::Reach;
 use crate::invocation::Invocation;
 
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct Causes {
-    /// Included headers by total preprocessing time across units.
+    /// Included headers by the preprocessing time below them across units.
     pub includes: Vec<IncludedHeader>,
     /// Units with an include tree (C and C++ compiles).
     pub units_with_includes: usize,
@@ -30,9 +32,12 @@ pub struct IncludedHeader {
     /// The path as the compiler opened it, made absolute.
     pub absolute_path: String,
     pub units_including: usize,
-    /// Preprocessing (and, in C++, lexing) time including nested headers,
-    /// summed; a read of the file within itself counts once.
-    pub preprocess_ns: u64,
+    /// Preprocessing (and, in C++, lexing) the header and all it includes,
+    /// also what was already read, summed over units. What is below different
+    /// headers overlaps.
+    pub below_ns: u64,
+    /// The same for the header alone.
+    pub own_ns: u64,
     pub bytes: Option<u64>,
     /// Included directly by a unit's source or by a header of the project,
     /// i.e. an include the project controls (not one internal to a library).
@@ -59,8 +64,7 @@ pub fn analyze(records: &[Invocation], root: &Path) -> Causes {
         // (parent -1) or a file shown relative to the project root.
         let paths: Vec<String> = inc.files.iter().map(|f| display(r, &f.path)).collect();
         let in_project: Vec<bool> = paths.iter().map(|p| !Path::new(p).is_absolute()).collect();
-        let inside_itself = inc.inside_itself(&paths);
-        for (n, &(file, parent, ns)) in inc.nodes.iter().enumerate() {
+        for &(file, parent, _) in &inc.nodes {
             let from_project = parent < 0
                 || inc
                     .nodes
@@ -86,14 +90,12 @@ pub fn analyze(records: &[Invocation], root: &Path) -> Causes {
                     .display()
                     .to_string(),
                     units_including: 0,
-                    preprocess_ns: 0,
+                    below_ns: 0,
+                    own_ns: 0,
                     bytes: f.bytes,
                     included_by_project: false,
                     example_unit: i,
                 });
-            if !inside_itself[n] {
-                entry.preprocess_ns += ns;
-            }
             if from_project && !entry.included_by_project {
                 entry.included_by_project = true;
                 entry.example_unit = i;
@@ -104,9 +106,24 @@ pub fn analyze(records: &[Invocation], root: &Path) -> Causes {
             }
         }
     }
+    for r in records {
+        let Some(reach) = Reach::new(r, |p| display(r, p)) else {
+            continue;
+        };
+        for (f, path) in reach.files.iter().enumerate() {
+            if let Some(entry) = includes.get_mut(path) {
+                entry.below_ns += reach.below_total(f);
+                entry.own_ns += reach.own_ns[f];
+            }
+        }
+    }
 
     let mut includes: Vec<IncludedHeader> = includes.into_values().collect();
-    includes.sort_by_key(|h| std::cmp::Reverse(h.preprocess_ns));
+    includes.sort_by(|a, b| {
+        b.below_ns
+            .cmp(&a.below_ns)
+            .then_with(|| a.path.cmp(&b.path))
+    });
 
     Causes {
         includes,

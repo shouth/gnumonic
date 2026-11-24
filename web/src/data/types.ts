@@ -164,8 +164,6 @@ export interface Includes {
   /** Node index within the unit, -1 for the main file. */
   parent: number[];
   preprocess_ns: number[];
-  /** Inside another read of the same file, whose time its own is part of; absent in older reports. */
-  inside_itself?: boolean[];
   from_project: boolean[];
 }
 

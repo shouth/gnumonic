@@ -28,8 +28,8 @@ check("repeated total", M.repeatedTotal, R.functions.functions.reduce((a, f) => 
 check("passes", M.passes.slice(0, 15).map((p) => [S[p.name], p.self, p.units.size]), R.passes.slice(0, 15).map((p) => [p.name, p.self_ns, p.units]));
 check("phases", M.phases.map((p) => p.total), R.phases.map((p) => p.ns));
 const byPath = (rows) => rows.sort(([a], [b]) => (a < b ? -1 : 1));
-check("headers", byPath(M.headers.map((h) => [S[h.file], h.units.size])),
-      byPath(R.causes.includes.filter((h) => h.included_by_project).map((h) => [h.path, h.units_including])));
+check("headers", byPath(M.headers.map((h) => [S[h.file], h.units.size, M.below(h.file).total, M.below(h.file).own])),
+      byPath(R.causes.includes.filter((h) => h.included_by_project).map((h) => [h.path, h.units_including, h.below_ns, h.own_ns])));
 // What is below a header over the build is the sum over its units, and its units at least those reading it.
 for (const h of M.headers) {
   const below = M.below(h.file);

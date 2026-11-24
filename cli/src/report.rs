@@ -354,7 +354,8 @@ fn headers_section(out: &mut String, summary: &Summary, costs: &[Measurement], t
             vec![
                 h.path.clone(),
                 h.units_including.to_string(),
-                duration(h.preprocess_ns),
+                duration(h.below_ns),
+                duration(h.own_ns),
                 alone,
                 h.bytes.map(bytes_short).unwrap_or_default(),
             ]
@@ -362,13 +363,15 @@ fn headers_section(out: &mut String, summary: &Summary, costs: &[Measurement], t
         .collect();
     table(
         out,
-        &["header", "units", "preprocessing", "alone*", "size"],
-        &[false, true, true, true, true],
+        &["header", "units", "below it", "itself", "alone*", "size"],
+        &[false, true, true, true, true, true],
         &rows,
     );
     let _ = writeln!(
         out,
-        "  * compile time of the header on its own, measured by `gnumonic headers`{}",
+        "  below it: preprocessing the header and all it includes, also what was already read; headers\n  \
+         include the same files, so rows overlap, and it is not what leaving one out would save\n  \
+         * compile time of the header on its own, measured by `gnumonic headers`{}",
         if costs.is_empty() { " (not run)" } else { "" }
     );
 }

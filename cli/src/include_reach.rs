@@ -119,6 +119,11 @@ impl Reach {
         inside.max(longest)
     }
 
+    /// The time of a file and all below it.
+    pub fn below_total(&self, file: usize) -> u64 {
+        self.below(file).map(|b| self.below_ns(file, b)).sum()
+    }
+
     fn is_below(&self, top: usize, file: usize) -> bool {
         self.below[top][file / 64] >> (file % 64) & 1 != 0
     }

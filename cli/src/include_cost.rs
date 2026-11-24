@@ -59,7 +59,7 @@ pub fn run(args: Args) -> Result<()> {
     };
     let (info, records, unreadable) = summary::load(&dir)?;
     let summary = summary::summarize(&info, &records, unreadable);
-    // Includes the project controls, by total preprocessing time.
+    // Includes the project controls, by the preprocessing time below them.
     let candidates: Vec<_> = summary
         .causes
         .includes
