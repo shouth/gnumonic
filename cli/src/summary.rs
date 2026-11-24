@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::functions::{self, Functions};
 use crate::headers::{self, HeaderTotal};
-use crate::invocation::{Invocation, Phase};
+use crate::invocation::{Invocation, Phase, Timevar};
 use crate::paths::{display_path, normalize};
 
 /// What the CLI records about the build itself (session.json).
@@ -209,8 +209,9 @@ pub fn summarize(
             total.self_ns += ns;
             total.units += 1;
         }
-        timevar_units += usize::from(r.timevars().is_ok_and(|t| !t.is_empty()));
-        for t in r.listed_timevars() {
+        let reported = r.timevars().unwrap_or_default();
+        timevar_units += usize::from(!reported.is_empty());
+        for t in Timevar::listed(reported) {
             timevars.entry(t.name).or_default().wall_ns += t.wall_ns;
         }
     }

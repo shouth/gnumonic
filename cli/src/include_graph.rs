@@ -94,10 +94,8 @@ pub fn edges(r: &Invocation) -> Vec<Edge> {
             continue;
         };
         // What libcpp found; a file that is not there is none.
-        let named = inc
-            .directive_files
-            .get(i)
-            .and_then(|&f| usize::try_from(f).ok())
+        let named = usize::try_from(inc.directive_files[i])
+            .ok()
             .filter(|&f| inc.files.get(f).is_some_and(|f| f.bytes.is_some()))
             .and_then(|f| files.get(f));
         let to = if *target >= 0 {

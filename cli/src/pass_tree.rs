@@ -20,9 +20,7 @@ use serde::Serialize;
 
 use crate::invocation::Invocation;
 use crate::limits::Limit;
-
-/// String table index.
-pub type Sid = i64;
+use crate::strings::Sid;
 
 /// Nodes of the pipeline tree; `parent` is -1 for the pass lists at the top.
 #[derive(Serialize, Default)]

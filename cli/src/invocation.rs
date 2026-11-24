@@ -117,6 +117,7 @@ pub struct PhaseMarks {
 /// A coarse compilation phase derived from [`PhaseMarks`]. Available for every
 /// GCC version and nearly free, unlike timevars.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Phase {
     /// Start of the compiler process to the start of parsing.
     Setup,
@@ -432,6 +433,20 @@ pub struct Timevar {
     pub children: Vec<Timevar>,
 }
 
+impl Timevar {
+    /// Those the reports list: without the total and the phases, which are
+    /// told from the milestones.
+    pub fn listed(timevars: Vec<Timevar>) -> Vec<Timevar> {
+        let mut timevars = timevars;
+        timevars.retain(|t| t.name != "TOTAL" && !t.name.starts_with("phase "));
+        for t in &mut timevars {
+            // GCC marks those that it counts in others with a bar.
+            t.name = t.name.trim_start_matches('|').to_owned();
+        }
+        timevars
+    }
+}
+
 impl Invocation {
     /// The self time of the passes by name, over the instances of each.
     pub fn passes_by_name(&self) -> HashMap<&str, u64> {
@@ -440,18 +455,6 @@ impl Invocation {
             *out.entry(&p.name).or_default() += p.self_ns;
         }
         out
-    }
-
-    /// The timevars the reports list: without the total and the phases, which
-    /// are told from the milestones.
-    pub fn listed_timevars(&self) -> Vec<Timevar> {
-        let mut timevars = self.timevars().unwrap_or_default();
-        timevars.retain(|t| t.name != "TOTAL" && !t.name.starts_with("phase "));
-        for t in &mut timevars {
-            // GCC marks those that it counts in others with a bar.
-            t.name = t.name.trim_start_matches('|').to_owned();
-        }
-        timevars
     }
 
     pub fn from_slice(data: &[u8]) -> Result<Self> {

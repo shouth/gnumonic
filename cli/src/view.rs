@@ -16,18 +16,16 @@ use crate::body_tree::{Bodies, BodyLimits, BodyTrees};
 use crate::functions::Functions;
 use crate::headers::HeaderTotal;
 use crate::include_graph::{ProjectGraph, ProjectGraphColumns};
-use crate::invocation::{Invocation, Phase};
+use crate::invocation::{Invocation, Phase, Timevar};
 use crate::limits::{Limit, Limits};
 use crate::pass_tree::{
     ByKey, FunctionPasses, PassFunctions, PassTree, UnitPasses, add_times, push_all,
 };
 use crate::paths::{display_path, in_project};
+use crate::strings::{Sid, Strings};
 use crate::summary::{SessionExit, SessionInfo, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/2";
-
-/// String table index; -1 for none.
-type Sid = i64;
+pub const VIEW_SCHEMA: &str = "gnumonic.view/3";
 
 #[derive(Serialize)]
 pub struct View<'a> {
@@ -227,28 +225,6 @@ struct TimevarColumns {
     unit: Vec<u32>,
     name: Vec<Sid>,
     wall_ns: Vec<u64>,
-}
-
-#[derive(Default)]
-struct Strings {
-    table: Vec<String>,
-    index: HashMap<String, Sid>,
-}
-
-impl Strings {
-    fn id(&mut self, s: &str) -> Sid {
-        if let Some(&id) = self.index.get(s) {
-            return id;
-        }
-        let id = self.table.len() as Sid;
-        self.table.push(s.to_owned());
-        self.index.insert(s.to_owned(), id);
-        id
-    }
-
-    fn opt(&mut self, s: Option<&str>) -> Sid {
-        s.map_or(-1, |s| self.id(s))
-    }
 }
 
 pub fn build<'a>(
@@ -516,18 +492,15 @@ fn includes(records: &[Invocation], summary: &Summary, strings: &mut Strings) ->
     let mut c = IncludeColumns::default();
     for (unit, r) in records.iter().enumerate() {
         let Some(inc) = &r.includes else { continue };
-        let files: Vec<(Sid, bool)> = inc
-            .files
-            .iter()
-            .map(|f| {
-                let path = display_path(&r.process.cwd, &f.path, &summary.project_root);
-                (strings.id(&path), in_project(&path))
-            })
-            .collect();
+        let mut files: Vec<Option<(Sid, bool)>> = vec![None; inc.files.len()];
         for &(file, parent, ns) in &inc.nodes {
-            let Some(&(sid, project)) = files.get(file) else {
+            let Some(f) = inc.files.get(file) else {
                 continue;
             };
+            let (sid, project) = *files[file].get_or_insert_with(|| {
+                let path = display_path(&r.process.cwd, &f.path, &summary.project_root);
+                (strings.id(&path), in_project(&path))
+            });
             c.unit.push(unit as u32);
             c.file.push(sid);
             c.parent.push(parent);
@@ -574,7 +547,7 @@ fn headers(headers: &[HeaderTotal], strings: &mut Strings) -> HeaderColumns {
 fn timevars(records: &[Invocation], strings: &mut Strings) -> TimevarColumns {
     let mut c = TimevarColumns::default();
     for (unit, r) in records.iter().enumerate() {
-        for t in r.listed_timevars() {
+        for t in Timevar::listed(r.timevars().unwrap_or_default()) {
             c.unit.push(unit as u32);
             c.name.push(strings.id(&t.name));
             c.wall_ns.push(t.wall_ns);

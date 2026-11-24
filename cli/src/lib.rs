@@ -23,5 +23,6 @@ pub mod report;
 pub mod run;
 pub mod setup;
 pub mod store;
+pub mod strings;
 pub mod summary;
 pub mod view;

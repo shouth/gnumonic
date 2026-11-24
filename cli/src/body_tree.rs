@@ -17,9 +17,7 @@ use serde::Serialize;
 
 use crate::invocation::{BodyKind, Function};
 use crate::limits::{Limit, Limits};
-
-/// String table index; -1 for none.
-pub type Sid = i64;
+use crate::strings::Sid;
 
 pub const KINDS: [BodyKind; 4] = [
     BodyKind::Instance,

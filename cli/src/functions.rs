@@ -17,6 +17,7 @@ use serde::Serialize;
 
 use crate::invocation::{BodyKind, Function, Invocation};
 use crate::paths::display_path;
+use crate::strings::Strings;
 
 /// The functions of a build.
 #[derive(Debug, Clone, Serialize)]
@@ -92,25 +93,6 @@ impl GroupTotal {
     }
 }
 
-/// Numbers strings in the order they come.
-#[derive(Default)]
-struct Interner {
-    table: Vec<String>,
-    index: HashMap<String, u32>,
-}
-
-impl Interner {
-    fn id(&mut self, s: &str) -> u32 {
-        if let Some(&id) = self.index.get(s) {
-            return id;
-        }
-        let id = self.table.len() as u32;
-        self.table.push(s.to_owned());
-        self.index.insert(s.to_owned(), id);
-        id
-    }
-}
-
 /// Time in some units, of a function in a group.
 struct Total {
     group: u32,
@@ -134,10 +116,10 @@ impl Total {
 }
 
 pub fn analyze(records: &[Invocation], root: &Path) -> Functions {
-    let mut names = Interner::default();
-    let mut files = Interner::default();
-    let mut keys = Interner::default();
-    let mut group_names = Interner::default();
+    let mut names = Strings::default();
+    let mut files = Strings::default();
+    let mut keys = Strings::default();
+    let mut group_names = Strings::default();
     let mut groups: Vec<GroupTotal> = Vec::new();
     // The front end's time in each unit, also of those that only optimize.
     let mut group_units: Vec<HashMap<u32, u64>> = Vec::new();
@@ -159,12 +141,12 @@ pub fn analyze(records: &[Invocation], root: &Path) -> Functions {
             let file = f.file.map(|path| {
                 *shown
                     .entry(path)
-                    .or_insert_with(|| files.id(&display_path(&r.process.cwd, path, root)))
+                    .or_insert_with(|| files.number(&display_path(&r.process.cwd, path, root)))
             });
-            let name = names.id(strip_clone_suffix(f.name));
+            let name = names.number(strip_clone_suffix(f.name));
             if name as usize == group_of.len() {
                 let (key, is_template) = group_key(&names.table[name as usize]);
-                let group = group_names.id(&key);
+                let group = group_names.number(&key);
                 if group as usize == groups.len() {
                     groups.push(GroupTotal {
                         name: key,
@@ -178,7 +160,7 @@ pub fn analyze(records: &[Invocation], root: &Path) -> Functions {
             let group = group_of[name as usize];
             let key = (f.passes_ns > 0).then(|| {
                 let file = file.map(|id| files.table[id as usize].as_str());
-                keys.id(&identity(&f, file))
+                keys.number(&identity(&f, file))
             });
             of_unit.push(Row {
                 name,
@@ -315,7 +297,7 @@ fn identity(f: &Function, file: Option<&str>) -> String {
 }
 
 /// GCC names clones "<name>.isra.0", "<name>.constprop.1", "<name>.part.0",
-/// "<name>.cold". Elsewhere a '.' is of an ellipsis or a number.
+/// "<name>.cold". A '.' can be in a name, too, as of an ellipsis or a number.
 fn strip_clone_suffix(name: &str) -> &str {
     let word = |s: &str| {
         !s.is_empty()
@@ -371,6 +353,75 @@ pub fn template_key(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::invocation::test_record;
+
+    /// Name, mangled name, flags, optimization time, kind and time of the body.
+    type Fn = (&'static str, &'static str, u8, u64, Option<(u8, u64)>);
+
+    fn functions(units: &[&[Fn]]) -> Functions {
+        let records: Vec<Invocation> = units
+            .iter()
+            .map(|fns| {
+                let list: Vec<_> = fns
+                    .iter()
+                    .map(|f| serde_json::json!([f.0, f.1, 0, 1, f.3, f.2]))
+                    .collect();
+                let bodies: Vec<_> = fns
+                    .iter()
+                    .map(|f| f.4.map(|(kind, ns)| (kind, 0, ns, ns)))
+                    .collect();
+                test_record(serde_json::json!({
+                    "process": {"pid": 1, "ppid": 0, "cwd": "/p", "argv": []},
+                    "functions": {"list": list, "files": ["/p/a.h"], "passes": vec![[0; 0]; fns.len()], "bodies": bodies},
+                }))
+            })
+            .collect();
+        analyze(&records, Path::new("/p"))
+    }
+
+    #[test]
+    fn groups_of_several_units() {
+        const COMDAT: u8 = 1;
+        let f = functions(&[
+            &[
+                ("f<int>", "_Zfi", COMDAT, 100, Some((0, 7))),
+                ("f<char>", "_Zfc", COMDAT, 30, Some((0, 5))),
+                // A template's definition counts for no group.
+                ("f<T>", "", 0, 0, Some((1, 1000))),
+                ("only<T>", "", 0, 0, Some((1, 1000))),
+                ("g", "_Zg", 0, 10, None),
+            ],
+            &[
+                ("f<int>", "_Zfi.isra.0", COMDAT, 50, Some((0, 8))),
+                // Not optimized here.
+                ("f<char>", "", 0, 0, Some((0, 2))),
+                // With internal linkage, at the same place.
+                ("g", "_Zg", 0, 20, None),
+                ("h", "_Zh", 0, 0, Some((2, 3))),
+            ],
+        ]);
+        let names: Vec<&str> = f.groups.iter().map(|g| g.name.as_str()).collect();
+        assert_eq!(names, ["f<...>", "g", "h"]);
+        assert_eq!(f.group_names, ["f<...>", "g", "h", "only<...>"]);
+        let g = &f.groups[0];
+        assert_eq!((g.passes_ns, g.front_end_ns), (180, 22));
+        assert_eq!((g.units, g.instances), (2, 2));
+        // f<int> is optimized by both and both have the bodies.
+        assert_eq!(g.in_several_ns, 150 + 22);
+        assert_eq!(g.file.as_deref(), Some("a.h"));
+        assert_eq!(g.by_unit, []);
+        assert_eq!((f.groups[1].units, f.groups[1].in_several_ns), (2, 30));
+        assert_eq!(f.groups[2].by_unit, [(1, 3)]);
+        // Over all units, also the one that does not optimize it.
+        let bodies: HashMap<&str, (u64, u32)> = std::iter::zip(&f.keys, &f.bodies)
+            .filter_map(|(k, b)| b.map(|b| (k.as_str(), (b.ns, b.units))))
+            .collect();
+        assert_eq!(bodies, HashMap::from([("_Zfi", (15, 2)), ("_Zfc", (7, 2))]));
+        // Rows refer to the groups in their order.
+        let group = |u: usize, i: usize| &f.group_names[f.rows[u][i].group as usize];
+        assert_eq!(group(0, 3), "only<...>");
+        assert_eq!(group(1, 3), "h");
+    }
 
     #[test]
     fn template_keys() {

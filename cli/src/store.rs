@@ -26,11 +26,10 @@ use crate::invocation::{
     UnitInfo,
 };
 
+use crate::strings::{Sid, Strings};
+
 pub const STORE_SCHEMA: &str = "gnumonic.store/2";
 pub const STORE_FILE: &str = "data.json.gz";
-
-/// String table index; -1 for none.
-type Sid = i64;
 
 #[derive(Serialize, Deserialize)]
 struct Store {
@@ -149,28 +148,6 @@ struct TimevarColumns {
     parent: Vec<i64>,
     wall_ns: Vec<u64>,
     ggc_bytes: Vec<u64>,
-}
-
-#[derive(Default)]
-struct Strings {
-    table: Vec<String>,
-    index: HashMap<String, Sid>,
-}
-
-impl Strings {
-    fn id(&mut self, s: &str) -> Sid {
-        if let Some(&id) = self.index.get(s) {
-            return id;
-        }
-        let id = self.table.len() as Sid;
-        self.table.push(s.to_owned());
-        self.index.insert(s.to_owned(), id);
-        id
-    }
-
-    fn opt(&mut self, s: Option<&str>) -> Sid {
-        s.map_or(-1, |s| self.id(s))
-    }
 }
 
 impl Store {
