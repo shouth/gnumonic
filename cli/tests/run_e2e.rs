@@ -131,6 +131,50 @@ fn has_plugin_headers(cxx: &Path) -> bool {
         .is_file()
 }
 
+/// HTML report; with node available, its totals are checked against the text
+/// report's, and with the page's packages its pages are rendered.
+fn check_html(dir: &Path, summary: &[u8]) {
+    let html = run(gnumonic(&dir.join("cache"))
+        .current_dir(dir)
+        .args(["report", "--html", "--", "session"]));
+    assert!(
+        html.status.success(),
+        "{}",
+        String::from_utf8_lossy(&html.stderr)
+    );
+    let page = dir.join("session/report.html");
+    assert!(page.is_file());
+    if let Some(node) = resolve(Path::new("node")) {
+        fs::write(dir.join("summary.json"), summary).unwrap();
+        let checked = run(Command::new(node)
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/html/check.mjs"))
+            .arg(&page)
+            .arg(dir.join("summary.json")));
+        assert!(
+            checked.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&checked.stdout),
+            String::from_utf8_lossy(&checked.stderr)
+        );
+        let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("../web");
+        if web.join("node_modules").is_dir() {
+            let rendered = run(Command::new("node")
+                .arg(web.join("scripts/render.mjs"))
+                .arg(&page));
+            assert!(
+                rendered.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&rendered.stdout),
+                String::from_utf8_lossy(&rendered.stderr)
+            );
+        } else {
+            eprintln!("skipping rendering the pages: run `npm ci` in web/");
+        }
+    } else {
+        eprintln!("skipping the HTML check: node not installed");
+    }
+}
+
 /// Compilers started by absolute path, through a symlink with another name,
 /// and by relative path are all captured; preprocessing-only runs are not;
 /// objects are identical to a build without gnumonic.
@@ -305,32 +349,12 @@ fn check_capture(cxx: &Path) {
     assert!(text.contains("Compile time by phase"), "{text}");
     assert!(text.contains("frontend"), "{text}");
 
-    // HTML report; with node available, its totals are checked against the
-    // text report's and every page is rendered.
-    let html = run(gnumonic(&dir.join("cache"))
-        .current_dir(dir)
-        .args(["report", "--html", "--", "session"]));
-    assert!(
-        html.status.success(),
-        "{}",
-        String::from_utf8_lossy(&html.stderr)
-    );
-    let page = dir.join("session/report.html");
-    assert!(page.is_file());
-    if let Some(node) = resolve(Path::new("node")) {
-        fs::write(dir.join("summary.json"), &json.stdout).unwrap();
-        let checked = run(Command::new(node)
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/html/check.mjs"))
-            .arg(&page)
-            .arg(dir.join("summary.json")));
-        assert!(
-            checked.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&checked.stdout),
-            String::from_utf8_lossy(&checked.stderr)
-        );
+    if gnumonic::html::has_page() {
+        check_html(dir, &json.stdout);
     } else {
-        eprintln!("skipping the HTML check: node not installed");
+        let required = env::var("GNUMONIC_TEST_REQUIRE").is_ok_and(|v| v == "1");
+        assert!(!required, "the HTML report's page is not built");
+        eprintln!("skipping the HTML report: its page is not built");
     }
 
     // CSV export of the packed session.

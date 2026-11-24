@@ -31,7 +31,7 @@ const NAV: { id: Page["page"]; label: string; href: string; owns: Page["page"][]
   { id: "passes", label: "Passes", href: href.passes, owns: [] },
 ];
 
-function Report({ m }: { m: Model }) {
+export function Report({ m }: { m: Model }) {
   const page = usePage();
   const b = m.view.build;
   const command = b.command.join(" ");

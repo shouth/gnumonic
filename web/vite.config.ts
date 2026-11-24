@@ -26,5 +26,5 @@ function devView(): Plugin {
 
 export default defineConfig({
   plugins: [react(), devView(), viteSingleFile()],
-  build: { outDir: "dist" },
+  build: { outDir: "dist", modulePreload: false },
 });

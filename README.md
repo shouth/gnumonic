@@ -30,10 +30,10 @@ the time of each pass on each function, includes and every #include directive,
 passes, garbage collections, gnumonic's own time, timevars) for DuckDB, pandas or SQLite.
 
 `gnumonic report --html [FILE]` writes a single self-contained HTML file
-(default: `report.html` in the session directory) to explore the same data: a
-timeline of the compiler processes, sortable and filterable lists of units,
-functions and templates, headers, phases, passes and timevars, and the details
-of each unit, function, template and header. It needs a browser with
+(default: `report.html` in the session directory) to explore the same data:
+when each compiler ran, what compile time went to, how the project's headers
+get into its units, lists of units, functions and templates, headers and
+passes, and the details of each. It needs a browser with
 `DecompressionStream` (any current one) and loads nothing from the network.
 The session keeps every measurement; the report embeds as much as `--limit`
 allows (`--limit 20` keeps up to 20 items per parent in every list, `--limit
@@ -89,12 +89,18 @@ gnumonic injects its plugin through `LD_PRELOAD` into the GCC driver, so:
 ## Development
 
 ```sh
+(cd web && npm ci && npm run build) # build the HTML report's page (Node.js)
 cargo build
 cargo run -- doctor               # show detected GCC installations
 cargo run -- setup                # build the plugin for every GCC on PATH
 cargo test                        # unit tests + plugin end-to-end tests (g++)
 scripts/build-gcc.sh 14.3.0       # build an isolated GCC into ./toolchains
 ```
+
+The HTML report's page is in `web/` and built to `web/dist/report.html`, which is
+not in the repository. Building the CLI embeds it if it is there; without it,
+everything but `gnumonic report --html` works. `npm run dev` serves the page with
+the view data in `web/dev-data/view.json` (or the file in `GNUMONIC_VIEW`).
 
 The end-to-end tests run against the C++ drivers listed in
 `GNUMONIC_TEST_COMPILERS` (':'-separated, default `g++`); set
