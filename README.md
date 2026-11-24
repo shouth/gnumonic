@@ -17,14 +17,14 @@ output, environment, signals and exit status.
 
 After the build, an overview on stderr shows the build as a whole, the slowest
 translation units (with their share of the build's wall time, accounting for
-parallel compiles) and the functions optimized again and again in several
-units. `gnumonic report` shows every section: compile time by phase, GCC's
-timevars where available, optimization passes, functions, templates and
-included headers (`--brief` for the overview, `--json` for the complete
-machine-readable summary). `gnumonic headers` measures what compiling headers
-on their own costs: those the project includes with the most preprocessing below
-them. That is not what removing an include saves: what a header contains can
-depend on what comes before it, and the costs of headers overlap.
+parallel compiles) and what functions that several units process take.
+`gnumonic report` shows every section: compile time by phase, GCC's timevars
+where available, optimization passes, functions, templates and included headers
+(`--brief` for the overview, `--json` for the complete machine-readable
+summary). `gnumonic headers` measures what compiling headers on their own costs:
+those the project includes with the most preprocessing below them. That is not
+what removing an include saves: what a header contains can depend on what comes
+before it, and the costs of headers overlap.
 `gnumonic export --out DIR` writes the data as CSV tables (units, functions,
 the time of each pass on each function, includes and every #include directive,
 passes, garbage collections, gnumonic's own time, timevars) for DuckDB, pandas or SQLite.
@@ -32,8 +32,10 @@ passes, garbage collections, gnumonic's own time, timevars) for DuckDB, pandas o
 `gnumonic report --html [FILE]` writes a single self-contained HTML file
 (default: `report.html` in the session directory) to explore the same data:
 when each compiler ran, what compile time went to, how the project's headers
-get into its units, lists of units, functions and templates, headers and
-passes, and the details of each. It needs a browser with
+get into its units, and lists of units, functions and templates, headers and
+passes with a page for each. The time of functions is that of the front end and
+of optimization, also of those no unit optimizes. Bars that are hatched are
+times that overlap, and do not add up. It needs a browser with
 `DecompressionStream` (any current one) and loads nothing from the network.
 The session keeps every measurement; the report embeds as much as `--limit`
 allows (`--limit 20` keeps up to 20 items per parent in every list, `--limit
@@ -103,9 +105,11 @@ everything but `gnumonic report --html` works. `npm run dev` serves the page wit
 the view data in `web/dev-data/view.json` (or the file in `GNUMONIC_VIEW`).
 
 The end-to-end tests run against the C++ drivers listed in
-`GNUMONIC_TEST_COMPILERS` (':'-separated, default `g++`); set
+`GNUMONIC_TEST_COMPILERS` (':'-separated, default `g++`). With the page built,
+they check the HTML report's numbers against the text report's (with Node.js
+22.18 or later) and render its pages (with the packages in `web/`); set
 `GNUMONIC_TEST_REQUIRE=1` to fail instead of skipping a compiler without plugin
-headers:
+headers or the page:
 
 ```sh
 GNUMONIC_TEST_COMPILERS=/usr/bin/g++-13:$PWD/toolchains/gcc-14.3.0/bin/g++ cargo test
