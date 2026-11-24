@@ -164,6 +164,7 @@ export function BarTree(p: Props) {
               ) : (
                 <span className={label}>{text}</span>
               )}
+              {n.gloss && <span className="bt-gloss">{n.gloss}</span>}
             </span>
             <span className="bt-bars">
               <span className={"bt-bar" + (n.overlaps ? " hatched" : "")} style={{ width: `calc((100% - 130px) * ${share(n.value)})` }} />
@@ -239,6 +240,7 @@ function Selected({ n, root, facts, link, onClose }: { n: FlameNode; root: Flame
             <b>{pct(n.value, root.value)}</b>
           </span>
         )}
+        {n.gloss && <span className="im-fact">{n.gloss}</span>}
         {unitsOf(n) && (
           <span className="im-fact">
             in <b>{unitsOf(n)}</b>

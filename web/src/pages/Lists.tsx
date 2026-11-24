@@ -67,7 +67,7 @@ export function FunctionsPage({ m }: { m: Model }) {
           { id: "name", label: "Function", value: (g) => m.str(g.group), render: (g) => <GroupName m={m} g={g} /> },
           { id: "time", label: "Optimization", num: true, bar: true, title: "Optimization time, summed over units; of a template, of its instances", value: (g) => g.total, render: (g) => dur(g.total) },
           { id: "units", label: "Units", num: true, title: "Units optimizing it", value: (g) => g.units.size },
-          { id: "rep", label: "Repeated", num: true, title: "Optimization time beyond optimizing each function once", value: (g) => g.repeated, render: (g) => (g.repeated ? dur(g.repeated) : "–") },
+          { id: "several", label: "Several units", num: true, title: "The optimization time of its functions that several units optimize", value: (g) => g.inSeveral, render: (g) => (g.inSeveral ? dur(g.inSeveral) : "–") },
         ]}
       />
     </div>

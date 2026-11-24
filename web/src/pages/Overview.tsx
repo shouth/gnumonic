@@ -9,7 +9,7 @@ import { UnitBars } from "../components/UnitBars";
 import { Fact, Section } from "../components/ui";
 import { TimeTree } from "../components/TimeTree";
 import { buildIncludeMap } from "../data/includeMap";
-import { buildTree, repeatedCompiles, runsTree } from "../data/flame";
+import { buildTree, repeatedRuns, runsTree } from "../data/flame";
 import { IncludeMap } from "../components/IncludeMap";
 import { Timevars } from "../components/Timevars";
 import { useMemo } from "react";
@@ -19,7 +19,7 @@ export function Overview({ m }: { m: Model }) {
   const tree = useMemo(() => buildTree(m), [m]);
   const graph = useMemo(() => buildIncludeMap(m), [m]);
   const runs = useMemo(() => runsTree(m), [m]);
-  const again = useMemo(() => repeatedCompiles(m), [m]);
+  const again = useMemo(() => repeatedRuns(m), [m]);
   const write = (m.view.units.write_ns ?? []).reduce((a, x) => a + x, 0);
   const walls = useMemo(() => new Map(m.units.map((u) => [u, m.wall(u)])), [m]);
   return (
@@ -44,12 +44,7 @@ export function Overview({ m }: { m: Model }) {
               <Fact value={b.cpus} label="CPUs" />
               <Fact value={pct(b.compiler_busy_ns, b.wall_ns)} label="busy" title="The part of the build's wall time while a compiler was running" />
               <Fact value={bytes(b.max_concurrent_rss_bytes)} label="peak memory" title="The largest sum of the peak resident set sizes of compilers running at once" />
-              {again.compiles > 0 && (
-                <>
-                  <Fact value={again.compiles} label="repeated runs" title="Runs with a source and options already compiled" />
-                  <Fact value={dur(again.wall)} label="repeated" title="The wall time beyond compiling each source once with the same options" />
-                </>
-              )}
+              {again > 0 && <Fact value={again} label="repeated runs" title="Runs with a source and options already compiled" />}
             </>
           }
         />

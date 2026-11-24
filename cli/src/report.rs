@@ -130,18 +130,19 @@ fn build_section(out: &mut String, summary: &Summary) {
             percent(other, b.compiler_wall_ns)
         ),
     ]);
-    let repeated: u64 = summary
+    let in_several: u64 = summary
         .functions
         .functions
         .iter()
-        .map(|f| f.repeated_ns)
+        .filter(|f| f.units > 1)
+        .map(|f| f.passes_ns)
         .sum();
     rows.push(vec![
-        "repeated".into(),
+        "in several units".into(),
         format!(
-            "{} ({} of compile time) optimizes functions that another unit also optimizes",
-            duration(repeated),
-            percent(repeated, b.compiler_wall_ns)
+            "{} ({} of compile time) optimizes functions that several units optimize",
+            duration(in_several),
+            percent(in_several, b.compiler_wall_ns)
         ),
     ]);
     if b.gc_ns > 0 {
@@ -299,10 +300,10 @@ fn groups_section(out: &mut String, summary: &Summary, top: usize) {
             vec![
                 abbreviate_templates(&g.name, MAX_NAME),
                 duration(g.passes_ns),
-                if g.repeated_ns == 0 {
+                if g.in_several_ns == 0 {
                     "-".to_owned()
                 } else {
-                    duration(g.repeated_ns)
+                    duration(g.in_several_ns)
                 },
                 g.units.to_string(),
                 g.instances.to_string(),
@@ -315,7 +316,7 @@ fn groups_section(out: &mut String, summary: &Summary, top: usize) {
         &[
             "function or template",
             "time",
-            "repeated*",
+            "several units*",
             "units",
             "instances",
             "defined in",
@@ -326,7 +327,7 @@ fn groups_section(out: &mut String, summary: &Summary, top: usize) {
     let _ = writeln!(
         out,
         "  instances: distinct functions (template instances) across units\n  \
-         * time spent optimizing functions that another unit also optimizes"
+         * the time of those of them that several units optimize"
     );
 }
 

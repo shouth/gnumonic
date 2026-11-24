@@ -5,7 +5,7 @@
 // not attribute to children is left as a "not attributed" node, so that the
 // chart never suggests more is known than was measured.
 
-import { BACKEND, limitNote, repeated, rowsOf, type BodyNode, type FnEntry, type FnPasses, type GroupEntry, type Model } from "./model";
+import { BACKEND, limitNote, rowsOf, type BodyNode, type FnEntry, type FnPasses, type GroupEntry, type Model } from "./model";
 import type { Sid } from "./types";
 import { PHASE_DESC } from "../components/ui";
 
@@ -23,6 +23,8 @@ export interface FlameNode {
   units?: Set<number>;
   /** What the block is, shown on hover. */
   title?: string;
+  /** A few words on what it is, where its name does not say so. */
+  gloss?: string;
   /** Its whole name, when the label is shortened. */
   name?: string;
   /** The value is a sum of times that can overlap. */
@@ -80,6 +82,28 @@ function withUnits(n: FlameNode, units: Map<number, number> | Set<number> | null
   return n;
 }
 
+/** What GCC's lists of passes are, and groups in them, whose names do not say so. */
+const PASS_GLOSS: Record<string, string> = {
+  all_lowering_passes: "builds the control flow",
+  all_small_ipa_passes: "early, per function",
+  all_regular_ipa_passes: "whole unit",
+  all_late_ipa_passes: "whole unit, late",
+  all_passes: "main, per function",
+  "*all_optimizations": "on GIMPLE",
+  "*all_optimizations_g": "on GIMPLE",
+  "*rest_of_compilation": "on RTL",
+  "*all-postreload": "after register allocation",
+};
+
+/** A block for a node of the pass tree. */
+function passBlock(m: Model, n: number): FlameNode {
+  const tree = m.view.pass_tree!;
+  const name = m.str(tree.name[n]);
+  const f = node(name + (tree.occurrence[n] > 1 ? ` #${tree.occurrence[n]}` : ""), "pass", 0, n);
+  f.gloss = PASS_GLOSS[name];
+  return f;
+}
+
 /**
  * A function's passes as blocks, nested as in GCC's pipeline: a pass's block
  * holds its nested passes, its own time as "itself", and what the report
@@ -91,8 +115,7 @@ function passNodes(m: Model, p: FnPasses | undefined, counted = true): FlameNode
   const byNode = new Map<number, FlameNode>();
   const self = new Map<number, number>();
   for (const [n, ns] of p.nodes) {
-    const occurrence = tree.occurrence[n];
-    byNode.set(n, node(m.str(tree.name[n]) + (occurrence > 1 ? ` #${occurrence}` : ""), "pass", 0, n));
+    byNode.set(n, passBlock(m, n));
     self.set(n, ns);
   }
   const top: FlameNode[] = [];
@@ -178,6 +201,12 @@ function bodiesByUnit(m: Model, rows: Iterable<number>): Map<Sid, Map<number, nu
     units.set(F.unit[i], (units.get(F.unit[i]) ?? 0) + ns);
   }
   return byKey;
+}
+
+/** The time in all_passes below some blocks, where GCC optimizes a function and generates its code after looking at the whole unit. */
+export function mainPasses(n: FlameNode): number {
+  if (n.kind === "pass" && n.label === "all_passes") return n.value;
+  return n.children.reduce((a, c) => a + mainPasses(c), 0);
 }
 
 /** The optimization of a function in each unit, with its passes there. */
@@ -460,8 +489,7 @@ function passBlocks(m: Model, self: Map<number, number>): FlameNode[] {
   const get = (n: number): FlameNode => {
     let f = byNode.get(n);
     if (!f) {
-      const occurrence = tree.occurrence[n];
-      f = node(m.str(tree.name[n]) + (occurrence > 1 ? ` #${occurrence}` : ""), "pass", 0, n);
+      f = passBlock(m, n);
       byNode.set(n, f);
       (tree.parent[n] >= 0 ? get(tree.parent[n]).children : top).push(f);
     }
@@ -579,24 +607,10 @@ function withParents(n: FlameNode): FlameNode {
   return n;
 }
 
-/** Compiles of a source with options it was already compiled with, and the wall time beyond compiling each once. */
-export function repeatedCompiles(m: Model): { compiles: number; wall: number; sources: number } {
+/** How many runs compile a source with options it was already compiled with. */
+export function repeatedRuns(m: Model): number {
   const U = m.view.units;
-  const groups = new Map<string, number[]>();
-  for (const u of U.options ? m.units : []) {
-    const k = U.source[u] + ":" + U.options![u];
-    const list = groups.get(k);
-    if (list) list.push(u);
-    else groups.set(k, [u]);
-  }
-  const out = { compiles: 0, wall: 0, sources: 0 };
-  const sources = new Set<Sid>();
-  for (const list of groups.values()) {
-    if (list.length < 2) continue;
-    out.compiles += list.length - 1;
-    out.wall += repeated(list.reduce((a, u) => a + m.wall(u), 0), list.length);
-    sources.add(U.source[list[0]]);
-  }
-  out.sources = sources.size;
-  return out;
+  const seen = new Set<string>();
+  for (const u of U.options ? m.units : []) seen.add(U.source[u] + ":" + U.options![u]);
+  return U.options ? m.nUnits - seen.size : 0;
 }

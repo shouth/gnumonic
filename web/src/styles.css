@@ -194,6 +194,7 @@ details summary { cursor: pointer; }
 .bt-row:hover, .bt-row.hovered { background: var(--bg-2); }
 .bt-row.selected { background: var(--accent-soft); }
 .bt-row.top .bt-label { font-weight: 600; }
+.bt-gloss { flex: 1 1000 0; min-width: 0; margin-left: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
 .bt-row.rest .bt-label { color: var(--muted); }
 .bt-name { display: flex; align-items: center; min-width: 0; padding-right: 12px; }
 /* A name: what it is told apart by, and what is around that. One that leads to

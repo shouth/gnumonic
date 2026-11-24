@@ -19,7 +19,6 @@ export interface FnEntry {
   file: Sid;
   line: number;
   total: number;
-  repeated: number;
   units: PerUnit;
   /** The front end's time in its body, in the units optimizing it. */
   body: number;
@@ -32,7 +31,8 @@ export interface GroupEntry {
   isTemplate: boolean;
   file: Sid;
   total: number;
-  repeated: number;
+  /** The optimization time of those of its functions that several units optimize. */
+  inSeveral: number;
   units: PerUnit;
   keys: Sid[];
   /** The front end's time in the bodies of its instances, all of them, and how many bodies. */
@@ -129,7 +129,6 @@ export interface Model {
   belowByUnit(file: Sid): Map<number, { own: number; total: number }>;
   headerMap: Map<Sid, HeaderEntry>;
   phases: PhaseEntry[];
-  repeatedTotal: number;
   fnRows: Ranges;
   passRows: Ranges;
   includeRows: Ranges;
@@ -159,11 +158,6 @@ export function limitNote(view: View, list: string, what: string): string {
   const limit = view.limits?.find(([name]) => name === list)?.[1];
   const kept = limit === null || limit === undefined ? "" : `This report keeps ${limit} ${what}; `;
   return `${kept}gnumonic report --html --limit ${list}=all keeps them all (--limit all: every list).`;
-}
-
-/** The work beyond optimizing a function once (as in the text report). */
-export function repeated(total: number, units: number): number {
-  return units <= 1 ? 0 : total - Math.floor(total / units);
 }
 
 function add(m: PerUnit, u: number, ns: number) {
@@ -265,7 +259,7 @@ export function buildModel(view: View): Model {
     if (!f) {
       f = {
         key: k, name: F.name[i], group: F.group[i], isTemplate: F.is_template[i],
-        file: F.file[i], line: F.line[i], total: 0, repeated: 0, units: new Map(), body: 0,
+        file: F.file[i], line: F.line[i], total: 0, units: new Map(), body: 0,
         bodies: fnBodies.get(k),
       };
       fnMap.set(k, f);
@@ -276,19 +270,16 @@ export function buildModel(view: View): Model {
     const gk = F.group[i];
     let g = groupMap.get(gk);
     if (!g) {
-      g = { group: gk, isTemplate: F.is_template[i], file: F.file[i], total: 0, repeated: 0, units: new Map(), keys: [], bodies: groupBodies.get(gk) };
+      g = { group: gk, isTemplate: F.is_template[i], file: F.file[i], total: 0, inSeveral: 0, units: new Map(), keys: [], bodies: groupBodies.get(gk) };
       groupMap.set(gk, g);
     }
     g.total += F.passes_ns[i];
     add(g.units, F.unit[i], F.passes_ns[i]);
   }
-  let repeatedTotal = 0;
   for (const f of fnMap.values()) {
-    f.repeated = repeated(f.total, f.units.size);
     const g = groupMap.get(f.group)!;
     g.keys.push(f.key);
-    g.repeated += f.repeated;
-    repeatedTotal += f.repeated;
+    if (f.units.size > 1) g.inSeveral += f.total;
   }
 
   // Passes, by (name, kind).
@@ -425,7 +416,6 @@ export function buildModel(view: View): Model {
       };
     })(),
     phases: view.phases.map((name, id) => ({ id, name, total: U.phases[id].reduce((a, b) => a + b, 0) })),
-    repeatedTotal,
     fnRows: ranges(F.unit, nUnits),
     passRows: ranges(P.unit, nUnits),
     includeRows: ranges(I.unit, nUnits),

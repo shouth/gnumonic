@@ -5,9 +5,9 @@
 // The same function is often compiled by many units: inline functions and
 // template instances (vague linkage) are compiled by every unit that uses
 // them, and the linker keeps one copy. Aggregating by function identity shows
-// that repeated work, which explicit instantiation (`extern template`),
-// moving definitions out of headers, or using a library in its compiled
-// rather than header-only form can remove.
+// in how many units each was optimized and what that took, which explicit
+// instantiation (`extern template`), moving definitions out of headers, or
+// using a library in its compiled rather than header-only form changes.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -31,8 +31,6 @@ pub struct FunctionTotal {
     pub in_project: bool,
     pub units: usize,
     pub passes_ns: u64,
-    /// The work beyond compiling it once: passes_ns * (units - 1) / units.
-    pub repeated_ns: u64,
     /// passes_ns weighted by each unit's share of the build's wall time.
     pub impact_ns: u64,
     pub comdat: bool,
@@ -54,7 +52,8 @@ pub struct GroupTotal {
     /// Instance compilations, counting each unit's copy.
     pub compilations: usize,
     pub passes_ns: u64,
-    pub repeated_ns: u64,
+    /// The part of passes_ns in functions that several units optimize.
+    pub in_several_ns: u64,
     pub impact_ns: u64,
 }
 
@@ -66,7 +65,8 @@ pub struct FileTotal {
     pub units: usize,
     pub functions: usize,
     pub passes_ns: u64,
-    pub repeated_ns: u64,
+    /// The part of passes_ns in functions that several units optimize.
+    pub in_several_ns: u64,
     pub impact_ns: u64,
 }
 
@@ -126,7 +126,6 @@ pub fn analyze(records: &[Invocation], root: &Path, share_factor: &[f64]) -> Fun
                 in_project: acc.in_project,
                 units,
                 passes_ns,
-                repeated_ns: repeated(passes_ns, units),
                 impact_ns: acc.impact as u64,
                 comdat: acc.comdat,
             }
@@ -161,7 +160,7 @@ pub fn analyze(records: &[Invocation], root: &Path, share_factor: &[f64]) -> Fun
                     instances: 0,
                     compilations: 0,
                     passes_ns: 0,
-                    repeated_ns: 0,
+                    in_several_ns: 0,
                     impact_ns: 0,
                 });
                 t.compilations += 1;
@@ -175,7 +174,7 @@ pub fn analyze(records: &[Invocation], root: &Path, share_factor: &[f64]) -> Fun
                 units: 0,
                 functions: 0,
                 passes_ns: 0,
-                repeated_ns: 0,
+                in_several_ns: 0,
                 impact_ns: 0,
             });
             ft.passes_ns += f.passes_ns;
@@ -183,17 +182,22 @@ pub fn analyze(records: &[Invocation], root: &Path, share_factor: &[f64]) -> Fun
             file_units.entry(file).or_default().insert(unit);
         }
     }
-    // Distinct instances and repeated work come from the per-function totals
-    // (of functions that were optimized, like the groups themselves).
+    // Distinct instances and what several units optimize come from the
+    // per-function totals (of functions that were optimized, like the groups
+    // themselves).
     for f in functions.iter().filter(|f| f.passes_ns > 0) {
         if let Some(t) = templates.get_mut(&group_key(&f.name).0) {
             t.instances += 1;
-            t.repeated_ns += f.repeated_ns;
+            if f.units > 1 {
+                t.in_several_ns += f.passes_ns;
+            }
         }
         let file = f.location.rsplit_once(':').map_or("", |(file, _)| file);
         if let Some(ft) = files.get_mut(file) {
             ft.functions += 1;
-            ft.repeated_ns += f.repeated_ns;
+            if f.units > 1 {
+                ft.in_several_ns += f.passes_ns;
+            }
         }
     }
     for (key, units) in template_units {
@@ -230,14 +234,6 @@ pub(crate) fn group_key(name: &str) -> (String, bool) {
     match template_key(name) {
         Some(key) => (key, true),
         None => (name.to_owned(), false),
-    }
-}
-
-pub(crate) fn repeated(total: u64, units: usize) -> u64 {
-    if units <= 1 {
-        0
-    } else {
-        total - total / units as u64
     }
 }
 
@@ -325,11 +321,5 @@ mod tests {
             "_ZN3fmt6detail13format_dragonE"
         );
         assert_eq!(strip_clone_suffix("foo"), "foo");
-    }
-
-    #[test]
-    fn repeated_work() {
-        assert_eq!(repeated(300, 3), 200);
-        assert_eq!(repeated(300, 1), 0);
     }
 }
