@@ -23,6 +23,8 @@ export interface FlameNode {
   units?: Set<number>;
   /** What the block is, shown on hover. */
   title?: string;
+  /** Its whole name, when the label is shortened. */
+  name?: string;
   /** The value is a sum of times that can overlap. */
   summed?: boolean;
   /** How many units the value is of, when it is a sum over them. */
@@ -80,7 +82,7 @@ function withUnits(n: FlameNode, units: Map<number, number> | Set<number> | null
 
 /**
  * A function's passes as blocks, nested as in GCC's pipeline: a pass's block
- * holds its nested passes, its own time as "(itself)", and what the report
+ * holds its nested passes, its own time as "itself", and what the report
  * left out under it. Values are inclusive, built from these parts.
  */
 function passNodes(m: Model, p: FnPasses | undefined, counted = true): FlameNode[] {
@@ -97,7 +99,7 @@ function passNodes(m: Model, p: FnPasses | undefined, counted = true): FlameNode
   const under = (parent: number) => (parent >= 0 ? byNode.get(parent)?.children : undefined) ?? top;
   for (const [n, f] of byNode) under(tree.parent[n]).push(f);
   for (const [parent, count, ns] of p.omitted) {
-    const label = counted ? `${count} other pass${count === 1 ? "" : "es"} (not in this report)` : "other passes (not in this report)";
+    const label = counted ? `${count} other pass${count === 1 ? "" : "es"}` : "other passes";
     const o = node(label, "omitted", ns);
     o.title = limitNote(m.view, "function-passes", "passes under each function or pass, the largest first");
     under(parent).push(o);
@@ -106,7 +108,7 @@ function passNodes(m: Model, p: FnPasses | undefined, counted = true): FlameNode
   const settle = (f: FlameNode): number => {
     const own = typeof f.ref === "number" && f.kind === "pass" ? self.get(f.ref) ?? 0 : 0;
     const nested = f.children.reduce((a, c) => a + settle(c), 0);
-    if (f.children.length > 0 && own > 0) f.children.push(node("(itself)", "pass", own));
+    if (f.children.length > 0 && own > 0) f.children.push(node("itself", "pass", own));
     if (f.kind !== "omitted") f.value = own + nested;
     return f.value;
   };
@@ -127,6 +129,7 @@ export function instanceLabel(group: string, name: string): string {
 function instanceNode(group: string, name: string, value: number, key: number | undefined, children: FlameNode[] = [], title?: string): FlameNode {
   const label = instanceLabel(group, name);
   const n = node(label, "fn", value, key, children);
+  if (label !== name) n.name = name;
   n.title = [label !== name ? name : undefined, title].filter(Boolean).join(" · ") || undefined;
   return n;
 }
@@ -324,7 +327,7 @@ function bodyNode(m: Model, unit: number | null, top: BodyNode): FlameNode {
       default: {
         // The limits keep at least one of what they cut.
         const [what, list, kept] = BODY_LISTS[parent?.children[0]?.level ?? 2];
-        n = node(`${plural(b.name, "other " + what)} (not in this report)`, "omitted", b.ns);
+        n = node(`${plural(b.name, "other " + what)}`, "omitted", b.ns);
         n.title = `${plural(b.bodies, "body")}. ${limitNote(m.view, list, kept)}`;
         return n;
       }
@@ -347,8 +350,8 @@ function frontEnd(m: Model, unit: number | null, value: number): FlameNode {
   if (pre.value > 0) front.children.push(...(inBodies.length > 0 || unit === null ? [pre] : pre.children));
   front.children.push(...inBodies, ...apart(m, unit === null ? null : [unit], ["frontend"]));
   return inBodies.length > 0
-    ? withRest(front, "everything else (not measured separately)", "What is left of the front end: declarations, classes, variables, and what comes before and after a function body" + (m.view.units.own_phases ? "" : ", and gnumonic's own work"))
-    : withRest(front, "parsing and template instantiation (not measured per header)");
+    ? withRest(front, "everything else", "What is left of the front end: declarations, classes, variables, and what comes before and after a function body" + (m.view.units.own_phases ? "" : ", and gnumonic's own work"))
+    : withRest(front, "parsing and template instantiation");
 }
 
 /** The time of reading the files a unit includes, or all units (null). */
@@ -451,7 +454,7 @@ export function unitsTree(m: Model, values: Map<number, number>, label: string, 
   return root;
 }
 
-/** Self times of pass nodes as blocks: a pass's block holds its nested passes and its own time as "(itself)". */
+/** Self times of pass nodes as blocks: a pass's block holds its nested passes and its own time as "itself". */
 function passBlocks(m: Model, self: Map<number, number>): FlameNode[] {
   const tree = m.view.pass_tree;
   if (!tree) return [];
@@ -471,7 +474,7 @@ function passBlocks(m: Model, self: Map<number, number>): FlameNode[] {
   const settle = (f: FlameNode): number => {
     const own = typeof f.ref === "number" ? self.get(f.ref) ?? 0 : 0;
     const nested = f.children.reduce((a, c) => a + settle(c), 0);
-    if (f.children.length > 0 && own > 0) f.children.push(node("(itself)", "pass", own));
+    if (f.children.length > 0 && own > 0) f.children.push(node("itself", "pass", own));
     f.value = own + nested;
     return f.value;
   };
@@ -562,10 +565,10 @@ export function runsTree(m: Model): FlameNode {
         : [...sets.values()].map((list, i) => {
             const own = options[i].filter((o) => !options.every((x) => x.includes(o))).map(m.str);
             const label = own.join(" ") || (named ? "without these options" : "another compiler or order of options");
-            return together(`${label} (${plural(list.length, "run")})`, "part", list.map(run), "Runs with the same compiler and options, named by the options not all runs of the source have; the sum of their wall times");
+            return together(`${label} · ${plural(list.length, "run")}`, "part", list.map(run), "Runs with the same compiler and options, named by the options not all runs of the source have; the sum of their wall times");
           });
     const same = sets.size === 1 && U.options ? " with the same options" : "";
-    rows.push(together(`${m.str(source)} (${plural(all.length, "run")}${same})`, "source", children, "A source compiled several times; the sum of the wall times of its runs"));
+    rows.push(together(`${m.str(source)} · ${plural(all.length, "run")}${same}`, "source", children, "A source compiled several times; the sum of the wall times of its runs"));
   }
   rows.sort(byValue);
   return withParents(node("build", "root", m.view.build.wall_ns, undefined, rows));

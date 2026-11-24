@@ -12,7 +12,7 @@ import { href } from "../route";
 import { PassFunctions } from "../components/PassFunctions";
 import { TimeTree } from "../components/TimeTree";
 import { UnitBars } from "../components/UnitBars";
-import { PageHead, Section } from "../components/ui";
+import { Fact, PageHead, Section } from "../components/ui";
 
 export function PassPage({ m, node, unit }: { m: Model; node: number; unit: number | null }) {
   const tree = m.view.pass_tree;
@@ -32,8 +32,10 @@ export function PassPage({ m, node, unit }: { m: Model; node: number; unit: numb
   const ancestors: number[] = [];
   for (let at = tree.parent[node]; at >= 0; at = tree.parent[at]) ancestors.unshift(at);
   const total = unit === null ? [...byUnit.values()].reduce((a, b) => a + b, 0) : byUnit.get(unit) ?? 0;
-  const nested = sub ? sub.children.some((c) => c.label !== "(itself)") : false;
+  const nested = sub ? sub.children.some((c) => c.label !== "itself") : false;
   const whole = unit === null ? m.view.build.compiler_wall_ns : m.wall(unit);
+
+  const share = <Fact value={pct(total, whole)} label={unit === null ? "of compile" : "of the unit"} title="With the passes nested in it; without garbage collection" />;
 
   return (
     <div className="page">
@@ -44,7 +46,7 @@ export function PassPage({ m, node, unit }: { m: Model; node: number; unit: numb
             In{" "}
             {ancestors.map((a, i) => (
               <span key={a}>
-                {i > 0 && <span className="muted"> › </span>}
+                {i > 0 && <span className="muted"> / </span>}
                 <a className="mono" href={href.pass(a, unit)}>{name(a)}</a>
               </span>
             ))}
@@ -54,33 +56,42 @@ export function PassPage({ m, node, unit }: { m: Model; node: number; unit: numb
         {unit !== null && (
           <>
             {ancestors.length > 0 ? "in " : "In "}
-            <a className="mono" href={href.unit(unit)}>{m.unitName(unit)}</a>. <a href={href.pass(node)}>In all units →</a>
+            <a className="mono" href={href.unit(unit)}>{m.unitName(unit)}</a>. <a href={href.pass(node)}>All units</a>
           </>
         )}
         </>
       } />
-      <Section
-        title={unit === null ? "Time by unit" : "Time"}
-        aside={<span className="head-value" title="Self time of the pass and of the passes nested in it">{dur(total)}</span>}
-        note={
-          unit === null ? (
-            <>
-              Including the passes nested in it, summed over the {byUnit.size} of {m.nUnits} units running it; {pct(total, whole)} of compile time. Garbage
-              collection is not part of it.
-            </>
-          ) : (
-            <>Including the passes nested in it; {pct(total, whole)} of the unit's wall time. Garbage collection is not part of it.</>
-          )
-        }
-      >
-        {unit === null && <UnitBars m={m} values={byUnit} label="all units" total={total} partition />}
-      </Section>
-      <Section title="Functions" note={`The functions with the most time in this pass, including the passes nested in it${unit === null ? ", summed over units" : ""}.`}>
-        <PassFunctions m={m} unit={unit} node={node} label={name(node)} total={total} />
+      {unit === null && (
+        <Section title="Time by unit" aside={<span className="head-value" title="Self time of the pass and of the passes nested in it">{dur(total)}</span>}>
+          <UnitBars
+            m={m}
+            values={byUnit}
+            label="all units"
+            total={total}
+            partition
+            facts={
+              <>
+                <Fact value={`${byUnit.size} of ${m.nUnits}`} label="units" title="Units running it" />
+                {share}
+                <Fact value={m.passRuns().get(node) ?? 0} label="runs" title="Times it ran, over all units" />
+              </>
+            }
+          />
+        </Section>
+      )}
+      <Section title="Functions" aside={unit === null ? undefined : <span className="head-value" title="Self time of the pass and of the passes nested in it">{dur(total)}</span>}>
+        <PassFunctions
+          m={m}
+          unit={unit}
+          node={node}
+          label={name(node)}
+          total={total}
+          facts={share}
+        />
       </Section>
       {sub && nested && (
-        <Section title="Nested passes" note={`The passes nested in it, as in GCC's pipeline; its own time as (itself).${unit === null ? " Summed over all units and functions." : ""}`}>
-          <TimeTree key={`${node}:${unit}`} m={m} root={sub} unit={unit} initiallyOpen={() => true} />
+        <Section title="Nested passes">
+          <TimeTree key={`${node}:${unit}`} m={m} root={sub} unit={unit} initiallyOpen={() => true} facts={share} />
         </Section>
       )}
     </div>

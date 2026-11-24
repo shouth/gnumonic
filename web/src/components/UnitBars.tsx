@@ -5,7 +5,7 @@
 // unit in either shows it in both, and hovering one shows it in both; a row of
 // several units shows them all. Selecting it again clears the selection.
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { unitsTree, type FlameNode } from "../data/flame";
 import type { Model } from "../data/model";
 import { href } from "../route";
@@ -25,6 +25,8 @@ interface Props {
   partition: boolean;
   /** Of each unit's part, what is not shared with others; the rest is hatched. */
   own?: Map<number, number>;
+  /** What the tree does not tell of the whole, shown while nothing is selected. */
+  facts: ReactNode;
   /** The rows, when they are not one per unit. */
   rows?: FlameNode;
 }
@@ -40,7 +42,7 @@ function leaves(n: FlameNode): FlameNode[] {
   return n.kind === "unit" ? [n] : n.children.flatMap(leaves);
 }
 
-export function UnitBars({ m, values, label, total, measure, partition, own, rows }: Props) {
+export function UnitBars({ m, values, label, total, measure, partition, own, facts, rows }: Props) {
   const root = useMemo(() => rows ?? unitsTree(m, values, label, total, own), [m, values, label, total, own, rows]);
   const byUnit = useMemo(() => new Map(leaves(root).map((n) => [n.ref as number, n])), [root]);
   const [selected, setSelected] = useState<FlameNode | null>(null);
@@ -90,6 +92,7 @@ export function UnitBars({ m, values, label, total, measure, partition, own, row
         reveal={reveal}
         linkOf={(n) => (n.kind === "unit" ? href.unit(n.ref as number) : undefined)}
         partition={partition}
+        facts={facts}
       />
     </div>
   );

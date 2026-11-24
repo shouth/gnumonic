@@ -5,11 +5,11 @@
 // with the time and the share beside it. Which rows are open, selected and
 // hovered is held by the caller, so that a chart can share it.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import type { FlameNode } from "../data/flame";
-import { dur, pct } from "../format";
+import { dur, functionParts, pathParts, pct } from "../format";
 import { colorClass, unitsOf } from "./Flame";
-import { Path } from "./ui";
+import { Icon, Name } from "./ui";
 
 export const STEP = 10;
 
@@ -44,6 +44,8 @@ interface Props {
   reveal: FlameNode | null;
   /** A page about the row's subject, if any. */
   linkOf?: (n: FlameNode) => string | undefined;
+  /** What the tree does not tell of the whole, shown while nothing is selected. */
+  facts: ReactNode;
   /** Whether children divide their parent's time, so that the rows not listed add up. */
   partition?: boolean;
 }
@@ -83,6 +85,8 @@ export function BarTree(p: Props) {
   const share = (v: number) => Math.min(v / Math.max(root.value, 1), 1);
 
   return (
+    <>
+      <Selected n={p.selected} root={root} facts={p.facts} link={p.linkOf?.(p.selected)} onClose={() => p.onSelect(p.selected)} />
     <div className="bar-tree" onMouseLeave={() => p.onHover(null)}>
       {rows.map((r, i) => {
         if (r.kind === "more") {
@@ -117,7 +121,9 @@ export function BarTree(p: Props) {
         // The whole is always open.
         const has = n.children.length > 0 && n !== root;
         const open = n === root || state.open.has(n);
+        const label = "bt-label" + (n.kind === "header" || n.kind === "group" || n.kind === "fn" || n.kind === "pass" || n.kind === "unit" ? " mono" : "");
         const link = p.linkOf?.(n);
+        const text = nameOf(n);
         return (
           <div
             key={i}
@@ -148,14 +154,15 @@ export function BarTree(p: Props) {
                     toggle(n);
                   }}
                 >
-                  {has ? (open ? "▾" : "▸") : ""}
+                  {has && <Icon name="chevron" className={open ? "open" : ""} />}
                 </button>
               )}
-              <span className={"bt-label" + (n.kind === "header" || n.kind === "group" || n.kind === "fn" || n.kind === "pass" || n.kind === "unit" || n.kind === "source" ? " mono" : "")}>{n.kind === "header" ? <Path path={n.label} /> : n.label}</span>
-              {link && (
-                <a className="bt-link" href={link} onClick={(e) => e.stopPropagation()} title="Open its page">
-                  →
+              {link ? (
+                <a className={label + " name-link"} href={link} onClick={(e) => e.stopPropagation()}>
+                  {text}
                 </a>
+              ) : (
+                <span className={label}>{text}</span>
               )}
             </span>
             <span className="bt-bars">
@@ -174,6 +181,72 @@ export function BarTree(p: Props) {
           </div>
         );
       })}
+    </div>
+    </>
+  );
+}
+
+function nameOf(n: FlameNode, name = n.label) {
+  if (n.parent === undefined) return name;
+  switch (n.kind) {
+    case "header":
+    case "unit": return <Name parts={pathParts(name)} />;
+    case "group":
+    case "fn": return <Name parts={functionParts(name)} />;
+    case "pass": return <Name parts={["", name, ""]} />;
+    default: return name;
+  }
+}
+
+const KINDS: Partial<Record<FlameNode["kind"], string>> = { header: "header", group: "function", fn: "function", pass: "pass", unit: "unit" };
+
+/** The selected row: its name, its time, and the way to its page. While nothing is selected, the whole and what the tree does not tell of it. */
+function Selected({ n, root, facts, link, onClose }: { n: FlameNode; root: FlameNode; facts: ReactNode; link?: string; onClose: () => void }) {
+  if (n === root) {
+    return (
+      <div className="im-bar">
+        <div className="im-line">
+          <span className="im-name" title={root.label}>{root.label}</span>
+        </div>
+        <div className="im-facts">{facts}</div>
+      </div>
+    );
+  }
+  const name = n.name ?? n.label;
+  const kind = KINDS[n.kind];
+  return (
+    <div className="im-bar">
+      <div className="im-line">
+        {kind && <span className="im-kind">{kind}</span>}
+        <span className={"im-name" + (kind ? " mono" : "")} title={name}>
+          {link ? (
+            <a className="name-link" href={link}>
+              {nameOf(n, name)}
+            </a>
+          ) : (
+            nameOf(n, name)
+          )}
+        </span>
+        <span className="im-open" />
+        <button className="im-close" aria-label="Clear the selection" onClick={onClose}>
+          <Icon name="close" />
+        </button>
+      </div>
+      <div className="im-facts">
+        <span className="im-fact">
+          <b>{dur(n.value)}</b>
+        </span>
+        {!n.summed && (
+          <span className="im-fact">
+            <b>{pct(n.value, root.value)}</b>
+          </span>
+        )}
+        {unitsOf(n) && (
+          <span className="im-fact">
+            in <b>{unitsOf(n)}</b>
+          </span>
+        )}
+      </div>
     </div>
   );
 }

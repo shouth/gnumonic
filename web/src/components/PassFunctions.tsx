@@ -4,7 +4,7 @@
 // as bars under the pass's total: what the report left out, and what no
 // function accounts for (IPA passes, say), as rows of their own.
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import type { FlameNode } from "../data/flame";
 import { limitNote, type Model } from "../data/model";
 import { href } from "../route";
@@ -21,9 +21,11 @@ interface Props {
   node: number;
   label: string;
   total: number;
+  /** What the tree does not tell of the whole, shown while nothing is selected. */
+  facts: ReactNode;
 }
 
-export function PassFunctions({ m, unit, node, label, total }: Props) {
+export function PassFunctions({ m, unit, node, label, total, facts }: Props) {
   const root = useMemo(() => {
     // Not a "root": its children are ordered by time, what is left out last.
     const root = make(label, "pass", total);
@@ -35,7 +37,7 @@ export function PassFunctions({ m, unit, node, label, total }: Props) {
     }
     if (data?.omitted) {
       const n = data.omitted.count;
-      const o = make(`${n} other function${n === 1 ? "" : "s"} (not in this report)`, "omitted", data.omitted.ns);
+      const o = make(`${n} other function${n === 1 ? "" : "s"}`, "omitted", data.omitted.ns);
       o.title = limitNote(m.view, "pass-functions", "functions under each pass, the largest first");
       root.children.push(o);
       listed += data.omitted.ns;
@@ -46,16 +48,18 @@ export function PassFunctions({ m, unit, node, label, total }: Props) {
   }, [m, unit, node, label, total]);
   const [state, setState] = useState<TreeState>({ open: new Set([root]), shown: new Map() });
   const [hovered, setHovered] = useState<FlameNode | null>(null);
+  const [selected, setSelected] = useState<FlameNode>(root);
   return (
     <BarTree
       root={root}
       state={state}
       onState={setState}
-      selected={root}
-      onSelect={() => {}}
+      selected={selected}
+      onSelect={(n) => setSelected(n === selected ? root : n)}
       hovered={hovered}
       onHover={setHovered}
       reveal={null}
+      facts={facts}
       linkOf={(n) => {
         const f = n.kind === "fn" && typeof n.ref === "number" ? m.fnMap.get(n.ref) : undefined;
         return f && href.fn(f.group, f.key);

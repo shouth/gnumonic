@@ -10,9 +10,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Model } from "../data/model";
 import { highlightEdge, highlightNode, type Highlight, type IncludeMap as Graph, type MapEdge, type MapNode } from "../data/includeMap";
 import type { Sid } from "../data/types";
-import { dur } from "../format";
+import { dur, pathParts } from "../format";
 import { href } from "../route";
-import { Path } from "./ui";
+import { Fact, Icon, Name } from "./ui";
 
 const ROW = 22;
 const BOX = 17;
@@ -125,7 +125,7 @@ export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props
   const what = (n: MapNode) =>
     n.kind === "source"
       ? `${dur(n.value)} preprocessing` + (single ? "" : ` in ${units(n.units.size)}`)
-      : `${dur(n.value)} below it (reading it and all it includes)` + (single ? "" : `, in ${units(n.units.size)}`);
+      : `${dur(n.value)} with includes` + (single ? "" : `, in ${units(n.units.size)}`);
   const about = (e: MapEdge) =>
     single ? (e.read.size ? "It read the file" : "The file was already read") : `in ${units(e.units.size)}; it read the file in ${e.read.size}, in the others that was already read`;
 
@@ -185,7 +185,7 @@ export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props
                   d={path(e)}
                   onMouseEnter={() => setHovered(e)}
                   onMouseLeave={leave}
-                  onMouseMove={(ev) => point(ev, `${base(name(e.from))} → ${base(name(e.to))}`, about(e))}
+                  onMouseMove={(ev) => point(ev, `${base(name(e.from))} includes ${base(name(e.to))}`, about(e))}
                   onClick={() => click(e)}
                 />
               ))}
@@ -282,30 +282,33 @@ function Legend({ single }: { single: boolean }) {
       <span title={single ? "The file was already read" : "In no unit did it read the file: it was already read"}>
         <i className="im-sample skipped" /> already read
       </span>
-      <span className="im-hint">Filled by time. Select a file or a line to see its paths.</span>
     </div>
-  );
-}
-
-function Fact({ value, label, title, kind }: { value: string | number; label: string; title?: string; kind?: string }) {
-  return (
-    <span className={"im-fact" + (kind ? " " + kind : "")} title={title}>
-      <b>{value}</b> {label}
-    </span>
   );
 }
 
 /** What is selected: its name and pages, and what is known of it. */
 function Selected({ m, target, light, edges, single, focus, onClose }: { m: Model; target: Target; light: Highlight; edges: MapEdge[]; single: boolean; focus?: Sid; onClose: () => void }) {
+  const here = (n: MapNode) => n.file === focus || (single && n.kind === "source");
+  // A file with one page leads to it by its name; those of a source's units are listed.
+  const named = (n: MapNode, name: string) => {
+    const of = here(n) ? [] : pagesOf(m, n);
+    const shown = <Name parts={pathParts(name)} />;
+    return of.length === 1 ? (
+      <a className="name-link" href={of[0].to}>
+        {shown}
+      </a>
+    ) : (
+      shown
+    );
+  };
   const pages = (nodes: MapNode[]) =>
     nodes
-      .filter((n) => n.file !== focus && !(single && n.kind === "source"))
+      .filter((n) => !here(n))
       .flatMap((n) => {
         const of = pagesOf(m, n);
-        return of.map((p) => (
+        return (of.length > 1 ? of : []).map((p) => (
           <a key={p.to} href={p.to} title={`Open the page of ${m.str(n.file)}`}>
-            {of.length > 1 ? p.label : nodes.length > 1 ? base(m.str(n.file)) : "Open page"}
-            <span aria-hidden="true"> →</span>
+            {p.label}
           </a>
         ));
       });
@@ -315,7 +318,7 @@ function Selected({ m, target, light, edges, single, focus, onClose }: { m: Mode
       <span className="mono im-name">{name}</span>
       <span className="im-open">{pages(nodes)}</span>
       <button className="im-close" aria-label="Clear the selection" onClick={onClose}>
-        ×
+        <Icon name="close" />
       </button>
     </div>
   );
@@ -329,7 +332,7 @@ function Selected({ m, target, light, edges, single, focus, onClose }: { m: Mode
         {head(
           "include",
           <>
-            {base(m.str(target.from.file))} <span className="muted">→</span> {base(m.str(target.to.file))}
+            {named(target.from, base(m.str(target.from.file)))} <span className="muted">includes</span> {named(target.to, base(m.str(target.to.file)))}
           </>,
           [target.from, target.to],
         )}
@@ -342,9 +345,9 @@ function Selected({ m, target, light, edges, single, focus, onClose }: { m: Mode
           ) : (
             <>
               <Fact value={target.units.size} label="units" title="Units with this include" />
-              <Fact value={target.read.size} label="read the file" title="Units in which it read the file; in the others that was already read" />
-              <Fact value={other} label="with other paths to it" title={others} kind="other" />
-              <Fact value={target.units.size - other} label="with no other path" title={none} />
+              <Fact value={target.read.size} label="reading it" title="Units in which it read the file; in the others that was already read" />
+              <Fact value={other} label="other paths" title={others} kind="other" />
+              <Fact value={target.units.size - other} label="no other path" title={none} />
             </>
           )}
         </div>
@@ -354,15 +357,15 @@ function Selected({ m, target, light, edges, single, focus, onClose }: { m: Mode
   const into = edges.filter((e) => e.to === target).length;
   return (
     <>
-      {head(target.kind === "source" ? "unit" : target.kind === "project" ? "project header" : "header from outside", <Path path={m.str(target.file)} />, [target])}
+      {head(target.kind === "source" ? "unit" : target.kind === "project" ? "project header" : "header from outside", named(target, m.str(target.file)), [target])}
       <div className="im-facts">
         {target.kind === "source" ? (
           <Fact value={dur(target.value)} label="preprocessing" />
         ) : (
-          <Fact value={dur(target.value)} label="with all it includes" title={"Reading it and all it includes" + (single ? "" : ", in all units")} />
+          <Fact value={dur(target.value)} label="with includes" title={"Reading it and all it includes" + (single ? "" : ", in all units")} />
         )}
         {!single && <Fact value={target.units.size} label={target.units.size === 1 ? "unit" : "units"} />}
-        {target.kind !== "source" && <Fact value={into} label={into === 1 ? "file includes it" : "files include it"} title="Files of the project with an include of it" />}
+        {target.kind !== "source" && <Fact value={into} label={into === 1 ? "includer" : "includers"} title="Files of the project with an include of it" />}
       </div>
     </>
   );

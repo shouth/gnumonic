@@ -27,6 +27,39 @@ export function basename(p: string): string {
 }
 
 /** Collapse template argument lists of long names, as the text report does. */
+/** A name in three: what comes before what tells it apart, that, and the rest. */
+export type NameParts = [string, string, string];
+
+/** "ns::f<int>" as ["ns::", "f", "<int>"]. */
+export function functionParts(name: string): NameParts {
+  // An instance under its template: its arguments are what tells it apart.
+  if (name.startsWith("…")) return ["", name.slice(1), ""];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < name.length; i++) {
+    const c = name[i];
+    // What follows are the operator's own characters.
+    if (depth === 0 && name.startsWith("operator", i) && !/\w/.test(name[i - 1] ?? "")) break;
+    if (c === "<" || c === "(" || c === "{" || c === "[") depth++;
+    else if (c === ">" || c === ")" || c === "}" || c === "]") depth--;
+    else if (c === ":" && name[i + 1] === ":" && depth === 0) {
+      start = i + 2;
+      i++;
+    }
+  }
+  const rest = name.slice(start);
+  const end = rest.startsWith("operator") || rest.startsWith("<") ? -1 : rest.search(/[<(]/);
+  return end > 0 ? [name.slice(0, start), rest.slice(0, end), rest.slice(end)] : [name.slice(0, start), rest, ""];
+}
+
+/** A path, and what a unit is told apart by: "dir/a.cc [variant]". */
+export function pathParts(path: string): NameParts {
+  const at = path.indexOf(" [");
+  const file = at < 0 ? path : path.slice(0, at);
+  const cut = file.lastIndexOf("/") + 1;
+  return [file.slice(0, cut), file.slice(cut), at < 0 ? "" : path.slice(at)];
+}
+
 export function abbreviate(name: string, max = 90): string {
   if (name.length <= max) return name;
   let out = "";

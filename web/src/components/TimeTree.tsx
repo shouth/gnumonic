@@ -4,7 +4,7 @@
 // numbers, sharing one selection. Selecting a block in the chart opens the
 // bars down to it; hovering a block or a row shows it in both.
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { FlameNode } from "../data/flame";
 import type { Model } from "../data/model";
 import { href } from "../route";
@@ -16,11 +16,13 @@ interface Props {
   root: FlameNode;
   /** The unit the tree is of (null: all units), for links to pass pages. */
   unit?: number | null;
+  /** What the tree does not tell of the whole, shown while nothing is selected. */
+  facts: ReactNode;
   /** Blocks open in the bars at first (default: the front end and optimization). */
   initiallyOpen?: (n: FlameNode) => boolean;
 }
 
-export function TimeTree({ m, root, unit = null, initiallyOpen }: Props) {
+export function TimeTree({ m, root, unit = null, facts, initiallyOpen }: Props) {
   const [selected, setSelected] = useState<FlameNode>(root);
   const [hovered, setHovered] = useState<FlameNode | null>(null);
   const [reveal, setReveal] = useState<FlameNode | null>(null);
@@ -51,7 +53,6 @@ export function TimeTree({ m, root, unit = null, initiallyOpen }: Props) {
   };
 
   const linkOf = (n: FlameNode) => {
-    if (n.ref === "preprocessing" && unit === null) return href.headers;
     if (typeof n.ref !== "number") return undefined;
     if (n.kind === "header" && m.headerMap.has(n.ref)) return href.header(n.ref);
     if (n.kind === "group" && m.groupMap.has(n.ref)) return href.group(n.ref);
@@ -78,6 +79,7 @@ export function TimeTree({ m, root, unit = null, initiallyOpen }: Props) {
         onHover={setHovered}
         reveal={reveal}
         linkOf={linkOf}
+        facts={facts}
       />
     </div>
   );

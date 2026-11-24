@@ -1,17 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ReactNode } from "react";
+import type { NameParts } from "../format";
 
-export function Section({ title, note, children, aside }: { title: string; note?: ReactNode; children: ReactNode; aside?: ReactNode }) {
+export function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
   return (
     <section className="section">
       <div className="section-head">
         <h2>{title}</h2>
         {aside}
       </div>
-      {note && <p className="note">{note}</p>}
       {children}
     </section>
+  );
+}
+
+/** A number and what it is; exactly, on hover. `mark` is the part of the bars it is. */
+export function Fact({ value, label, title, kind, mark }: { value: string | number; label: string; title?: string; kind?: string; mark?: "own" | "shared" }) {
+  return (
+    <span className={"im-fact" + (kind ? " " + kind : "")} title={title}>
+      {mark && <span className={"mark " + mark} />}
+      <b>{value}</b> {label}
+    </span>
+  );
+}
+
+const ICONS = { chevron: "M4 2.5 7.5 6 4 9.5", close: "M3 3 9 9M9 3 3 9", up: "M3 7.5 6 4.5 9 7.5", down: "M3 4.5 6 7.5 9 4.5" };
+
+export function Icon({ name, className = "" }: { name: keyof typeof ICONS; className?: string }) {
+  return (
+    <svg className={"icon " + className} viewBox="0 0 12 12" aria-hidden="true">
+      <path d={ICONS[name]} />
+    </svg>
   );
 }
 
@@ -50,13 +70,14 @@ export const PHASE_DESC: Record<string, string> = {
   finish: "shutdown",
 };
 
-/** A path that gives up its directories first when there is no room. */
-export function Path({ path }: { path: string }) {
-  const at = path.lastIndexOf("/") + 1;
+/** A name that gives up what is around it first when there is no room. */
+export function Name({ parts }: { parts: NameParts }) {
+  const [pre, core, post] = parts;
   return (
-    <span className="path">
-      <span className="path-dir">{path.slice(0, at)}</span>
-      <span>{path.slice(at)}</span>
+    <span className="nm">
+      {pre && <span className="nm-pre">{pre}</span>}
+      <span className="nm-core">{core}</span>
+      {post && <span className="nm-post">{post}</span>}
     </span>
   );
 }

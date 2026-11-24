@@ -10,7 +10,7 @@ import { Table } from "../components/Table";
 import { IncludeMap } from "../components/IncludeMap";
 import { buildIncludeMap, mapAround, mapOfUnit } from "../data/includeMap";
 import { Timeline } from "../components/Timeline";
-import { PageHead, Section } from "../components/ui";
+import { Fact, PageHead, Section } from "../components/ui";
 import { UnitBars } from "../components/UnitBars";
 import { TimeTree } from "../components/TimeTree";
 import { fileTree, functionTree, groupTree, unitTree, type FlameNode } from "../data/flame";
@@ -44,40 +44,33 @@ export function UnitPage({ m, u }: { m: Model; u: number }) {
     <div className="page">
       <PageHead kind="unit" title={m.unitName(u)} mono sub={
         <>
-          {compiles > 1 && <>One of {compiles} compiles of {m.str(U.source[u])}. </>}
+          {compiles > 1 && <>One of {compiles} compiles of {m.str(U.source[u])} </>}
           {U.errors[u] && <span className="err">The compiler reported errors.</span>}
         </>
       } />
       <Section
         title="Wall"
         aside={<span className="head-value" title="From the start to the end of the compiler run">{dur(wall)}</span>}
-        note={
-          <>
-            From {dur(U.start_ns[u])} to {dur(U.end_ns[u])} after the build started; {pct(wall, V.build.wall_ns)} of the build's wall time.
-          </>
-        }
       >
         <Timeline m={m} highlight={{ units: self, label: "wall" }} lane={8} />
-        <p className="facts-line">
-          <span title="User and system time of the compiler run">
-            CPU <b>{dur(U.cpu_ns[u])}</b>
-          </span>
-          <span title="Peak resident set size of the compiler run">
-            Peak memory <b>{bytes(U.peak_rss_bytes[u])}</b>
-          </span>
-          <span title="The build's wall time, each instant divided among the compilers running then">
-            Share of the build <b>{dur(U.share_ns[u])}</b>
-          </span>
-        </p>
       </Section>
-      <Section title="Inside this unit" note="Measured time, each part under the one it belongs to: the phases in the order GCC runs them, then headers and functions.">
-        <TimeTree key={u} m={m} root={tree} unit={u} />
+      <Section title="Inside this unit">
+        <TimeTree
+          key={u}
+          m={m}
+          root={tree}
+          unit={u}
+          facts={
+            <>
+              <Fact value={pct(U.share_ns[u], V.build.wall_ns)} label="of the build" title="The build's wall time divided among the compilers running at each instant" />
+              <Fact value={dur(U.cpu_ns[u])} label="CPU" title="User and system time of the compiler run" />
+              <Fact value={bytes(U.peak_rss_bytes[u])} label="memory" title="Peak resident set size of the compiler run" />
+            </>
+          }
+        />
       </Section>
       {graph && (
-        <Section
-          title="Includes"
-          note="The #include directives in the project's files, also those that read nothing because the file was already read. Headers from outside are shown where the project includes them."
-        >
+        <Section title="Includes">
           <IncludeMap key={"includes" + u} m={m} graph={graph} single />
         </Section>
       )}
@@ -109,8 +102,8 @@ export function GroupPage({ m, g }: { m: Model; g: number }) {
     <div className="page">
       <PageHead kind={grp.isTemplate ? "template" : "function"} title={m.str(grp.group)} mono sub={
         <>
-        Defined in <DefinedIn m={m} file={grp.file} line={single?.line} />
-        {grp.isTemplate && <>. Template arguments are collapsed: its {grp.keys.length} instances are grouped.</>}
+        <DefinedIn m={m} file={grp.file} line={single?.line} />
+        {grp.isTemplate && <> · {grp.keys.length} instance{grp.keys.length === 1 ? "" : "s"}</>}
         </>
       } />
       {tree && (
@@ -118,14 +111,7 @@ export function GroupPage({ m, g }: { m: Model; g: number }) {
           key={g}
           m={m}
           root={tree}
-          note={
-            <>
-              <Share m={m} total={grp.total} repeated={grp.repeated} units={grp.units} />
-              <br />
-              The front end's time in {single ? "its body" : grp.isTemplate ? "the bodies of its instances (not in the template's definition)" : "their bodies"}, and
-              the optimization passes run on {single ? "it" : "them"}. Each unit does its own; {single ? "the totals are" : "a function's row is"} the sum over its units.
-            </>
-          }
+          facts={<Share m={m} total={grp.total} repeated={grp.repeated} units={grp.units} several={!single} />}
         />
       )}
     </div>
@@ -133,25 +119,27 @@ export function GroupPage({ m, g }: { m: Model; g: number }) {
 }
 
 /** What a function or the functions of a group took, as a part of the tree of all time. */
-function TimeOf({ m, root, note }: { m: Model; root: FlameNode; note: ReactNode }) {
+function TimeOf({ m, root, facts }: { m: Model; root: FlameNode; facts: ReactNode }) {
   if (root.children.length === 0) return null;
   return (
     <Section
       title="Front end and optimization"
       aside={<span className="head-value" title="The front end's time in the bodies, and the time of the optimization passes, summed over units">{dur(root.value)}</span>}
-      note={note}
     >
-      <TimeTree m={m} root={root} />
+      <TimeTree m={m} root={root} facts={facts} />
     </Section>
   );
 }
 
 /** How much of the build the optimization of a function or template is, and how often it is done. */
-function Share({ m, total, repeated, units }: { m: Model; total: number; repeated: number; units: PerUnit }) {
+function Share({ m, total, repeated, units, several }: { m: Model; total: number; repeated: number; units: PerUnit; several: boolean }) {
+  // Of one function the tree tells the units.
   return (
     <>
-      Optimized in {units.size} of {m.nUnits} units: {dur(total)}, {pct(total, m.view.build.compiler_wall_ns)} of compile time.{" "}
-      {repeated ? <>{dur(repeated)} of that is beyond optimizing each function once.</> : units.size > 1 && <>No function is optimized in more than one unit.</>}
+      {several && <Fact value={`${units.size} of ${m.nUnits}`} label="units" title="Units optimizing it" />}
+      <Fact value={pct(total, m.view.build.compiler_wall_ns)} label="optimizing" title="The time optimizing it, of the wall time of all compiler runs" />
+      {several && <Fact value={dur(Math.max(0, ...units.values()))} label="max per unit" title="The most optimization time in one unit" />}
+      {repeated > 0 && <Fact value={dur(repeated)} label="repeated" title="Optimization time beyond optimizing each function once" />}
     </>
   );
 }
@@ -165,22 +153,17 @@ export function FunctionPage({ m, g, k }: { m: Model; g: number; k: number }) {
     <div className="page">
       <PageHead kind="function" title={m.str(f.name)} mono sub={
         <>
-        Defined at <DefinedIn m={m} file={f.file} line={f.line} />
+        <DefinedIn m={m} file={f.file} line={f.line} />
         {(grp.isTemplate || grp.keys.length > 1) && (
           <>
-            . {grp.isTemplate ? "Instance of" : "One of the functions named"}{" "}
-            <a className="mono" href={href.group(grp.group)}>{abbreviate(m.str(grp.group), 60)}</a> ({grp.keys.length})
+            {" · "}
+            {grp.isTemplate ? "instance of" : "one of the functions named"}{" "}
+            <a className="mono" href={href.group(grp.group)}>{abbreviate(m.str(grp.group), 60)}</a>
           </>
         )}
         </>
       } />
-      {tree && <TimeOf key={k} m={m} root={tree} note={
-        <>
-          <Share m={m} total={f.total} repeated={f.repeated} units={f.units} />
-          <br />
-          The front end's time in its body, and the optimization passes run on it, unit by unit. The totals are the sums over the units.
-        </>
-      } />}
+      {tree && <TimeOf key={k} m={m} root={tree} facts={<Share m={m} total={f.total} repeated={f.repeated} units={f.units} several={false} />} />}
     </div>
   );
 }
@@ -217,42 +200,44 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
   const sum = (v: Map<number, number>) => [...v.values()].reduce((a, b) => a + b, 0);
   const below = sum(by.total);
   const own = sum(by.own);
-  const inC = [...h.units].some((u) => m.str(m.view.units.frontend[u]) === "cc1");
   return (
     <div className="page">
       <PageHead kind="header" title={m.str(file)} mono />
       <Section
-        title="Preprocessing below it"
-        aside={<span className="head-value" title="Preprocessing the file and all it includes, summed over units">{dur(below)}</span>}
-        note={
-          <>
-            Reading it and all it includes, also what was already read, in the {by.total.size} of {m.nUnits} units whose includes lead to it. The solid part is the
-            file itself: {dur(own)}; the hatched part is the files it includes, which others may include too. It is not what leaving it out would save.
-          </>
-        }
+        title="Preprocessing"
+        aside={<span className="head-value" title="Reading the file and all it includes, also what was already read, summed over units">{dur(below)}</span>}
       >
-        <UnitBars m={m} values={by.total} own={by.own} label="all units" total={below} partition />
-        <p className="facts-line">
-          <span title="Size of the file alone">
-            Size <b>{h.bytes != null ? size(h.bytes) : "unknown"}</b>
-          </span>
-          {h.cost && (
-            <span title="Compile time of the header on its own, measured by gnumonic headers">
-              Compiled alone <b>{h.cost.standalone_ns != null ? dur(h.cost.standalone_ns) : "–"}</b>
-              {h.cost.error && <> ({h.cost.error})</>}
-            </span>
-          )}
-        </p>
+        <UnitBars
+          m={m}
+          values={by.total}
+          own={by.own}
+          label="all units"
+          total={below}
+          partition
+          facts={
+            <>
+              <Fact value={`${by.total.size} of ${m.nUnits}`} label="units" title="Units whose includes lead to it" />
+              <Fact mark="own" value={dur(own)} label="itself" title="Reading the file, without what it includes" />
+              <Fact mark="shared" value={dur(below - own)} label="included" title="Reading the files it includes; other headers may include them, too" />
+              <Fact value={m.below(file)?.count ?? 0} label="files" title="Files its includes lead to, in any unit" />
+              <Fact value={h.bytes != null ? size(h.bytes) : "unknown"} label="size" title="Size of the file" />
+              {h.cost && (
+                <Fact
+                  value={h.cost.standalone_ns != null ? dur(h.cost.standalone_ns) : "failed"}
+                  label="alone"
+                  title={"Compile time of the header on its own, measured by gnumonic headers" + (h.cost.error ? `: ${h.cost.error}` : "")}
+                />
+              )}
+            </>
+          }
+        />
       </Section>
       {around ? (
-        <Section
-          title="Includes around it"
-          note="The includes of the project's files that lead to it and those it leads to, also those that read nothing because the file was already read."
-        >
+        <Section title="Includes around it">
           <IncludeMap key={file} m={m} graph={around} focus={file} keep={40} />
         </Section>
       ) : (
-      <Section title="Included from" note="Files that include it directly">
+      <Section title="Included from">
         <Table<{ f: number; n: number }>
           rows={includers}
           rowKey={(e) => e.f}
@@ -271,15 +256,13 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
         <Section
           title="Functions defined here"
           aside={<span className="head-value" title="The front end's time in the bodies of the functions defined in this file, and the time of the optimization passes run on them, summed over units">{dur(functions.value)}</span>}
-          note={
-            <>
-              The front end's time in the bodies of the functions defined in this file, and the time of the optimization passes run on them, summed over
-              units. It tells where the code is written, not what removing an include would save.
-              {inC && <> In C, the front end's time in them is part of preprocessing.</>}
-            </>
-          }
         >
-          <TimeTree key={"functions" + file} m={m} root={functions} />
+          <TimeTree
+            key={"functions" + file}
+            m={m}
+            root={functions}
+            facts={<Fact value={pct(functions.value, m.view.build.compiler_wall_ns)} label="of compile" title="Of the wall time of all compiler runs" />}
+          />
         </Section>
       )}
     </div>

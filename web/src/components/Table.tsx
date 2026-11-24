@@ -4,6 +4,7 @@
 // Only the visible rows are rendered, so it holds any number of rows.
 
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
+import { Icon } from "./ui";
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 export interface Column<T> {
@@ -74,7 +75,7 @@ export function Table<T>(p: Props<T>) {
     scrollMargin: offset,
   });
 
-  const grid = p.columns.map((c) => c.width ?? (c.bar ? "200px" : c.num ? "100px" : "minmax(0, 1fr)")).join(" ");
+  const grid = p.columns.map((c) => c.width ?? (c.bar ? "240px" : c.num ? "120px" : "minmax(0, 1fr)")).join(" ");
   // The largest value of each bar column, over all rows (filtering keeps the scale).
   const maxOf = useMemo(() => {
     const m = new Map<string, number>();
@@ -106,7 +107,7 @@ export function Table<T>(p: Props<T>) {
             }}
           >
             {c.label}
-            {c.id === sort && <span className="arrow">{asc ? " ↑" : " ↓"}</span>}
+            {c.id === sort && <Icon name={asc ? "up" : "down"} />}
           </button>
         ))}
       </div>

@@ -20,14 +20,7 @@ export function Timevars({ m, unit }: { m: Model; unit: number | null }) {
   if (rows.length === 0) return null;
   const total = unit === null ? m.view.build.compiler_wall_ns : m.wall(unit);
   return (
-    <Section
-      title="GCC's own timers"
-      note={
-        unit === null
-          ? `As GCC reported them with -ftime-report, in ${m.timevarUnits} of ${m.nUnits} units; they overlap.`
-          : "As GCC reported them with -ftime-report; they overlap."
-      }
-    >
+    <Section title="GCC's own timers">
       <Table
         rows={rows}
         rowKey={(t) => t.name}
@@ -37,9 +30,9 @@ export function Timevars({ m, unit }: { m: Model; unit: number | null }) {
         search={(t) => t.name}
         columns={[
           { id: "name", label: "Timer", value: (t) => t.name, render: (t) => <span className="mono">{t.name.replace(/^\|/, "")}</span> },
-          { id: "time", label: "Wall", num: true, value: (t) => t.wall, render: (t) => dur(t.wall) },
-          { id: "share", label: unit === null ? "Of compile" : "Of the unit", num: true, width: "110px", value: (t) => t.wall, render: (t) => pct(t.wall, total) },
-          ...(unit === null ? [{ id: "units", label: "Units", num: true, width: "70px", value: (t: { units: number }) => t.units }] : []),
+          { id: "time", label: "Wall", num: true, bar: true, title: "As GCC reported it with -ftime-report; timers overlap", value: (t) => t.wall, render: (t) => dur(t.wall) },
+          { id: "share", label: unit === null ? "Of compile" : "Of the unit", num: true, value: (t) => t.wall, render: (t) => pct(t.wall, total) },
+          ...(unit === null ? [{ id: "units", label: "Units", num: true, title: "Units GCC reported it in", value: (t: { units: number }) => t.units }] : []),
         ]}
       />
     </Section>
