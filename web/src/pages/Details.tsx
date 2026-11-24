@@ -13,7 +13,7 @@ import { Timeline } from "../components/Timeline";
 import { Fact, FoldedSection, PageHead, Section } from "../components/ui";
 import { UnitBars } from "../components/UnitBars";
 import { TimeTree } from "../components/TimeTree";
-import { fileTree, functionTree, groupTree, mainPasses, unitTree, type FlameNode } from "../data/flame";
+import { fileTree, functionTree, groupTree, unitTree, type FlameNode } from "../data/flame";
 import { Timevars } from "../components/Timevars";
 
 function NotFound() {
@@ -122,7 +122,7 @@ export function GroupPage({ m, g }: { m: Model; g: number }) {
           key={g}
           m={m}
           root={tree}
-          facts={<Share m={m} total={grp.total} inSeveral={single ? 0 : grp.inSeveral} units={grp.units} all={grp.allUnits} several={!single} main={tree ? mainPasses(tree) : 0} />}
+          facts={<Share m={m} total={grp.total} inSeveral={single ? 0 : grp.inSeveral} units={grp.units} all={grp.allUnits} several={!single} main={grp.keys.reduce((a, k) => a + m.fnMap.get(k)!.main, 0)} />}
         />
       )}
     </div>
@@ -176,7 +176,7 @@ export function FunctionPage({ m, g, k }: { m: Model; g: number; k: number }) {
         <Inline m={m} keys={[k]} />
         </>
       } />
-      {tree && <TimeOf key={k} m={m} root={tree} facts={<Share m={m} total={f.total} inSeveral={0} units={f.units} all={0} several={false} main={mainPasses(tree)} />} />}
+      {tree && <TimeOf key={k} m={m} root={tree} facts={<Share m={m} total={f.total} inSeveral={0} units={f.units} all={0} several={false} main={f.main} />} />}
     </div>
   );
 }

@@ -17,10 +17,16 @@ export type Page =
   /** A pass instance (pass tree node), over all units or in one. */
   | { page: "pass"; node: number; unit: number | null };
 
+/** A row of something in a URL: a whole number, not below 0. */
+function index(text: string): number | null {
+  return /^\d+$/.test(text) ? Number(text) : null;
+}
+
 export function parse(hash: string): Page {
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
-  const n = parts.slice(1).map(Number);
-  const ok = n.every((x) => Number.isInteger(x) && x >= 0);
+  const ids = parts.slice(1).map(index);
+  const n = ids.map((x) => x ?? 0);
+  const ok = !ids.includes(null);
   switch (parts[0]) {
     case "units":
       return parts.length === 2 && ok ? { page: "unit", unit: n[0] } : { page: "units" };
@@ -30,10 +36,11 @@ export function parse(hash: string): Page {
     case "headers":
       return parts.length === 2 && ok ? { page: "header", file: n[0] } : { page: "headers" };
     case "passes":
-      if (parts.length === 4 && parts[2] === "units" && Number.isInteger(Number(parts[1])) && Number.isInteger(Number(parts[3])))
-        return { page: "pass", node: Number(parts[1]), unit: Number(parts[3]) };
-      if (parts.length === 2 && ok) return { page: "pass", node: n[0], unit: null };
-      return { page: "passes" };
+      if (parts.length === 4 && parts[2] === "units") {
+        const [node, unit] = [index(parts[1]), index(parts[3])];
+        return node === null || unit === null ? { page: "passes" } : { page: "pass", node, unit };
+      }
+      return parts.length === 2 && ok ? { page: "pass", node: n[0], unit: null } : { page: "passes" };
     default:
       return { page: "overview" };
   }

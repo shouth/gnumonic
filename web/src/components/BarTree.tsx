@@ -18,7 +18,7 @@ export const STEP = 10;
  * is not attributed, or not in the report, always shows, last.
  */
 export function orderedChildren(n: FlameNode): { kids: FlameNode[]; unattributed: FlameNode[] } {
-  if (n.kind === "root") return { kids: n.children, unattributed: [] };
+  if (n.inOrder) return { kids: n.children, unattributed: [] };
   const last = (c: FlameNode) => c.ref === "whole" || c.kind === "rest" || c.kind === "omitted" || c.kind === "gc";
   return {
     kids: n.children.filter((c) => !last(c)).sort((a, b) => b.value - a.value),

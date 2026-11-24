@@ -31,6 +31,8 @@ export interface FlameNode {
   summed?: boolean;
   /** How many units the value is of, when it is a sum over them. */
   unitCount?: number;
+  /** Its children are in an order of their own, like the phases; else they are shown by time. */
+  inOrder?: boolean;
   /** The value overlaps that of others outside this tree: the bar is hatched. */
   overlaps?: boolean;
   /** Filled by layout: offset from the root's start, width, depth. */
@@ -161,7 +163,9 @@ function instanceNode(group: string, name: string, value: number, key: number | 
 function frontAndBack(label: string, front: FlameNode, back: FlameNode): FlameNode {
   front.title = "The front end's time in the bodies";
   back.title = "The time of the optimization passes";
-  return layout(node(label, "root", front.value + back.value, undefined, [front, back].filter((n) => n.value > 0)));
+  const root = node(label, "root", front.value + back.value, undefined, [front, back].filter((n) => n.value > 0));
+  root.inOrder = true;
+  return layout(root);
 }
 
 /** Blocks for the units a function's time is in, each one's own. */
@@ -201,12 +205,6 @@ function bodiesByUnit(m: Model, rows: Iterable<number>): Map<Sid, Map<number, nu
     units.set(F.unit[i], (units.get(F.unit[i]) ?? 0) + ns);
   }
   return byKey;
-}
-
-/** The time in all_passes below some blocks, where GCC optimizes a function and generates its code after looking at the whole unit. */
-export function mainPasses(n: FlameNode): number {
-  if (n.kind === "pass" && n.label === "all_passes") return n.value;
-  return n.children.reduce((a, c) => a + mainPasses(c), 0);
 }
 
 /** The optimization of a function in each unit, with its passes there. */
@@ -460,12 +458,18 @@ function phases(front: FlameNode, back: FlameNode, time: (p: string) => number):
   return all.filter((n) => n.value > 0);
 }
 
+function inPhaseOrder(label: string, value: number, kids: FlameNode[]): FlameNode {
+  const root = node(label, "root", value, undefined, kids);
+  root.inOrder = true;
+  return layout(root);
+}
+
 /** One unit: its phases in the order GCC runs them, headers in the order they were read. */
 export function unitTree(m: Model, u: number): FlameNode {
   const time = (p: string) => m.phase(p, u);
   const backend = BACKEND.reduce((a, p) => a + time(p), 0);
   const kids = phases(frontEnd(m, u, time("frontend")), optimization(m, backend, [u]), time);
-  return layout(node(m.unitName(u), "root", m.wall(u), undefined, kids));
+  return inPhaseOrder(m.unitName(u), m.wall(u), kids);
 }
 
 /** All units merged: the same work in several units adds up. */
@@ -473,7 +477,7 @@ export function buildTree(m: Model): FlameNode {
   const time = (p: string) => m.phases.find((e) => e.name === p)?.total ?? 0;
   const backend = BACKEND.reduce((a, p) => a + time(p), 0);
   const kids = phases(frontEnd(m, null, time("frontend")), optimization(m, backend, null), time);
-  return layout(node("all units", "root", m.view.build.compiler_wall_ns, undefined, kids));
+  return inPhaseOrder("all units", m.view.build.compiler_wall_ns, kids);
 }
 
 /** A total and each unit's part of it, largest first: bars only, laid out by the caller. */

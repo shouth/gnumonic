@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::body_tree::{Bodies, BodyLimits, BodyTrees};
 use crate::causes::display_path;
-use crate::functions::{group_key, identity};
+use crate::functions::{group_key, identity, strip_clone_suffix};
 use crate::include_cost::Measurement;
 use crate::include_graph::{ProjectGraph, ProjectGraphColumns};
 use crate::include_reach::{BuildReach, Reach, ReachColumns};
@@ -128,6 +128,9 @@ struct FunctionColumns {
     file: Vec<Sid>,
     line: Vec<i64>,
     passes_ns: Vec<u64>,
+    /// The part of it in the passes of all_passes, where GCC optimizes a
+    /// function and generates its code after looking at the whole unit.
+    main_ns: Vec<u64>,
     /// The front end's time in its body in this unit (self).
     body_ns: Vec<u64>,
 }
@@ -331,7 +334,7 @@ pub fn build<'a>(
         let mut unit_by_key = ByKey::new();
         for f in r.functions.iter().filter(|f| f.passes_ns > 0) {
             let file = f.file.map(display);
-            let (group, is_template) = group_key(crate::functions::strip_clone_suffix(f.name));
+            let (group, is_template) = group_key(strip_clone_suffix(f.name));
             let key = strings.id(&identity(&f, file.as_deref()));
             let times = || {
                 f.pass_times
@@ -341,7 +344,7 @@ pub fn build<'a>(
             add_times(&mut unit_by_key, key, times());
             add_times(&mut build_by_key, key, times());
             functions.unit.push(unit);
-            functions.name.push(strings.id(f.name));
+            functions.name.push(strings.id(strip_clone_suffix(f.name)));
             functions.key.push(key);
             functions.group.push(strings.id(&group));
             functions.is_template.push(is_template);
@@ -350,11 +353,18 @@ pub fn build<'a>(
                 .push(file.as_deref().map_or(-1, |p| strings.id(p)));
             functions.line.push(f.line);
             functions.passes_ns.push(f.passes_ns);
+            functions.main_ns.push(
+                f.pass_times
+                    .iter()
+                    .filter(|&&(p, _)| r.passes.get(p).is_some_and(|p| p.list == "rest"))
+                    .map(|&(_, ns)| ns)
+                    .sum(),
+            );
             functions.body_ns.push(f.body.map_or(0, |b| b.self_ns));
             if f.declared_inline {
                 inline_functions.insert(key);
             }
-            let name = crate::functions::strip_clone_suffix(f.name).to_owned();
+            let name = strip_clone_suffix(f.name).to_owned();
             place_keys
                 .entry((name, file.clone(), f.line))
                 .or_default()
@@ -378,7 +388,7 @@ pub fn build<'a>(
         let in_headers = r.gcc.frontend.as_deref() == Some("cc1");
         let mut bodies = Bodies::default();
         for f in r.functions.iter().filter(|f| f.body.is_some()) {
-            let (group, _) = group_key(crate::functions::strip_clone_suffix(f.name));
+            let (group, _) = group_key(strip_clone_suffix(f.name));
             if let Some(body) = f.body.filter(|b| b.kind != BodyKind::Template) {
                 let file = f.file.map(display);
                 if let Some(&name) = never_optimized.get(group.as_str()) {
@@ -388,7 +398,7 @@ pub fn build<'a>(
                         .entry(unit)
                         .or_default() += body.self_ns;
                 }
-                let name = crate::functions::strip_clone_suffix(f.name).to_owned();
+                let name = strip_clone_suffix(f.name).to_owned();
                 let place = place_bodies.entry((name, file, f.line)).or_default();
                 place.0 += body.self_ns;
                 place.1.insert(unit);

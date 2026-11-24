@@ -106,6 +106,8 @@ export interface Functions {
   file: Sid[];
   line: number[];
   passes_ns: number[];
+  /** The part of it in GCC's list all_passes. */
+  main_ns: number[];
   /** The front end's time in its body in this unit; absent in older reports. */
   body_ns?: number[];
 }

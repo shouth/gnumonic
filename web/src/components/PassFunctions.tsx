@@ -27,7 +27,7 @@ interface Props {
 
 export function PassFunctions({ m, unit, node, label, total, facts }: Props) {
   const root = useMemo(() => {
-    // Not a "root": its children are ordered by time, what is left out last.
+    // Its children are ordered by time, what is left out last.
     const root = make(label, "pass", total);
     const data = m.passFunctionsOf(unit, node);
     let listed = 0;

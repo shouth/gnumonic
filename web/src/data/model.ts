@@ -20,6 +20,8 @@ export interface FnEntry {
   line: number;
   total: number;
   units: PerUnit;
+  /** The part of its optimization in GCC's list all_passes. */
+  main: number;
   /** The front end's time in its body, in the units optimizing it. */
   body: number;
   /** The same over all units, and in how many; undefined when not known. */
@@ -153,7 +155,7 @@ export interface Model {
   bodiesOf(unit: number | null): BodyNode[];
   /** The same over all units for the functions defined in a file. */
   bodiesIn(file: Sid): BodyNode[];
-  /** A function by its printed name. */
+  /** A function by its printed name, when no other has that (names have no parameters). */
   fnByName: Map<Sid, FnEntry>;
   /** The functions with the most time in a pass node, and what the report left out. */
   passFunctionsOf(unit: number | null, node: number): { rows: [Sid, number][]; omitted?: { count: number; ns: number } } | undefined;
@@ -237,6 +239,12 @@ function indexFunctionPasses(view: View) {
 /** The front end's and optimization time of a function or template. */
 export const timeOf = (g: GroupEntry) => g.total + (g.bodies?.ns ?? 0);
 
+function onlyByName(fns: Iterable<FnEntry>): Map<Sid, FnEntry> {
+  const byName = new Map<Sid, FnEntry | null>();
+  for (const f of fns) byName.set(f.name, byName.has(f.name) ? null : f);
+  return new Map([...byName].filter((e): e is [Sid, FnEntry] => e[1] !== null));
+}
+
 function add2(m: Map<number, Map<number, number>>, row: number, unit: number, ns: number) {
   let u = m.get(row);
   if (!u) m.set(row, (u = new Map()));
@@ -275,12 +283,13 @@ export function buildModel(view: View): Model {
     if (!f) {
       f = {
         key: k, name: F.name[i], group: F.group[i], isTemplate: F.is_template[i],
-        file: F.file[i], line: F.line[i], total: 0, units: new Map(), body: 0,
+        file: F.file[i], line: F.line[i], total: 0, main: 0, units: new Map(), body: 0,
         bodies: fnBodies.get(k), inline: inline?.has(k),
       };
       fnMap.set(k, f);
     }
     f.total += F.passes_ns[i];
+    f.main += F.main_ns[i];
     f.body += F.body_ns?.[i] ?? 0;
     add(f.units, F.unit[i], F.passes_ns[i]);
     const gk = F.group[i];
@@ -382,7 +391,7 @@ export function buildModel(view: View): Model {
     })(),
     fns: [...fnMap.values()].sort((a, b) => b.total - a.total),
     fnMap,
-    fnByName: new Map([...fnMap.values()].map((f) => [f.name, f])),
+    fnByName: onlyByName(fnMap.values()),
     bodiesOf: (() => {
       const index = new Map<number, BodyNode[]>();
       const t = view.body_tree?.units;
