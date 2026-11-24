@@ -19,6 +19,8 @@ export interface Column<T> {
   render?: (r: T) => ReactNode;
   /** Draw a bar beside the value, relative to the column's largest. */
   bar?: boolean;
+  /** The parts of the bar, from the left, by the class that colors them. */
+  parts?: (r: T) => { value: number; color: string }[];
   /** The values overlap between rows: the bars are hatched. */
   overlaps?: boolean;
 }
@@ -79,7 +81,7 @@ export function Table<T>(p: Props<T>) {
   // The largest value of each bar column, over all rows (filtering keeps the scale).
   const maxOf = useMemo(() => {
     const m = new Map<string, number>();
-    for (const c of p.columns) if (c.bar) m.set(c.id, Math.max(1, ...p.rows.map((r) => Number(c.value(r)) || 0)));
+    for (const c of p.columns) if (c.bar) m.set(c.id, p.rows.reduce((a, r) => Math.max(a, Number(c.value(r)) || 0), 1));
     return m;
   }, [p.rows, p.columns]);
   const showTools = p.search && p.rows.length > 10;
@@ -119,7 +121,9 @@ export function Table<T>(p: Props<T>) {
             c.bar ? (
               <span key={c.id} className="td num with-bar">
                 <span className="td-bar">
-                  <span className={c.overlaps ? "shared" : ""} style={{ width: `${(100 * (Number(c.value(r)) || 0)) / (maxOf.get(c.id) ?? 1)}%` }} />
+                  {(c.parts?.(r) ?? [{ value: Number(c.value(r)) || 0, color: c.overlaps ? "shared" : "" }]).map((q, i) => (
+                    <span key={i} className={q.color} style={{ width: `${(100 * q.value) / (maxOf.get(c.id) ?? 1)}%` }} />
+                  ))}
                 </span>
                 <span>{c.render ? c.render(r) : c.value(r)}</span>
               </span>

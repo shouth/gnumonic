@@ -29,8 +29,8 @@ export interface View {
   function_passes?: FunctionPasses;
   /** The front end's time in function bodies; absent in older reports. */
   body_tree?: BodyTrees | null;
-  /** The front end's time in the bodies of a function's or template's instances (not its definition) over all units, also those not optimized. */
-  group_bodies?: { group: Sid[]; ns: number[]; bodies: number[] };
+  /** The front end's time in the bodies of a function's or template's instances (not its definition) over all units, of all of them, also those no unit optimizes. */
+  group_bodies?: GroupBodies;
   /** The front end's time in the bodies of optimized functions, over all units; functions that cannot be told apart are not here. Absent in older reports. */
   /** Keys of optimized functions declared inline, also by being defined in a class or constexpr; absent in older reports. */
   inline_functions?: Sid[];
@@ -108,6 +108,20 @@ export interface Functions {
   passes_ns: number[];
   /** The front end's time in its body in this unit; absent in older reports. */
   body_ns?: number[];
+}
+
+export interface GroupBodies {
+  group: Sid[];
+  is_template: boolean[];
+  file: Sid[];
+  ns: number[];
+  bodies: number[];
+  /** Units with a body of it or optimizing it. */
+  units: number[];
+  /** The part of the front end's and optimization time in functions that several units process. */
+  several_ns: number[];
+  /** Of those no unit optimizes: the time in each unit (row in this). */
+  by_unit: { row: number[]; unit: number[]; ns: number[] };
 }
 
 /** Self times of function bodies. */

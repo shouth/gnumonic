@@ -22,9 +22,11 @@ const check = (what, a, b) => {
 };
 const R = JSON.parse(fs.readFileSync(summaryPath, "utf8"));
 const S = D.strings;
-check("groups", M.groups.slice(0, 20).map((g) => [S[g.group], g.total, g.inSeveral, g.units.size, g.keys.length]),
-      R.functions.groups.slice(0, 20).map((g) => [g.name, g.passes_ns, g.in_several_ns, g.units, g.instances]));
-check("in several units", M.groups.reduce((a, g) => a + g.inSeveral, 0), R.functions.functions.filter((f) => f.units > 1).reduce((a, f) => a + f.passes_ns, 0));
+check("groups", M.groups.slice(0, 40).map((g) => [S[g.group], g.total, g.bodies?.ns ?? 0, g.inSeveral, g.allUnits, g.keys.length]),
+      R.functions.groups.slice(0, 40).map((g) => [g.name, g.passes_ns, g.front_end_ns, g.in_several_ns, g.units, g.instances]));
+check("all groups", [M.groups.length, M.groups.reduce((a, g) => a + g.inSeveral, 0)], [R.functions.groups.length, R.functions.groups.reduce((a, g) => a + g.in_several_ns, 0)]);
+// In the text report, what several units optimize is part of what they process.
+check("optimization in several units", M.fns.filter((f) => f.units.size > 1).reduce((a, f) => a + f.total, 0), R.functions.functions.filter((f) => f.units > 1).reduce((a, f) => a + f.passes_ns, 0));
 check("passes", M.passes.slice(0, 15).map((p) => [S[p.name], p.self, p.units.size]), R.passes.slice(0, 15).map((p) => [p.name, p.self_ns, p.units]));
 check("phases", M.phases.map((p) => p.total), R.phases.map((p) => p.ns));
 const byPath = (rows) => rows.sort(([a], [b]) => (a < b ? -1 : 1));

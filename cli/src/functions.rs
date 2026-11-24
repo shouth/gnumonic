@@ -15,7 +15,7 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::causes::display_path;
-use crate::invocation::{Function, Invocation};
+use crate::invocation::{BodyKind, Function, Invocation};
 
 /// One function, summed over the units that compiled it.
 #[derive(Debug, Clone, Serialize)]
@@ -46,15 +46,27 @@ pub struct GroupTotal {
     pub is_template: bool,
     pub file: String,
     pub in_project: bool,
+    /// Units with a body of it or optimizing it.
     pub units: usize,
-    /// Distinct functions (template instances) across the build.
+    /// Distinct functions (template instances) that some unit optimizes.
     pub instances: usize,
     /// Instance compilations, counting each unit's copy.
     pub compilations: usize,
+    /// Optimization.
     pub passes_ns: u64,
-    /// The part of passes_ns in functions that several units optimize.
+    /// The front end's time in the bodies of its functions, in how many of
+    /// them; not in a template's definition.
+    pub front_end_ns: u64,
+    pub bodies: usize,
+    /// The part of both times in functions that several units process.
     pub in_several_ns: u64,
     pub impact_ns: u64,
+}
+
+impl GroupTotal {
+    pub fn time_ns(&self) -> u64 {
+        self.passes_ns + self.front_end_ns
+    }
 }
 
 /// Optimization time of the code a file defines.
@@ -74,7 +86,8 @@ pub struct FileTotal {
 pub struct Functions {
     /// Sorted by passes_ns.
     pub functions: Vec<FunctionTotal>,
-    /// Sorted by passes_ns.
+    /// Also those that no unit optimizes; sorted by the front end's and
+    /// optimization time.
     pub groups: Vec<GroupTotal>,
     /// Sorted by passes_ns.
     pub files: Vec<FileTotal>,
@@ -141,35 +154,69 @@ pub fn analyze(records: &[Invocation], root: &Path, share_factor: &[f64]) -> Fun
     let mut template_units: HashMap<String, std::collections::HashSet<usize>> = HashMap::new();
     let mut files: HashMap<String, FileTotal> = HashMap::new();
     let mut file_units: HashMap<String, std::collections::HashSet<usize>> = HashMap::new();
+    // The front end's time in functions: a function that is not optimized has
+    // no linkage or mangled name, so it is told by its name, file and line.
+    type Place<'a> = (&'a str, String, i64);
+    let mut places: HashMap<Place, (u64, std::collections::HashSet<usize>)> = HashMap::new();
+    // The same names and paths come up again and again.
+    let mut group_of: HashMap<&str, (String, bool)> = HashMap::new();
     // Units per function are needed for the unit sets; recompute from records.
     for (unit, r) in records.iter().enumerate() {
-        for f in r.functions.iter().filter(|f| f.passes_ns > 0) {
-            let file = f
-                .file
-                .map(|file| display_path(&r.process.cwd, file, root))
-                .unwrap_or_default();
-            let in_project = !file.is_empty() && !Path::new(&file).is_absolute();
-            {
-                let (key, is_template) = group_key(strip_clone_suffix(f.name));
-                let t = templates.entry(key.clone()).or_insert_with(|| GroupTotal {
-                    name: key.clone(),
-                    is_template,
-                    file: file.clone(),
-                    in_project,
-                    units: 0,
-                    instances: 0,
-                    compilations: 0,
-                    passes_ns: 0,
-                    in_several_ns: 0,
-                    impact_ns: 0,
-                });
-                t.compilations += 1;
-                t.passes_ns += f.passes_ns;
-                t.impact_ns += (f.passes_ns as f64 * share_factor[unit]) as u64;
-                template_units.entry(key).or_default().insert(unit);
+        let mut shown: HashMap<&str, String> = HashMap::new();
+        for f in r.functions.iter() {
+            let body = f.body.filter(|b| b.kind != BodyKind::Template);
+            if f.passes_ns == 0 && body.is_none() {
+                continue;
             }
-            let ft = files.entry(file.clone()).or_insert_with(|| FileTotal {
-                file: file.clone(),
+            let file = f.file.map_or("", |file| {
+                shown
+                    .entry(file)
+                    .or_insert_with(|| display_path(&r.process.cwd, file, root))
+            });
+            let in_project = !file.is_empty() && !Path::new(file).is_absolute();
+            let name = strip_clone_suffix(f.name);
+            {
+                let (key, is_template) = group_of.entry(name).or_insert_with(|| group_key(name));
+                if !templates.contains_key(key.as_str()) {
+                    templates.insert(
+                        key.clone(),
+                        GroupTotal {
+                            name: key.clone(),
+                            is_template: *is_template,
+                            file: file.to_owned(),
+                            in_project,
+                            units: 0,
+                            instances: 0,
+                            compilations: 0,
+                            passes_ns: 0,
+                            front_end_ns: 0,
+                            bodies: 0,
+                            in_several_ns: 0,
+                            impact_ns: 0,
+                        },
+                    );
+                    template_units.insert(key.clone(), Default::default());
+                }
+                let t = templates.get_mut(key.as_str()).unwrap();
+                if f.passes_ns > 0 {
+                    t.compilations += 1;
+                    t.passes_ns += f.passes_ns;
+                    t.impact_ns += (f.passes_ns as f64 * share_factor[unit]) as u64;
+                }
+                if let Some(b) = body {
+                    t.front_end_ns += b.self_ns;
+                    t.bodies += 1;
+                    let place = places.entry((name, file.to_owned(), f.line)).or_default();
+                    place.0 += b.self_ns;
+                    place.1.insert(unit);
+                }
+                template_units.get_mut(key.as_str()).unwrap().insert(unit);
+            }
+            if f.passes_ns == 0 {
+                continue;
+            }
+            let ft = files.entry(file.to_owned()).or_insert_with(|| FileTotal {
+                file: file.to_owned(),
                 in_project,
                 units: 0,
                 functions: 0,
@@ -179,12 +226,18 @@ pub fn analyze(records: &[Invocation], root: &Path, share_factor: &[f64]) -> Fun
             });
             ft.passes_ns += f.passes_ns;
             ft.impact_ns += (f.passes_ns as f64 * share_factor[unit]) as u64;
-            file_units.entry(file).or_default().insert(unit);
+            file_units.entry(file.to_owned()).or_default().insert(unit);
+        }
+    }
+    for ((name, _, _), (ns, units)) in &places {
+        if units.len() > 1
+            && let Some(t) = templates.get_mut(&group_key(name).0)
+        {
+            t.in_several_ns += ns;
         }
     }
     // Distinct instances and what several units optimize come from the
-    // per-function totals (of functions that were optimized, like the groups
-    // themselves).
+    // per-function totals (of functions that were optimized).
     for f in functions.iter().filter(|f| f.passes_ns > 0) {
         if let Some(t) = templates.get_mut(&group_key(&f.name).0) {
             t.instances += 1;
@@ -212,8 +265,8 @@ pub fn analyze(records: &[Invocation], root: &Path, share_factor: &[f64]) -> Fun
     }
     let mut groups: Vec<GroupTotal> = templates.into_values().collect();
     groups.sort_by(|a, b| {
-        b.passes_ns
-            .cmp(&a.passes_ns)
+        b.time_ns()
+            .cmp(&a.time_ns())
             .then_with(|| a.name.cmp(&b.name))
     });
     let mut files: Vec<FileTotal> = files.into_values().filter(|f| !f.file.is_empty()).collect();

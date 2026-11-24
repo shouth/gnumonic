@@ -144,12 +144,30 @@ struct FunctionBodyColumns {
 }
 
 /// The front end's time in the bodies of a function's or template's
-/// instances over all units, also those that were not optimized.
+/// instances over all units, of every function or template, also one that no
+/// unit optimizes.
 #[derive(Serialize, Default)]
 struct GroupBodyColumns {
     group: Vec<Sid>,
+    is_template: Vec<bool>,
+    file: Vec<Sid>,
     ns: Vec<u64>,
     bodies: Vec<u32>,
+    /// Units with a body of it or optimizing it.
+    units: Vec<u32>,
+    /// The part of the front end's and optimization time in functions that
+    /// several units process.
+    several_ns: Vec<u64>,
+    /// Of those that no unit optimizes: the time in each unit.
+    by_unit: GroupUnitColumns,
+}
+
+#[derive(Serialize, Default)]
+struct GroupUnitColumns {
+    /// Row in GroupBodyColumns.
+    row: Vec<u32>,
+    unit: Vec<u32>,
+    ns: Vec<u64>,
 }
 
 #[derive(Serialize, Default)]
@@ -281,14 +299,21 @@ pub fn build<'a>(
     let mut pass_functions = PassFunctions::default();
     let mut body_tree = BodyTrees::default();
     let mut build_bodies = Bodies::default();
-    let mut groups_with_time: HashSet<String> = HashSet::new();
     // By name, file and line: time and units of the bodies, and the keys of
     // the functions optimized.
     type Place = (String, Option<String>, i64);
     let mut inline_functions: BTreeSet<Sid> = BTreeSet::new();
     let mut place_bodies: HashMap<Place, (u64, HashSet<u32>)> = HashMap::new();
     let mut place_keys: HashMap<Place, HashSet<Sid>> = HashMap::new();
-    let mut group_totals: HashMap<String, (u64, u32)> = HashMap::new();
+    // The front end's time in each unit, of the groups that no unit optimizes.
+    let never_optimized: HashSet<&str> = summary
+        .functions
+        .groups
+        .iter()
+        .filter(|g| g.passes_ns == 0)
+        .map(|g| g.name.as_str())
+        .collect();
+    let mut group_units: HashMap<&str, HashMap<u32, u64>> = HashMap::new();
     // Names of all bodies; only those the report keeps go into its strings.
     let mut body_names = Strings::default();
     let mut passes = PassColumns::default();
@@ -334,7 +359,6 @@ pub fn build<'a>(
                 .entry((name, file.clone(), f.line))
                 .or_default()
                 .insert(key);
-            groups_with_time.insert(group);
         }
 
         push_all(
@@ -356,13 +380,16 @@ pub fn build<'a>(
         for f in r.functions.iter().filter(|f| f.body.is_some()) {
             let (group, _) = group_key(crate::functions::strip_clone_suffix(f.name));
             if let Some(body) = f.body.filter(|b| b.kind != BodyKind::Template) {
-                let total = group_totals.entry(group.clone()).or_default();
-                total.0 += body.self_ns;
-                total.1 += 1;
+                let file = f.file.map(display);
+                if let Some(&name) = never_optimized.get(group.as_str()) {
+                    *group_units
+                        .entry(name)
+                        .or_default()
+                        .entry(unit)
+                        .or_default() += body.self_ns;
+                }
                 let name = crate::functions::strip_clone_suffix(f.name).to_owned();
-                let place = place_bodies
-                    .entry((name, f.file.map(display), f.line))
-                    .or_default();
+                let place = place_bodies.entry((name, file, f.line)).or_default();
                 place.0 += body.self_ns;
                 place.1.insert(unit);
             }
@@ -442,15 +469,30 @@ pub fn build<'a>(
     });
 
     let mut group_bodies = GroupBodyColumns::default();
-    let mut totals: Vec<_> = group_totals
-        .into_iter()
-        .filter(|(group, _)| groups_with_time.contains(group))
-        .collect();
-    totals.sort();
-    for (group, (ns, bodies)) in totals {
-        group_bodies.group.push(strings.id(&group));
-        group_bodies.ns.push(ns);
-        group_bodies.bodies.push(bodies);
+    for g in &summary.functions.groups {
+        let row = group_bodies.group.len() as u32;
+        group_bodies.group.push(strings.id(&g.name));
+        group_bodies.is_template.push(g.is_template);
+        group_bodies.file.push(if g.file.is_empty() {
+            -1
+        } else {
+            strings.id(&g.file)
+        });
+        group_bodies.ns.push(g.front_end_ns);
+        group_bodies.bodies.push(g.bodies as u32);
+        group_bodies.several_ns.push(g.in_several_ns);
+        group_bodies.units.push(g.units as u32);
+        let mut units: Vec<_> = group_units
+            .remove(g.name.as_str())
+            .into_iter()
+            .flatten()
+            .collect();
+        units.sort_unstable();
+        for (unit, ns) in units {
+            group_bodies.by_unit.row.push(row);
+            group_bodies.by_unit.unit.push(unit);
+            group_bodies.by_unit.ns.push(ns);
+        }
     }
 
     let mut function_bodies = FunctionBodyColumns::default();

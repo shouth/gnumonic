@@ -116,7 +116,7 @@ export function GroupPage({ m, g }: { m: Model; g: number }) {
       <PageHead kind={grp.isTemplate ? "template" : "function"} title={m.str(grp.group)} mono sub={
         <>
         <DefinedIn m={m} file={grp.file} line={single?.line} />
-        {grp.isTemplate && <> · {grp.keys.length} instance{grp.keys.length === 1 ? "" : "s"}</>}
+        {grp.isTemplate && grp.keys.length > 0 && <> · {grp.keys.length} instance{grp.keys.length === 1 ? "" : "s"}</>}
         <Inline m={m} keys={grp.keys} />
         </>
       } />
@@ -125,7 +125,7 @@ export function GroupPage({ m, g }: { m: Model; g: number }) {
           key={g}
           m={m}
           root={tree}
-          facts={<Share m={m} total={grp.total} inSeveral={single ? 0 : grp.inSeveral} units={grp.units} several={!single} main={tree ? mainPasses(tree) : 0} />}
+          facts={<Share m={m} total={grp.total} inSeveral={single ? 0 : grp.inSeveral} units={grp.units} all={grp.allUnits} several={!single} main={tree ? mainPasses(tree) : 0} />}
         />
       )}
     </div>
@@ -146,15 +146,15 @@ function TimeOf({ m, root, facts }: { m: Model; root: FlameNode; facts: ReactNod
 }
 
 /** How much of the build the optimization of a function or template is, and how often it is done. */
-function Share({ m, total, inSeveral, units, several, main }: { m: Model; total: number; inSeveral: number; units: PerUnit; several: boolean; main: number }) {
+function Share({ m, total, inSeveral, units, all, several, main }: { m: Model; total: number; inSeveral: number; units: PerUnit; all: number; several: boolean; main: number }) {
   // Of one function the tree tells the units.
   return (
     <>
-      {several && <Fact value={`${units.size} of ${m.nUnits}`} label="units" title="Units optimizing it" />}
-      <Fact value={pct(total, m.view.build.compiler_wall_ns)} label="optimizing" title="The time optimizing it, of the wall time of all compiler runs" />
-      {several && <Fact value={dur(Math.max(0, ...units.values()))} label="max per unit" title="The most optimization time in one unit" />}
+      {several && <Fact value={`${all} of ${m.nUnits}`} label="units" title="Units with it" />}
+      {total > 0 && <Fact value={pct(total, m.view.build.compiler_wall_ns)} label="optimizing" title="The time optimizing it, of the wall time of all compiler runs" />}
+      {several && total > 0 && <Fact value={dur(Math.max(0, ...units.values()))} label="max per unit" title="The most optimization time in one unit" />}
       {main > 0 && <Fact value={dur(main)} label="all_passes" title="Optimizing it and generating its code, after GCC looked at the whole unit (GCC's list all_passes)" />}
-      {inSeveral > 0 && <Fact value={dur(inSeveral)} label="in several units" title="The optimization time of its functions that several units optimize" />}
+      {inSeveral > 0 && <Fact value={dur(inSeveral)} label="in several units" title="The time of its functions that several units process" />}
     </>
   );
 }
@@ -179,7 +179,7 @@ export function FunctionPage({ m, g, k }: { m: Model; g: number; k: number }) {
         <Inline m={m} keys={[k]} />
         </>
       } />
-      {tree && <TimeOf key={k} m={m} root={tree} facts={<Share m={m} total={f.total} inSeveral={0} units={f.units} several={false} main={mainPasses(tree)} />} />}
+      {tree && <TimeOf key={k} m={m} root={tree} facts={<Share m={m} total={f.total} inSeveral={0} units={f.units} all={0} several={false} main={mainPasses(tree)} />} />}
     </div>
   );
 }

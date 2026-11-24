@@ -33,12 +33,16 @@ export interface GroupEntry {
   isTemplate: boolean;
   file: Sid;
   total: number;
-  /** The optimization time of those of its functions that several units optimize. */
+  /** The time of those of its functions that several units process. */
   inSeveral: number;
   units: PerUnit;
   keys: Sid[];
   /** The front end's time in the bodies of its instances, all of them, and how many bodies. */
   bodies: { ns: number; count: number } | undefined;
+  /** The units with a body of it or optimizing it. */
+  allUnits: number;
+  /** The front end's time in each unit, of one that no unit optimizes. */
+  bodyUnits: Map<number, number> | undefined;
 }
 
 export interface PassEntry {
@@ -230,6 +234,15 @@ function indexFunctionPasses(view: View) {
   return index;
 }
 
+/** The front end's and optimization time of a function or template. */
+export const timeOf = (g: GroupEntry) => g.total + (g.bodies?.ns ?? 0);
+
+function add2(m: Map<number, Map<number, number>>, row: number, unit: number, ns: number) {
+  let u = m.get(row);
+  if (!u) m.set(row, (u = new Map()));
+  u.set(unit, ns);
+}
+
 export function buildModel(view: View): Model {
   const S = view.strings;
   const U = view.units;
@@ -273,7 +286,7 @@ export function buildModel(view: View): Model {
     const gk = F.group[i];
     let g = groupMap.get(gk);
     if (!g) {
-      g = { group: gk, isTemplate: F.is_template[i], file: F.file[i], total: 0, inSeveral: 0, units: new Map(), keys: [], bodies: groupBodies.get(gk) };
+      g = { group: gk, isTemplate: F.is_template[i], file: F.file[i], total: 0, inSeveral: 0, units: new Map(), keys: [], bodies: groupBodies.get(gk), allUnits: 0, bodyUnits: undefined };
       groupMap.set(gk, g);
     }
     g.total += F.passes_ns[i];
@@ -282,8 +295,21 @@ export function buildModel(view: View): Model {
   for (const f of fnMap.values()) {
     const g = groupMap.get(f.group)!;
     g.keys.push(f.key);
-    if (f.units.size > 1) g.inSeveral += f.total;
   }
+
+  // Those that no unit optimizes, and how many units all of them are in.
+  const perUnit = new Map<number, Map<number, number>>();
+  for (let i = 0; GB?.by_unit && i < GB.by_unit.row.length; i++) add2(perUnit, GB.by_unit.row[i], GB.by_unit.unit[i], GB.by_unit.ns[i]);
+  for (let i = 0; GB && i < GB.group.length; i++) {
+    let g = groupMap.get(GB.group[i]);
+    if (!g) {
+      g = { group: GB.group[i], isTemplate: GB.is_template[i], file: GB.file[i], total: 0, inSeveral: 0, units: new Map(), keys: [], bodies: groupBodies.get(GB.group[i]), allUnits: 0, bodyUnits: perUnit.get(i) };
+      groupMap.set(GB.group[i], g);
+    }
+    g.allUnits = GB.units[i];
+    g.inSeveral = GB.several_ns[i];
+  }
+  for (const g of groupMap.values()) g.allUnits ||= g.units.size;
 
   // Passes, by (name, kind).
   const P = view.passes;
@@ -341,7 +367,7 @@ export function buildModel(view: View): Model {
     if (I.from_project[i]) e.fromProject = true;
   }
 
-  const groups = [...groupMap.values()].sort((a, b) => b.total - a.total);
+  const groups = [...groupMap.values()].sort((a, b) => timeOf(b) - timeOf(a));
   return {
     view, nUnits, str, unitName, wall, phase, backend,
     units: [...Array(nUnits).keys()],

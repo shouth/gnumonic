@@ -3,7 +3,7 @@
 // Every item of a kind, in one table.
 
 import { useMemo } from "react";
-import type { GroupEntry, HeaderEntry, Model } from "../data/model";
+import { timeOf, type GroupEntry, type HeaderEntry, type Model } from "../data/model";
 import { abbreviate, bytes, dur, functionParts, pathParts, pct } from "../format";
 import { href } from "../route";
 import { Table } from "../components/Table";
@@ -65,9 +65,15 @@ export function FunctionsPage({ m }: { m: Model }) {
         search={(g) => m.str(g.group)}
         columns={[
           { id: "name", label: "Function", value: (g) => m.str(g.group), render: (g) => <GroupName m={m} g={g} /> },
-          { id: "time", label: "Optimization", num: true, bar: true, title: "Optimization time, summed over units; of a template, of its instances", value: (g) => g.total, render: (g) => dur(g.total) },
-          { id: "units", label: "Units", num: true, title: "Units optimizing it", value: (g) => g.units.size },
-          { id: "several", label: "Several units", num: true, title: "The optimization time of its functions that several units optimize", value: (g) => g.inSeveral, render: (g) => (g.inSeveral ? dur(g.inSeveral) : "–") },
+          {
+            id: "time", label: "Time", num: true, bar: true,
+            title: "The front end's time in its body (blue) and optimization (orange), summed over units; of a template, of its instances",
+            value: timeOf,
+            parts: (g) => [{ value: g.bodies?.ns ?? 0, color: "front" }, { value: g.total, color: "back" }],
+            render: (g) => dur(timeOf(g)),
+          },
+          { id: "units", label: "Units", num: true, title: "Units with it", value: (g) => g.allUnits },
+          { id: "several", label: "Several units", num: true, title: "The time of its functions that several units process", value: (g) => g.inSeveral, render: (g) => (g.inSeveral ? dur(g.inSeveral) : "–") },
         ]}
       />
     </div>

@@ -250,6 +250,11 @@ export function groupTree(m: Model, g: GroupEntry): FlameNode {
       front.children.push(rest);
     }
   }
+  if (g.bodyUnits) {
+    // No unit optimizes it: the front end's time in each unit.
+    unitsTogether(front, g.bodyUnits.size).children = inUnits(m, g.bodyUnits, () => []);
+    return frontAndBack(name, front, node("optimization", "phase", 0, "backend"));
+  }
   const back = node("optimization", "phase", g.total, "backend");
   if (several) back.children = fns.map((f) => unitsTogether(instanceNode(name, m.str(f.name), f.total, f.key, optimizedIn(m, f)), f.units.size)).sort(byValue);
   else unitsTogether(back, fns[0].units.size).children = optimizedIn(m, fns[0]);

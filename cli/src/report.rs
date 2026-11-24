@@ -132,15 +132,14 @@ fn build_section(out: &mut String, summary: &Summary) {
     ]);
     let in_several: u64 = summary
         .functions
-        .functions
+        .groups
         .iter()
-        .filter(|f| f.units > 1)
-        .map(|f| f.passes_ns)
+        .map(|g| g.in_several_ns)
         .sum();
     rows.push(vec![
         "in several units".into(),
         format!(
-            "{} ({} of compile time) optimizes functions that several units optimize",
+            "{} ({} of compile time) is in functions that several units process",
             duration(in_several),
             percent(in_several, b.compiler_wall_ns)
         ),
@@ -289,7 +288,7 @@ fn passes_section(out: &mut String, summary: &Summary, top: usize) {
 fn groups_section(out: &mut String, summary: &Summary, top: usize) {
     let _ = writeln!(
         out,
-        "\nFunctions and templates (optimization pass time, all units)"
+        "\nFunctions and templates (front end and optimization, all units)"
     );
     let rows: Vec<Vec<String>> = summary
         .functions
@@ -299,14 +298,19 @@ fn groups_section(out: &mut String, summary: &Summary, top: usize) {
         .map(|g| {
             vec![
                 abbreviate_templates(&g.name, MAX_NAME),
-                duration(g.passes_ns),
+                duration(g.time_ns()),
+                duration(g.front_end_ns),
                 if g.in_several_ns == 0 {
                     "-".to_owned()
                 } else {
                     duration(g.in_several_ns)
                 },
                 g.units.to_string(),
-                g.instances.to_string(),
+                if g.instances == 0 {
+                    "-".to_owned()
+                } else {
+                    g.instances.to_string()
+                },
                 short_location(&g.file).to_owned(),
             ]
         })
@@ -316,18 +320,19 @@ fn groups_section(out: &mut String, summary: &Summary, top: usize) {
         &[
             "function or template",
             "time",
+            "front end",
             "several units*",
             "units",
             "instances",
             "defined in",
         ],
-        &[false, true, true, true, true, false],
+        &[false, true, true, true, true, true, false],
         &rows,
     );
     let _ = writeln!(
         out,
-        "  instances: distinct functions (template instances) across units\n  \
-         * the time of those of them that several units optimize"
+        "  instances: distinct functions (template instances) that some unit optimizes\n  \
+         * the time of those of them that several units process"
     );
 }
 
