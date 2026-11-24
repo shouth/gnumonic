@@ -7,6 +7,9 @@ import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { Icon } from "./ui";
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
+/** What is measured: units and the front end, optimization, passes, or GCC's own timers. */
+export type Tone = "unit" | "front" | "back" | "pass" | "timer";
+
 export interface Column<T> {
   id: string;
   label: string;
@@ -19,9 +22,11 @@ export interface Column<T> {
   render?: (r: T) => ReactNode;
   /** Draw a bar beside the value, relative to the column's largest. */
   bar?: boolean;
-  /** The parts of the bar, from the left, by the class that colors them. */
-  parts?: (r: T) => { value: number; color: string }[];
-  /** The values overlap between rows: the bars are hatched. */
+  /** What the bar measures, which its color tells (as in the trees). */
+  tone?: Tone;
+  /** The parts of the bar, from the left, when it is of several things that add up. */
+  parts?: (r: T) => { value: number; tone: Tone }[];
+  /** The values overlap between rows, so that they do not add up: the bars are hatched. */
   overlaps?: boolean;
 }
 
@@ -121,8 +126,8 @@ export function Table<T>(p: Props<T>) {
             c.bar ? (
               <span key={c.id} className="td num with-bar">
                 <span className="td-bar">
-                  {(c.parts?.(r) ?? [{ value: Number(c.value(r)) || 0, color: c.overlaps ? "shared" : "" }]).map((q, i) => (
-                    <span key={i} className={q.color} style={{ width: `${(100 * q.value) / (maxOf.get(c.id) ?? 1)}%` }} />
+                  {(c.parts?.(r) ?? [{ value: Number(c.value(r)) || 0, tone: c.tone ?? "unit" }]).map((q, i) => (
+                    <span key={i} className={"tone-" + q.tone + (c.overlaps ? " hatched" : "")} style={{ width: `${(100 * q.value) / (maxOf.get(c.id) ?? 1)}%` }} />
                   ))}
                 </span>
                 <span>{c.render ? c.render(r) : c.value(r)}</span>

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { NameParts } from "../format";
 
 export function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
@@ -11,6 +11,23 @@ export function Section({ title, children, aside }: { title: string; children: R
         {aside}
       </div>
       {children}
+    </section>
+  );
+}
+
+/** A section that is closed until its title is clicked. */
+export function FoldedSection({ title, children }: { title: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="section">
+      <div className="section-head">
+        <h2>
+          <button className="fold" aria-expanded={open} onClick={() => setOpen(!open)}>
+            <Icon name="chevron" className={open ? "open" : ""} /> {title}
+          </button>
+        </h2>
+      </div>
+      {open && children}
     </section>
   );
 }

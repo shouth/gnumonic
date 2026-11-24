@@ -69,7 +69,7 @@ export function FunctionsPage({ m }: { m: Model }) {
             id: "time", label: "Time", num: true, bar: true,
             title: "The front end's time in its body (blue) and optimization (orange), summed over units; of a template, of its instances",
             value: timeOf,
-            parts: (g) => [{ value: g.bodies?.ns ?? 0, color: "front" }, { value: g.total, color: "back" }],
+            parts: (g) => [{ value: g.bodies?.ns ?? 0, tone: "front" }, { value: g.total, tone: "back" }],
             render: (g) => dur(timeOf(g)),
           },
           { id: "units", label: "Units", num: true, title: "Units with it", value: (g) => g.allUnits },
@@ -153,7 +153,7 @@ export function PassesPage({ m }: { m: Model }) {
           search={(r) => r.name + " " + r.within}
           columns={[
             { id: "name", label: "Pass", value: (r) => r.name, render: (r) => <span className="mono" title={r.within + " / " + r.name}><Name parts={["", r.name, ` in ${r.parent}`]} /></span> },
-            { id: "self", label: "Itself", num: true, bar: true, title: "The pass alone, summed over units; without garbage collection", value: (r) => r.self, render: (r) => dur(r.self) },
+            { id: "self", label: "Itself", num: true, bar: true, tone: "pass", title: "The pass alone, summed over units; without garbage collection", value: (r) => r.self, render: (r) => dur(r.self) },
             { id: "incl", label: "With nested", num: true, title: "With the passes nested in it, summed over units; without garbage collection", value: (r) => r.inclusive, render: (r) => dur(r.inclusive) },
             { id: "runs", label: "Runs", num: true, title: "Times it ran, over all units (once per function for most passes)", value: (r) => r.runs },
           ]}

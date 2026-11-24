@@ -131,10 +131,13 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .td.with-bar > span:last-child { min-width: 68px; text-align: right; }
 .td-bar { flex: 1; max-width: 90px; height: 6px; background: var(--line-2); border-radius: 3px; overflow: hidden; }
 .td-bar { display: flex; }
-.td-bar span { display: block; height: 100%; flex: none; background: var(--bar); }
-.td-bar span.front { background: var(--ph-front); }
-.td-bar span.back { background: var(--ph-opt); }
-.td-bar span.shared { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--bar) 22%, transparent), color-mix(in srgb, var(--bar) 22%, transparent) 2px, color-mix(in srgb, var(--bar) 75%, transparent) 2px, color-mix(in srgb, var(--bar) 75%, transparent) 3.5px); }
+.td-bar span { display: block; height: 100%; flex: none; background: var(--fill); }
+.td-bar span.hatched { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--fill) 22%, transparent), color-mix(in srgb, var(--fill) 22%, transparent) 2px, color-mix(in srgb, var(--fill) 75%, transparent) 2px, color-mix(in srgb, var(--fill) 75%, transparent) 3.5px); }
+/* What a bar measures, as in the trees. */
+.tone-unit, .tone-front { --fill: var(--ph-front); }
+.tone-back { --fill: var(--ph-opt); }
+.tone-pass { --fill: var(--fl-p2); }
+.tone-timer { --fill: color-mix(in srgb, var(--muted) 80%, var(--ph-other)); }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .empty { padding: 16px 0; }
 .more { display: inline-block; border: 0; background: none; padding: 8px 0; color: var(--accent); cursor: pointer; font-size: 13px; }
@@ -147,7 +150,6 @@ ul.tree.root { padding-left: 0; }
 .tree-row { display: flex; align-items: center; gap: 8px; padding: 1px 0; white-space: nowrap; }
 .tree-ns { width: 70px; text-align: right; font-variant-numeric: tabular-nums; flex: none; }
 
-details summary { cursor: pointer; }
 .cmd { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg-2); padding: 10px; border-radius: 6px; }
 
 @media (max-width: 720px) {
@@ -305,3 +307,6 @@ details summary { cursor: pointer; }
 .icon { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; vertical-align: -1px; transition: transform 0.12s; }
 .icon.open { transform: rotate(90deg); }
 .th .icon { margin-left: 4px; }
+.fold { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.fold .icon { color: var(--muted); }
+.fold:hover { color: var(--accent); }

@@ -10,7 +10,7 @@ import { Table } from "../components/Table";
 import { IncludeMap } from "../components/IncludeMap";
 import { buildIncludeMap, mapAround, mapOfUnit } from "../data/includeMap";
 import { Timeline } from "../components/Timeline";
-import { Fact, PageHead, Section } from "../components/ui";
+import { Fact, FoldedSection, PageHead, Section } from "../components/ui";
 import { UnitBars } from "../components/UnitBars";
 import { TimeTree } from "../components/TimeTree";
 import { fileTree, functionTree, groupTree, mainPasses, unitTree, type FlameNode } from "../data/flame";
@@ -75,12 +75,9 @@ export function UnitPage({ m, u }: { m: Model; u: number }) {
         </Section>
       )}
       <Timevars m={m} unit={u} />
-      <Section title="Compiler command">
-        <details>
-          <summary className="muted">Show</summary>
-          <pre className="cmd mono">{U.argv[u].map(m.str).join(" ")}</pre>
-        </details>
-      </Section>
+      <FoldedSection title="Compiler command">
+        <pre className="cmd mono">{U.argv[u].map(m.str).join(" ")}</pre>
+      </FoldedSection>
     </div>
   );
 }
