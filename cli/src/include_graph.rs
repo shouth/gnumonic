@@ -2,14 +2,13 @@
 //
 // A unit's #include directives as edges from the file each is in to the
 // file it names, also directives that read nothing because the file was
-// already read under an include guard or #pragma once (for the CSV export).
+// already read under an include guard or #pragma once.
 //
 // A directive that read a file names the file it read. Of one that read
-// nothing, the plugin has found the file as libcpp does. Where it has not, as
-// in records written before it did, such a directive names a file the unit read
-// before, found the same way as an earlier directive that did read: where
-// libcpp starts looking depends on the directive, so it takes the file of a
-// directive that read one with the same
+// nothing, the plugin has found the file as libcpp does. Where it could not,
+// such a directive names a file the unit read before, found the same way as an
+// earlier directive that did read: where libcpp starts looking depends on the
+// directive, so it takes the file of a directive that read one with the same
 //
 //   #include "x"      name, from a file in the same directory
 //   #include <x>      name
@@ -23,7 +22,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::invocation::Invocation;
-use crate::paths::normalize;
+use crate::paths::{in_project, normalize};
 
 /// An #include directive of a unit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -156,13 +155,12 @@ impl ProjectGraph {
         display: impl Fn(&str) -> String,
         mut sid: impl FnMut(&str) -> i64,
     ) {
-        let project = |path: &str| !Path::new(path).is_absolute();
         let mut here: BTreeMap<u32, bool> = BTreeMap::new();
         for e in edges(r) {
             let Some(to) = &e.to else { continue };
             let from = display(&e.from.display().to_string());
             let to = display(&to.display().to_string());
-            if !project(&from) || from == to {
+            if !in_project(&from) || from == to {
                 continue;
             }
             let key = (sid(&from), sid(&to));
@@ -170,7 +168,7 @@ impl ProjectGraph {
             let id = *self.edges.entry(key).or_insert_with(|| {
                 c.from.push(key.0);
                 c.to.push(key.1);
-                c.to_project.push(project(&to));
+                c.to_project.push(in_project(&to));
                 c.from.len() as u32 - 1
             });
             *here.entry(id).or_default() |= e.read;

@@ -46,6 +46,18 @@ pub fn run(args: Args) -> Result<()> {
 }
 
 pub fn write_tables(out: &Path, records: &[Invocation]) -> Result<()> {
+    units(out, records)?;
+    functions(out, records)?;
+    includes(out, records)?;
+    include_directives(out, records)?;
+    plugin_time(out, records)?;
+    passes(out, records)?;
+    gc_events(out, records)?;
+    timevars(out, records)?;
+    Ok(())
+}
+
+fn units(out: &Path, records: &[Invocation]) -> Result<()> {
     let mut units = Table::create(out, "units.csv")?;
     let mut header = vec![
         "unit",
@@ -97,8 +109,10 @@ pub fn write_tables(out: &Path, records: &[Invocation]) -> Result<()> {
         row.push(r.process.argv.join(" "));
         units.row(&row)?;
     }
-    units.finish()?;
+    units.finish()
+}
 
+fn functions(out: &Path, records: &[Invocation]) -> Result<()> {
     let mut functions = Table::create(out, "functions.csv")?;
     functions.row(&[
         "unit",
@@ -149,8 +163,10 @@ pub fn write_tables(out: &Path, records: &[Invocation]) -> Result<()> {
         }
     }
     functions.finish()?;
-    function_passes.finish()?;
+    function_passes.finish()
+}
 
+fn includes(out: &Path, records: &[Invocation]) -> Result<()> {
     let mut includes = Table::create(out, "includes.csv")?;
     includes.row(&[
         "unit",
@@ -180,10 +196,12 @@ pub fn write_tables(out: &Path, records: &[Invocation]) -> Result<()> {
             ])?;
         }
     }
-    includes.finish()?;
+    includes.finish()
+}
 
-    // Every #include directive; `file` is what it names (empty when
-    // gnumonic could not tell, see include_graph), `read` whether it read it.
+/// Every #include directive; `file` is what it names (empty when
+/// gnumonic could not tell, see include_graph), `read` whether it read it.
+fn include_directives(out: &Path, records: &[Invocation]) -> Result<()> {
     let mut directives = Table::create(out, "include_directives.csv")?;
     directives.row(&[
         "unit",
@@ -209,10 +227,12 @@ pub fn write_tables(out: &Path, records: &[Invocation]) -> Result<()> {
             ])?;
         }
     }
-    directives.finish()?;
+    directives.finish()
+}
 
-    // gnumonic's own time, by what for; writing the record is after the unit's
-    // end, the rest is within its time.
+/// gnumonic's own time, by what for; writing the record is after the unit's
+/// end, the rest is within its time.
+fn plugin_time(out: &Path, records: &[Invocation]) -> Result<()> {
     let mut own = Table::create(out, "plugin_time.csv")?;
     own.row(&["unit", "what", "count", "ns"])?;
     for (u, r) in records.iter().enumerate() {
@@ -226,8 +246,10 @@ pub fn write_tables(out: &Path, records: &[Invocation]) -> Result<()> {
             ])?;
         }
     }
-    own.finish()?;
+    own.finish()
+}
 
+fn passes(out: &Path, records: &[Invocation]) -> Result<()> {
     let mut passes = Table::create(out, "passes.csv")?;
     passes.row(&[
         "unit",
@@ -259,8 +281,10 @@ pub fn write_tables(out: &Path, records: &[Invocation]) -> Result<()> {
             ])?;
         }
     }
-    passes.finish()?;
+    passes.finish()
+}
 
+fn gc_events(out: &Path, records: &[Invocation]) -> Result<()> {
     let mut gc_events = Table::create(out, "gc_events.csv")?;
     gc_events.row(&["unit", "start_ns", "ns"])?;
     for (u, r) in records.iter().enumerate() {
@@ -272,8 +296,10 @@ pub fn write_tables(out: &Path, records: &[Invocation]) -> Result<()> {
             ])?;
         }
     }
-    gc_events.finish()?;
+    gc_events.finish()
+}
 
+fn timevars(out: &Path, records: &[Invocation]) -> Result<()> {
     let mut timevars = Table::create(out, "timevars.csv")?;
     timevars.row(&["unit", "name", "parent", "wall_ns", "ggc_bytes"])?;
     for (u, r) in records.iter().enumerate() {
@@ -296,8 +322,7 @@ pub fn write_tables(out: &Path, records: &[Invocation]) -> Result<()> {
             }
         }
     }
-    timevars.finish()?;
-    Ok(())
+    timevars.finish()
 }
 
 struct Table {

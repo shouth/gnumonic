@@ -23,22 +23,35 @@ const check = (what, a, b) => {
 const R = JSON.parse(fs.readFileSync(summaryPath, "utf8"));
 const S = D.strings;
 check("groups", M.groups.slice(0, 40).map((g) => [S[g.group], g.total, g.frontEnd, g.inSeveral, g.allUnits, g.keys.length]),
-      R.groups.slice(0, 40).map((g) => [g.name, g.passes_ns, g.front_end_ns, g.in_several_ns, g.units, g.instances]));
-check("all groups", [M.groups.length, M.groups.reduce((a, g) => a + g.inSeveral, 0)], [R.groups.length, R.groups.reduce((a, g) => a + g.in_several_ns, 0)]);
+      R.functions.groups.slice(0, 40).map((g) => [g.name, g.passes_ns, g.front_end_ns, g.in_several_ns, g.units, g.instances]));
+check("all groups", [M.groups.length, M.groups.reduce((a, g) => a + g.inSeveral, 0)], [R.functions.groups.length, R.functions.groups.reduce((a, g) => a + g.in_several_ns, 0)]);
+// The time of optimization in several units is in that of both.
+const severalOptimized = M.fns.filter((f) => f.units.size > 1).reduce((a, f) => a + f.total, 0);
+const several = R.functions.groups.reduce((a, g) => a + g.in_several_ns, 0);
+check("optimization in several units", severalOptimized > several, false);
 const perPass = new Map();
-for (const [n, ns] of M.passSelf(null)) perPass.set(S[D.pass_tree.name[n]], (perPass.get(S[D.pass_tree.name[n]]) ?? 0) + ns);
-check("passes", R.passes.slice(0, 15).map((p) => [p.name, perPass.get(p.name)]), R.passes.slice(0, 15).map((p) => [p.name, p.self_ns]));
-check("phases", M.phases.map((p) => p.total), R.phases.map((p) => p.ns));
-const byPath = (rows) => rows.sort(([a], [b]) => (a < b ? -1 : 1));
-check("headers", byPath(M.headers.map((h) => [S[h.file], h.units.size, M.below(h.file).total, M.below(h.file).own])),
-      byPath(R.headers.filter((h) => h.included_by_project).map((h) => [h.path, h.units_including, h.below_ns, h.own_ns])));
-// What is below a header over the build is the sum over its units, and its units at least those reading it.
-for (const h of M.headers) {
-  const below = M.below(h.file);
-  const units = [...M.belowByUnit(h.file)];
-  const sum = (pick) => units.reduce((a, [, t]) => a + pick(t), 0);
-  check("below " + S[h.file], [below.total, below.own, below.units], [sum((t) => t.total), sum((t) => t.own), units.length]);
-  check("units of " + S[h.file], [...h.units].filter((u) => !M.belowByUnit(h.file).has(u)), []);
+D.unit_passes.node.forEach((n, i) => {
+  const name = S[D.pass_tree.name[n]];
+  const e = perPass.get(name) ?? { ns: 0, units: new Set() };
+  e.ns += D.unit_passes.self_ns[i];
+  e.units.add(D.unit_passes.unit[i]);
+  perPass.set(name, e);
+});
+check("passes", R.passes.slice(0, 15).map((p) => [p.name, perPass.get(p.name)?.ns, perPass.get(p.name)?.units.size]), R.passes.slice(0, 15).map((p) => [p.name, p.self_ns, p.units]));
+check("phases", D.phases.map((p, i) => [p.name, M.phase(i, null)]), R.phases.map(([name, ns], i) => [D.phases[i].name, ns]));
+// What is read of a header in the units is what it takes itself, and what is below it is at least that.
+const own = new Map();
+for (const u of M.units) {
+  const rows = D.includes.unit.flatMap((x, i) => (x === u ? [i] : []));
+  const ns = rows.map((i) => D.includes.preprocess_ns[i]);
+  rows.forEach((i) => D.includes.parent[i] >= 0 && (ns[D.includes.parent[i]] -= D.includes.preprocess_ns[i]));
+  rows.forEach((i, n) => own.set(D.includes.file[i], (own.get(D.includes.file[i]) ?? 0) + ns[n]));
+}
+check("headers", M.headers.length, R.headers.filter((h) => h.included_by_project && !h.is_source).length);
+for (const h of M.included.values()) {
+  const sum = (pick) => [...h.byUnit.values()].reduce((a, t) => a + pick(t), 0);
+  check("header " + S[h.file], [h.own, h.total, h.own], [sum((t) => t.own), sum((t) => t.total), own.get(h.file)]);
+  if (h.total < h.own) check("below " + S[h.file], h.total, h.own);
 }
 check("timevars", M.timevars.slice(0, 10).map((t) => [S[t.name], t.wall]), R.timevars.slice(0, 10).map((t) => [t.name, t.wall_ns]));
 console.log(failures ? `${failures} problem(s)` : "all checks passed", `(units ${D.units.source.length}, function rows ${D.functions.unit.length})`);

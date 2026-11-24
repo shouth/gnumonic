@@ -13,14 +13,9 @@
 // the header out would save: other files can be above the same ones, so what is
 // below different headers overlaps.
 
-use std::collections::{HashMap, HashSet};
-
-use serde::Serialize;
+use std::collections::HashMap;
 
 use crate::invocation::Invocation;
-
-/// String table index.
-pub type Sid = i64;
 
 /// The include graph of a unit, by file.
 pub struct Reach {
@@ -113,11 +108,6 @@ impl Reach {
         inside.max(longest)
     }
 
-    /// The time of a file and all below it.
-    pub fn below_total(&self, file: usize) -> u64 {
-        self.below(file).map(|b| self.below_ns(file, b)).sum()
-    }
-
     fn is_below(&self, top: usize, file: usize) -> bool {
         self.below[top][file / 64] >> (file % 64) & 1 != 0
     }
@@ -129,88 +119,6 @@ impl Reach {
                 .filter(move |b| bits >> b & 1 != 0)
                 .map(move |b| w * 64 + b)
         })
-    }
-}
-
-/// What is below each file, summed over units.
-#[derive(Default)]
-pub struct BuildReach {
-    files: HashMap<Sid, File>,
-    units: ReachUnitColumns,
-}
-
-#[derive(Default)]
-struct File {
-    own_ns: u64,
-    below_ns: u64,
-    units: u32,
-    /// Files below it, in any unit.
-    below: HashSet<Sid>,
-}
-
-/// Rows per file, by path.
-#[derive(Serialize, Default)]
-pub struct ReachColumns {
-    file: Vec<Sid>,
-    /// Time preprocessing the file itself.
-    own_ns: Vec<u64>,
-    /// With the files below it.
-    below_ns: Vec<u64>,
-    /// Files below it, in any unit.
-    below_files: Vec<u32>,
-    /// Units whose includes lead to it.
-    units: Vec<u32>,
-    by_unit: ReachUnitColumns,
-}
-
-/// The same times in each unit.
-#[derive(Serialize, Default, Clone)]
-struct ReachUnitColumns {
-    unit: Vec<u32>,
-    file: Vec<Sid>,
-    own_ns: Vec<u64>,
-    below_ns: Vec<u64>,
-}
-
-impl BuildReach {
-    /// Adds a unit; `sid` interns a path, or gives None for what is no file.
-    pub fn add(&mut self, unit: u32, r: &Reach, mut sid: impl FnMut(&str) -> Option<Sid>) {
-        let ids: Vec<Option<Sid>> = r.files.iter().map(|f| sid(f)).collect();
-        for (f, id) in ids.iter().enumerate() {
-            let Some(id) = id else { continue };
-            let file = self.files.entry(*id).or_default();
-            file.own_ns += r.own_ns[f];
-            file.units += 1;
-            let mut below_ns = 0;
-            for b in r.below(f) {
-                below_ns += r.below_ns(f, b);
-                if let Some(id) = ids[b].filter(|_| b != f) {
-                    file.below.insert(id);
-                }
-            }
-            file.below_ns += below_ns;
-            self.units.unit.push(unit);
-            self.units.file.push(*id);
-            self.units.own_ns.push(r.own_ns[f]);
-            self.units.below_ns.push(below_ns);
-        }
-    }
-
-    pub fn columns(&self) -> ReachColumns {
-        let mut c = ReachColumns {
-            by_unit: self.units.clone(),
-            ..Default::default()
-        };
-        let mut files: Vec<_> = self.files.iter().collect();
-        files.sort_by_key(|(id, _)| **id);
-        for (id, f) in files {
-            c.file.push(*id);
-            c.own_ns.push(f.own_ns);
-            c.below_ns.push(f.below_ns);
-            c.below_files.push(f.below.len() as u32);
-            c.units.push(f.units);
-        }
-        c
     }
 }
 

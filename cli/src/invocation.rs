@@ -116,7 +116,7 @@ pub struct PhaseMarks {
 
 /// A coarse compilation phase derived from [`PhaseMarks`]. Available for every
 /// GCC version and nearly free, unlike timevars.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Phase {
     /// Start of the compiler process to the start of parsing.
     Setup,
@@ -159,6 +159,27 @@ impl Phase {
             Phase::Output => "output",
             Phase::Finish => "finish",
         }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Phase::Setup => "compiler start-up",
+            Phase::Frontend => "preprocessing, parsing, template instantiation",
+            Phase::Lowering => "gimplification and lowering",
+            Phase::Ipa => "early optimizations, interprocedural analysis",
+            Phase::LateIpa => "late interprocedural passes",
+            Phase::OptimizeCodegen => "optimization and code generation per function",
+            Phase::Output => "assembly and debug info output",
+            Phase::Finish => "shutdown",
+        }
+    }
+
+    /// Whether passes run in it.
+    pub fn is_optimization(self) -> bool {
+        matches!(
+            self,
+            Phase::Lowering | Phase::Ipa | Phase::LateIpa | Phase::OptimizeCodegen
+        )
     }
 }
 
@@ -284,10 +305,10 @@ pub struct Body {
 pub struct FunctionTable {
     pub list: Vec<FunctionRow>,
     pub files: Vec<String>,
-    /// Parallel to `list`: (index into the record's passes, self ns) for
+    /// Parallel to `list`, like `bodies`: (index into the record's passes, self ns) for
     /// every pass run on the function.
     pub passes: Vec<Vec<(usize, u64)>>,
-    /// Parallel to `list`: the front end's time in the function's body.
+    /// The front end's time in the function's body.
     pub bodies: Vec<Option<BodyRow>>,
 }
 
@@ -303,11 +324,10 @@ pub struct Function<'a> {
     pub line: i64,
     /// Self time of the optimization passes run on it.
     pub passes_ns: u64,
-    /// The same by pass: (index into the record's passes, self ns); empty
-    /// when not recorded.
+    /// The same by pass: (index into the record's passes, self ns).
     pub pass_times: &'a [(usize, u64)],
     /// The front end's time in its body; None when the front end did not
-    /// process one (an IPA clone, say) or it was not recorded.
+    /// process one (an IPA clone, say).
     pub body: Option<Body>,
     /// Linkage flags describe the function in the source; for an IPA clone
     /// (".isra", ".constprop", ...), the function it was cloned from.
@@ -330,15 +350,13 @@ impl FunctionTable {
                 .map(String::as_str),
             line: f.line,
             passes_ns: f.passes_ns,
-            pass_times: self.passes.get(i).map_or(&[], Vec::as_slice),
-            body: self.bodies.get(i).copied().flatten().map(
-                |(kind, clone, inclusive_ns, self_ns)| Body {
-                    kind: BodyKind::from_code(kind),
-                    clone: clone != 0,
-                    inclusive_ns,
-                    self_ns,
-                },
-            ),
+            pass_times: &self.passes[i],
+            body: self.bodies[i].map(|(kind, clone, inclusive_ns, self_ns)| Body {
+                kind: BodyKind::from_code(kind),
+                clone: clone != 0,
+                inclusive_ns,
+                self_ns,
+            }),
             comdat: f.flags & 1 != 0,
             public: f.flags & 2 != 0,
             declared_inline: f.flags & 4 != 0,
@@ -370,7 +388,7 @@ pub type IncludeDirective = (i64, String, String, u8, i64, i64);
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Own {
     /// By phase (as Phase::ALL).
-    pub phases: Vec<u64>,
+    pub phases: [u64; 8],
     /// (what for, times, ns)
     pub hooks: Vec<(String, u64, u64)>,
 }
@@ -415,29 +433,11 @@ pub struct Timevar {
 }
 
 impl Invocation {
-    /// The passes summed by name: one entry per pass name, in the order
-    /// first seen, with counts and times added over its instances.
-    pub fn passes_by_name(&self) -> Vec<PassStat> {
-        let mut out: Vec<PassStat> = Vec::new();
-        let mut index: HashMap<&str, usize> = HashMap::new();
+    /// The self time of the passes by name, over the instances of each.
+    pub fn passes_by_name(&self) -> HashMap<&str, u64> {
+        let mut out: HashMap<&str, u64> = HashMap::new();
         for p in &self.passes {
-            match index.get(p.name.as_str()) {
-                Some(&i) => {
-                    let e = &mut out[i];
-                    e.count += p.count;
-                    e.inclusive_ns += p.inclusive_ns;
-                    e.self_ns += p.self_ns;
-                    e.gc_ns += p.gc_ns;
-                }
-                None => {
-                    index.insert(&p.name, out.len());
-                    out.push(PassStat {
-                        parent: -1,
-                        instance: 0,
-                        ..p.clone()
-                    });
-                }
-            }
+            *out.entry(&p.name).or_default() += p.self_ns;
         }
         out
     }
@@ -447,6 +447,10 @@ impl Invocation {
     pub fn listed_timevars(&self) -> Vec<Timevar> {
         let mut timevars = self.timevars().unwrap_or_default();
         timevars.retain(|t| t.name != "TOTAL" && !t.name.starts_with("phase "));
+        for t in &mut timevars {
+            // GCC marks those that it counts in others with a bar.
+            t.name = t.name.trim_start_matches('|').to_owned();
+        }
         timevars
     }
 
@@ -457,7 +461,17 @@ impl Invocation {
             Some(other) => bail!("unsupported schema {other:?} (expected {SCHEMA:?})"),
             None => bail!("not a gnumonic invocation record"),
         }
-        Ok(serde_json::from_value(value)?)
+        let record: Invocation = serde_json::from_value(value)?;
+        let f = &record.functions;
+        let parallel = f.passes.len() == f.list.len() && f.bodies.len() == f.list.len();
+        let named = record
+            .includes
+            .as_ref()
+            .is_none_or(|i| i.directive_files.len() == i.directives.len());
+        if !parallel || !named {
+            bail!("columns of different lengths");
+        }
+        Ok(record)
     }
 
     /// Read a record as the plugin writes it.
@@ -471,20 +485,15 @@ impl Invocation {
     /// measured wall time. A milestone that was not reached is taken to
     /// coincide with the next one that was, so its phase has zero length and
     /// the time goes to the phase before it.
-    pub fn phases(&self) -> Vec<(Phase, u64)> {
+    pub fn phases(&self) -> [(Phase, u64); 8] {
         let bounds = self.phase_bounds();
-        Phase::ALL
-            .iter()
-            .enumerate()
-            .map(|(i, &phase)| (phase, bounds[i + 1] - bounds[i]))
-            .collect()
+        std::array::from_fn(|i| (Phase::ALL[i], bounds[i + 1] - bounds[i]))
     }
 
-    /// Garbage collection time by phase, from when each collection started;
-    /// zero everywhere for records without collections listed.
-    pub fn gc_by_phase(&self) -> Vec<(Phase, u64)> {
+    /// Garbage collection time by phase, from when each collection started.
+    pub fn gc_by_phase(&self) -> [(Phase, u64); 8] {
         let bounds = self.phase_bounds();
-        let mut out: Vec<(Phase, u64)> = Phase::ALL.iter().map(|&p| (p, 0)).collect();
+        let mut out = Phase::ALL.map(|p| (p, 0));
         for &(start, ns) in &self.gc.events {
             let i = bounds[1..]
                 .iter()
@@ -496,14 +505,9 @@ impl Invocation {
         out
     }
 
-    /// The plugin's own time by phase; zero everywhere for records without it.
-    pub fn own_by_phase(&self) -> Vec<(Phase, u64)> {
-        let ns = |i: usize| self.own.phases.get(i).copied().unwrap_or(0);
-        Phase::ALL
-            .iter()
-            .enumerate()
-            .map(|(i, &p)| (p, ns(i)))
-            .collect()
+    /// The plugin's own time by phase.
+    pub fn own_by_phase(&self) -> [(Phase, u64); 8] {
+        std::array::from_fn(|i| (Phase::ALL[i], self.own.phases[i]))
     }
 
     /// Start of each phase, then the end of the last.
@@ -785,7 +789,7 @@ Time variable                                   usr           sys          wall 
                                "first_all_passes": 170, "last_all_passes_end": 180, "finish_unit": 190}),
         );
         rec.gc.events = vec![(105, 1), (120, 2), (139, 3), (155, 4), (175, 5)];
-        let gc: Vec<(Phase, u64)> = rec.gc_by_phase();
+        let gc = rec.gc_by_phase();
         let of = |p: Phase| gc.iter().find(|e| e.0 == p).unwrap().1;
         assert_eq!(of(Phase::Setup), 1);
         assert_eq!(of(Phase::Frontend), 5);

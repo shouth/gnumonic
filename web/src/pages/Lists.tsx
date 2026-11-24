@@ -93,9 +93,9 @@ export function HeadersPage({ m }: { m: Model }) {
         search={(h) => m.str(h.file)}
         columns={[
           { id: "name", label: "Header", value: (h) => m.str(h.file), render: (h) => <span className="mono" title={m.str(h.file)}><Name parts={pathParts(m.str(h.file))} /></span> },
-          { id: "below", label: "With includes", num: true, bar: true, title: "Preprocessing the header and all it includes, also what was already read, summed over units; headers include the same files", value: (h) => m.below(h.file).total, overlaps: true, render: (h) => dur(m.below(h.file).total) },
-          { id: "units", label: "Units", num: true, title: "Units whose includes lead to it", value: (h) => m.below(h.file).units },
-          { id: "own", label: "Itself", num: true, title: "Preprocessing the header, without what it includes, summed over units", value: (h) => m.below(h.file).own, render: (h) => dur(m.below(h.file).own) },
+          { id: "below", label: "With includes", num: true, bar: true, title: "Preprocessing the header and all it includes, also what was already read, summed over units; headers include the same files", value: (h) => h.total, overlaps: true, render: (h) => dur(h.total) },
+          { id: "units", label: "Units", num: true, title: "Units whose includes lead to it", value: (h) => h.byUnit.size },
+          { id: "own", label: "Itself", num: true, title: "Preprocessing the header, without what it includes, summed over units", value: (h) => h.own, render: (h) => dur(h.own) },
         ]}
       />
     </div>
@@ -139,20 +139,20 @@ export function PassesPage({ m }: { m: Model }) {
   return (
     <div className="page">
       <PageHead title="Passes" />
-        <Table<PassRow>
-          rows={rows}
-          rowKey={(r) => r.node}
-          href={(r) => href.pass(r.node)}
-          noun="passes"
-          sort="self"
-          search={(r) => r.name + " " + r.within}
-          columns={[
-            { id: "name", label: "Pass", value: (r) => r.name, render: (r) => <span className="mono" title={r.within + " / " + r.name}><Name parts={["", r.name, ` in ${r.parent}`]} /></span> },
-            { id: "self", label: "Itself", num: true, bar: true, tone: "pass", title: "The pass alone, summed over units; without garbage collection", value: (r) => r.self, render: (r) => dur(r.self) },
-            { id: "incl", label: "With nested", num: true, title: "With the passes nested in it, summed over units; without garbage collection", value: (r) => r.inclusive, render: (r) => dur(r.inclusive) },
-            { id: "runs", label: "Runs", num: true, title: "Times it ran, over all units (once per function for most passes)", value: (r) => r.runs },
-          ]}
-        />
+      <Table<PassRow>
+        rows={rows}
+        rowKey={(r) => r.node}
+        href={(r) => href.pass(r.node)}
+        noun="passes"
+        sort="self"
+        search={(r) => r.name + " " + r.within}
+        columns={[
+          { id: "name", label: "Pass", value: (r) => r.name, render: (r) => <span className="mono" title={r.within + " / " + r.name}><Name parts={["", r.name, ` in ${r.parent}`]} /></span> },
+          { id: "self", label: "Itself", num: true, bar: true, tone: "pass", title: "The pass alone, summed over units; without garbage collection", value: (r) => r.self, render: (r) => dur(r.self) },
+          { id: "incl", label: "With nested", num: true, title: "With the passes nested in it, summed over units; without garbage collection", value: (r) => r.inclusive, render: (r) => dur(r.inclusive) },
+          { id: "runs", label: "Runs", num: true, title: "Times it ran, over all units (once per function for most passes)", value: (r) => r.runs },
+        ]}
+      />
     </div>
   );
 }

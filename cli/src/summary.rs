@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use crate::functions::{self, GroupTotal};
+use crate::functions::{self, Functions};
 use crate::headers::{self, HeaderTotal};
 use crate::invocation::{Invocation, Phase};
 use crate::paths::{display_path, normalize};
@@ -58,14 +58,13 @@ pub struct Summary {
     pub exit: Option<SessionExit>,
     pub build: BuildStats,
     pub units: Vec<UnitStats>,
-    pub phases: Vec<Share>,
+    pub phases: Vec<(Phase, u64)>,
     pub passes: Vec<PassTotal>,
     /// GCC timevars summed over the units that reported them. Categories
     /// overlap (e.g. name lookup happens during template instantiation).
     pub timevars: Vec<TimevarTotal>,
     pub timevar_units: usize,
-    /// Functions and templates, by the front end's and optimization time.
-    pub groups: Vec<GroupTotal>,
+    pub functions: Functions,
     pub headers: Vec<HeaderTotal>,
     pub unmeasured_compilers: Vec<UnmeasuredCompiler>,
     /// ccache appears to be in use: units served from its cache were not
@@ -109,43 +108,27 @@ pub struct UnitStats {
     /// When the same source is compiled more than once (e.g. for several
     /// language standards), the arguments that distinguish this compile.
     pub variant: Option<String>,
-    pub frontend: String,
     pub wall_ns: u64,
-    pub cpu_ns: u64,
     /// Estimated share of the build's wall time: the unit's running time with
     /// each instant divided among the compiler processes running then.
     pub attributed_ns: u64,
     pub peak_rss_bytes: u64,
-    pub gc_ns: u64,
-    pub phases: Vec<(String, u64)>,
-    pub top_pass: Option<(String, u64)>,
+    pub phases: [(Phase, u64); 8],
     pub errors: bool,
-    pub start_ns: u64,
-    pub end_ns: u64,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct Share {
-    pub name: String,
-    pub ns: u64,
-}
-
-#[derive(Debug, Clone, Serialize)]
+/// A pass, over the instances of its name.
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct PassTotal {
     pub name: String,
-    pub kind: String,
-    pub list: String,
     pub self_ns: u64,
-    pub count: u64,
     pub units: usize,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct TimevarTotal {
     pub name: String,
     pub wall_ns: u64,
-    pub ggc_bytes: u64,
-    pub units: usize,
 }
 
 /// Load a session: session.json and its records, from the packed store when
@@ -192,112 +175,67 @@ pub fn summarize(
     records: &[Invocation],
     unreadable: Vec<PathBuf>,
 ) -> Summary {
-    let root = project_root(records, Path::new(&session.cwd));
-    let cwd = root.as_path();
+    let project_root = project_root(records, Path::new(&session.cwd));
+    let root = project_root.as_path();
     let end_ns = session
         .end_ns
         .or_else(|| records.iter().map(|r| r.time.end_ns).max())
         .unwrap_or(session.start_ns);
 
     let sweep = sweep(records);
-    let headers = headers::analyze(records, cwd);
 
-    let mut units: Vec<UnitStats> = records
-        .iter()
-        .enumerate()
-        .map(|(i, r)| {
-            let top_pass = r
-                .passes_by_name()
-                .into_iter()
-                .max_by_key(|p| p.self_ns)
-                .filter(|p| p.self_ns > 0)
-                .map(|p| (p.name.clone(), p.self_ns));
-            UnitStats {
-                index: i,
-                source: source_name(r, cwd),
-                variant: None,
-                frontend: r.gcc.frontend.clone().unwrap_or_default(),
-                wall_ns: r.time.wall_ns(),
-                cpu_ns: r.time.user_ns + r.time.sys_ns,
-                attributed_ns: sweep.attributed[i],
-                peak_rss_bytes: r.memory.peak_rss_bytes,
-                gc_ns: r.gc.wall_ns,
-                phases: r
-                    .phases()
-                    .into_iter()
-                    .map(|(p, ns)| (p.name().to_owned(), ns))
-                    .collect(),
-                top_pass,
-                errors: r.status.errors,
-                start_ns: r.time.start_ns,
-                end_ns: r.time.end_ns,
-            }
-        })
-        .collect();
+    let mut units: Vec<UnitStats> = Vec::with_capacity(records.len());
+    let mut phases = Phase::ALL.map(|p| (p, 0));
+    let mut passes: HashMap<&str, PassTotal> = HashMap::new();
+    let mut timevars: HashMap<String, TimevarTotal> = HashMap::new();
+    let mut timevar_units = 0;
+    for (index, r) in records.iter().enumerate() {
+        let of_unit = r.phases();
+        for (total, (_, ns)) in phases.iter_mut().zip(of_unit) {
+            total.1 += ns;
+        }
+        units.push(UnitStats {
+            index,
+            source: source_name(r, root),
+            variant: None,
+            wall_ns: r.time.wall_ns(),
+            attributed_ns: sweep.attributed[index],
+            peak_rss_bytes: r.memory.peak_rss_bytes,
+            phases: of_unit,
+            errors: r.status.errors,
+        });
+        for (name, ns) in r.passes_by_name() {
+            let total = passes.entry(name).or_default();
+            total.self_ns += ns;
+            total.units += 1;
+        }
+        timevar_units += usize::from(r.timevars().is_ok_and(|t| !t.is_empty()));
+        for t in r.listed_timevars() {
+            timevars.entry(t.name).or_default().wall_ns += t.wall_ns;
+        }
+    }
     let sources: Vec<String> = units.iter().map(|u| u.source.clone()).collect();
-    for (u, v) in units.iter_mut().zip(variant_labels(&sources, records, cwd)) {
+    for (u, v) in units
+        .iter_mut()
+        .zip(variant_labels(&sources, records, root))
+    {
         u.variant = v;
     }
     units.sort_by_key(|u| std::cmp::Reverse(u.wall_ns));
 
-    let mut phase_totals: HashMap<Phase, u64> = HashMap::new();
-    for r in records {
-        for (phase, ns) in r.phases() {
-            *phase_totals.entry(phase).or_default() += ns;
-        }
-    }
-    let phases = Phase::ALL
-        .iter()
-        .map(|p| Share {
-            name: p.name().to_owned(),
-            ns: phase_totals.get(p).copied().unwrap_or(0),
+    let mut passes: Vec<PassTotal> = passes
+        .into_iter()
+        .map(|(name, total)| PassTotal {
+            name: name.to_owned(),
+            ..total
         })
         .collect();
-
-    let mut passes: HashMap<(String, String), PassTotal> = HashMap::new();
-    for r in records {
-        for p in &r.passes_by_name() {
-            let entry = passes
-                .entry((p.name.clone(), p.kind.clone()))
-                .or_insert_with(|| PassTotal {
-                    name: p.name.clone(),
-                    kind: p.kind.clone(),
-                    list: p.list.clone(),
-                    self_ns: 0,
-                    count: 0,
-                    units: 0,
-                });
-            entry.self_ns += p.self_ns;
-            entry.count += p.count;
-            entry.units += 1;
-        }
-    }
-    let mut passes: Vec<PassTotal> = passes.into_values().collect();
     passes.sort_by(|a, b| b.self_ns.cmp(&a.self_ns).then(a.name.cmp(&b.name)));
-
-    let mut timevars: HashMap<String, TimevarTotal> = HashMap::new();
-    let mut timevar_units = 0;
-    for r in records {
-        let listed = r.listed_timevars();
-        timevar_units += usize::from(!listed.is_empty());
-        for t in listed {
-            let entry = timevars
-                .entry(t.name.clone())
-                .or_insert_with(|| TimevarTotal {
-                    name: t.name.clone(),
-                    wall_ns: 0,
-                    ggc_bytes: 0,
-                    units: 0,
-                });
-            entry.wall_ns += t.wall_ns;
-            entry.ggc_bytes += t.ggc_bytes;
-            entry.units += 1;
-        }
-    }
-    let mut timevars: Vec<TimevarTotal> = timevars.into_values().collect();
+    let mut timevars: Vec<TimevarTotal> = timevars
+        .into_iter()
+        .map(|(name, total)| TimevarTotal { name, ..total })
+        .collect();
     timevars.sort_by(|a, b| b.wall_ns.cmp(&a.wall_ns).then(a.name.cmp(&b.name)));
-
-    let groups = functions::analyze(records, cwd);
 
     let compiler_wall_ns: u64 = records.iter().map(|r| r.time.wall_ns()).sum();
     let build = BuildStats {
@@ -325,16 +263,16 @@ pub fn summarize(
 
     Summary {
         command: session.command.clone(),
-        project_root: root.clone(),
         exit: session.exit.clone(),
         build,
         units,
-        phases,
+        phases: phases.to_vec(),
         passes,
         timevars,
         timevar_units,
-        groups,
-        headers,
+        functions: functions::analyze(records, root),
+        headers: headers::analyze(records, root),
+        project_root,
         unmeasured_compilers: session.unmeasured_compilers.clone(),
         ccache: session.ccache,
         unreadable_records: unreadable,

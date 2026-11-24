@@ -5,7 +5,7 @@
 // not attribute to children is left as a "not attributed" node, so that the
 // chart never suggests more is known than was measured.
 
-import { at, BACKEND, limitNote, rowsOf, type BodyNode, type FnEntry, type FnPasses, type GroupEntry, type Model, type PerUnit } from "./model";
+import { at, limitNote, rowsOf, type BodyNode, type FnEntry, type FnPasses, type GroupEntry, type Model, type PerUnit } from "./model";
 import type { Sid } from "./types";
 
 export type FlameKind = "root" | "phase" | "part" | "source" | "header" | "group" | "fn" | "pass" | "unit" | "rest" | "omitted" | "gc";
@@ -58,18 +58,20 @@ function withRest(n: FlameNode, what: string, title?: string): FlameNode {
 
 const byValue = (a: FlameNode, b: FlameNode) => b.value - a.value;
 
+const frontEndPhase = (m: Model) => m.view.phases.findIndex((p) => p.name === "frontend");
+const optimizationPhases = (m: Model) => [...m.view.phases.keys()].filter((p) => m.view.phases[p].optimization);
+
 /** The part of a table by phase and unit in the given phases, in a unit or all (null). */
-function inPhases(m: Model, table: number[][], unit: number | null, phases: string[]): number {
+function inPhases(m: Model, table: number[][], unit: number | null, phases: number[]): number {
   let ns = 0;
   for (const p of phases) {
-    const row = table[m.view.phases.indexOf(p)];
-    for (const u of unit === null ? m.units : [unit]) ns += row[u];
+    for (const u of unit === null ? m.units : [unit]) ns += table[p][u];
   }
   return ns;
 }
 
 /** Blocks for what is no one pass's, function's or header's in the phases: garbage collection and gnumonic. */
-function apart(m: Model, unit: number | null, phases: string[]): FlameNode[] {
+function apart(m: Model, unit: number | null, phases: number[]): FlameNode[] {
   const gc = node("garbage collection", "gc", inPhases(m, m.view.units.gc_phases, unit, phases));
   gc.title = "GCC's garbage collection while in this phase; it belongs to no pass, function or header";
   const own = node("gnumonic", "gc", inPhases(m, m.view.units.own_phases, unit, phases));
@@ -288,7 +290,7 @@ function optimization(m: Model, value: number, unit: number | null): FlameNode {
   const children = optimized(m, rows, unit);
   const whole = wholeUnitPasses(m, unit);
   if (whole) children.push(whole);
-  children.push(...apart(m, unit, BACKEND));
+  children.push(...apart(m, unit, optimizationPhases(m)));
   return withRest(node("optimization and code generation", "phase", value, "backend", children), "outside any pass", "Time in these phases that no pass accounts for");
 }
 
@@ -369,7 +371,7 @@ function frontEnd(m: Model, unit: number | null, value: number): FlameNode {
   pre.children = unit !== null ? includes(m, unit) : origins(m);
   if (pre.value > 0) front.children.push(pre);
   // By kind, then function or template, then function.
-  front.children.push(...m.bodiesOf(unit).map((b) => bodyNode(m, unit, b)), ...apart(m, unit, ["frontend"]));
+  front.children.push(...m.bodiesOf(unit).map((b) => bodyNode(m, unit, b)), ...apart(m, unit, [frontEndPhase(m)]));
   return withRest(front, "everything else", "What is left of the front end: declarations, classes, variables, and what comes before and after a function body");
 }
 
@@ -396,8 +398,7 @@ function origins(m: Model): FlameNode[] {
       if (I.parent[i] >= 0) own[I.parent[i]] -= I.preprocess_ns[i];
     });
     rows.forEach((i, n) => {
-      // Paths are relative to the project's directory when under it.
-      const part = parts[m.str(I.file[i]).startsWith("/") ? 1 : 0];
+      const part = parts[I.project[i] ? 0 : 1];
       part.ns += own[n];
       part.units.add(u);
     });
@@ -437,20 +438,25 @@ function includes(m: Model, unit: number): FlameNode[] {
   return top;
 }
 
-const PHASE_DESC: Record<string, string> = {
-  setup: "compiler start-up",
-  frontend: "preprocessing, parsing, template instantiation",
-  backend: "lowering, interprocedural analysis, optimization and code generation",
-  output: "assembly and debug info output",
-  finish: "shutdown",
-};
-
-/** The phases around the front end and optimization, with the given times. */
-function phases(front: FlameNode, back: FlameNode, time: (p: string) => number): FlameNode[] {
-  const ph = (p: string) => node(p, "phase", time(p), p);
-  const all = [ph("setup"), front, back, ph("output"), ph("finish")];
-  for (const n of all) n.title = PHASE_DESC[String(n.ref)];
-  return all.filter((n) => n.value > 0);
+/** The phases in the order GCC runs them, those that passes run in as one. */
+function phases(m: Model, unit: number | null): FlameNode[] {
+  const out: FlameNode[] = [];
+  let backend = 0;
+  m.view.phases.forEach((p, i) => {
+    const ns = m.phase(i, unit);
+    if (p.optimization) backend += ns;
+    const last = p.optimization && !m.view.phases[i + 1]?.optimization;
+    if (last) {
+      const n = optimization(m, backend, unit);
+      n.title = "lowering, interprocedural analysis, optimization and code generation";
+      out.push(n);
+    } else if (!p.optimization) {
+      const n = p.name === "frontend" ? frontEnd(m, unit, ns) : node(p.name, "phase", ns, p.name);
+      n.title = p.description;
+      out.push(n);
+    }
+  });
+  return out.filter((n) => n.value > 0);
 }
 
 function inPhaseOrder(label: string, value: number, kids: FlameNode[]): FlameNode {
@@ -461,18 +467,12 @@ function inPhaseOrder(label: string, value: number, kids: FlameNode[]): FlameNod
 
 /** One unit: its phases in the order GCC runs them, headers in the order they were read. */
 export function unitTree(m: Model, u: number): FlameNode {
-  const time = (p: string) => m.phase(p, u);
-  const backend = BACKEND.reduce((a, p) => a + time(p), 0);
-  const kids = phases(frontEnd(m, u, time("frontend")), optimization(m, backend, u), time);
-  return inPhaseOrder(m.unitName(u), m.wall(u), kids);
+  return inPhaseOrder(m.unitName(u), m.wall(u), phases(m, u));
 }
 
 /** All units merged: the same work in several units adds up. */
 export function buildTree(m: Model): FlameNode {
-  const time = (p: string) => m.phases.find((e) => e.name === p)?.total ?? 0;
-  const backend = BACKEND.reduce((a, p) => a + time(p), 0);
-  const kids = phases(frontEnd(m, null, time("frontend")), optimization(m, backend, null), time);
-  return inPhaseOrder("all units", m.view.build.compiler_wall_ns, kids);
+  return inPhaseOrder("all units", m.view.build.compiler_wall_ns, phases(m, null));
 }
 
 /** A total and each unit's part of it, largest first: bars only, laid out by the caller. */

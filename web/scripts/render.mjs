@@ -29,12 +29,12 @@ async function checkTrees(server, m, wrong) {
     if (n.value !== value) wrong(`${what}: ${n.value} instead of ${value}`);
   };
   const units = [...m.units];
+  const inPhase = (u, ref) => sum(V.phases.map((p, i) => ((p.optimization ? "backend" : p.name) === ref ? m.phase(i, u) : 0)));
   for (const u of units) {
     const t = F.unitTree(m, u);
     total(`unit ${u}`, t, m.wall(u));
     walk(`unit ${u}`, t);
-    for (const phase of t.children)
-      if (phase.ref !== "backend") total(`unit ${u} ${phase.label}`, phase, m.phase(phase.ref, u));
+    for (const phase of t.children) total(`unit ${u} ${phase.label}`, phase, inPhase(u, phase.ref));
   }
   // What the rest of a phase cannot make up for: the parts that were measured.
   const measured = (what, tree, unit) => {
@@ -54,14 +54,10 @@ async function checkTrees(server, m, wrong) {
   measured("all units", all, null);
   total("all units", all, V.build.compiler_wall_ns);
   walk("all units", all);
-  for (const phase of all.children) {
-    if (phase.ref === "backend") continue;
-    const ns = sum(units.map((u) => m.phase(phase.ref, u)));
-    total(`all units ${phase.label}`, phase, ns);
-  }
+  for (const phase of all.children) total(`all units ${phase.label}`, phase, sum(units.map((u) => inPhase(u, phase.ref))));
   for (const g of m.groups.slice(0, 300)) {
     const t = F.groupTree(m, g);
-    total(`group ${m.str(g.group)}`, t, g.total + (g.frontEnd));
+    total(`group ${m.str(g.group)}`, t, g.total + g.frontEnd);
     walk(`group ${m.str(g.group)}`, t);
   }
   for (const g of m.groups.filter((x) => x.total === 0).slice(0, 100)) walk(`group ${m.str(g.group)}`, F.groupTree(m, g));

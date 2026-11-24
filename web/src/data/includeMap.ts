@@ -105,9 +105,10 @@ export function buildIncludeMap(m: Model): IncludeMap | null {
   for (const n of nodes.values()) {
     if (n.kind === "external") n.column = deepest + 1;
     if (n.kind === "source") n.column = 0;
-    if (n.kind === "source") continue;
-    n.value = m.below(n.file).total;
-    n.own = m.below(n.file).own;
+    const header = m.included.get(n.file);
+    if (n.kind === "source" || !header) continue;
+    n.value = header.total;
+    n.own = header.own;
   }
   const I = m.view.includes;
   for (const u of m.units) {
@@ -234,6 +235,6 @@ export function mapOfUnit(m: Model, map: IncludeMap, u: number): IncludeMap | nu
   return part(
     new Set(edges.flatMap((e) => [e.from, e.to])),
     edges.map((edge) => ({ edge, units: new Set([u]) })),
-    (n) => (n.file === source ? { total: own, own } : m.belowByUnit(n.file).get(u) ?? { total: 0, own: 0 }),
+    (n) => (n.file === source ? { total: own, own } : m.included.get(n.file)?.byUnit.get(u) ?? { total: 0, own: 0 }),
   );
 }

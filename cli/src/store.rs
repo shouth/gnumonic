@@ -173,6 +173,284 @@ impl Strings {
     }
 }
 
+impl Store {
+    fn push_functions(&mut self, u: u32, r: &Invocation, strings: &mut Strings) {
+        let f = &mut self.functions;
+        for (i, function) in r.functions.list.iter().enumerate() {
+            let row = f.unit.len() as u32;
+            for &(pass, ns) in &r.functions.passes[i] {
+                self.function_passes.function.push(row);
+                self.function_passes.pass.push(pass as u32);
+                self.function_passes.self_ns.push(ns);
+            }
+            f.unit.push(u);
+            if let Some((kind, clone, inclusive, own)) = r.functions.bodies[i] {
+                let b = &mut self.bodies;
+                b.function.push(row);
+                b.kind.push(kind);
+                b.clone.push(clone);
+                b.inclusive_ns.push(inclusive);
+                b.self_ns.push(own);
+            }
+            f.name.push(strings.id(&function.name));
+            f.asm_name.push(strings.opt(function.asm_name.as_deref()));
+            let path = usize::try_from(function.file)
+                .ok()
+                .and_then(|i| r.functions.files.get(i));
+            f.file.push(strings.opt(path.map(String::as_str)));
+            f.line.push(function.line);
+            f.passes_ns.push(function.passes_ns);
+            f.flags.push(function.flags);
+        }
+    }
+
+    fn push_includes(
+        &mut self,
+        u: u32,
+        r: &Invocation,
+        strings: &mut Strings,
+        include_bytes: &mut HashMap<Sid, u64>,
+    ) {
+        if let Some(inc) = &r.includes {
+            for &(file, parent, ns) in &inc.nodes {
+                let Some(f) = inc.files.get(file) else {
+                    continue;
+                };
+                let sid = strings.id(&f.path);
+                if let Some(b) = f.bytes {
+                    include_bytes.insert(sid, b);
+                }
+                self.includes.unit.push(u);
+                self.includes.file.push(sid);
+                self.includes.parent.push(parent);
+                self.includes.preprocess_ns.push(ns);
+            }
+            let d = &mut self.includes.directives;
+            for (i, (includer, directive, name, angle, line, target)) in
+                inc.directives.iter().enumerate()
+            {
+                d.unit.push(u);
+                d.includer.push(*includer);
+                d.directive.push(strings.id(directive));
+                d.name.push(strings.id(name));
+                d.angle.push(*angle);
+                d.line.push(*line);
+                d.target.push(*target);
+                let file = usize::try_from(inc.directive_files[i])
+                    .ok()
+                    .and_then(|f| inc.files.get(f));
+                let sid = strings.opt(file.map(|f| f.path.as_str()));
+                if let Some(bytes) = file.and_then(|f| f.bytes) {
+                    include_bytes.insert(sid, bytes);
+                }
+                d.file.push(sid);
+            }
+        }
+    }
+
+    fn push_passes(&mut self, u: u32, r: &Invocation, strings: &mut Strings) {
+        let p = &mut self.passes;
+        for pass in &r.passes {
+            p.unit.push(u);
+            p.name.push(strings.id(&pass.name));
+            p.kind.push(strings.id(&pass.kind));
+            p.list.push(strings.id(&pass.list));
+            p.parent.push(pass.parent);
+            p.instance.push(pass.instance);
+            p.gc_ns.push(pass.gc_ns);
+            p.count.push(pass.count);
+            p.inclusive_ns.push(pass.inclusive_ns);
+            p.self_ns.push(pass.self_ns);
+        }
+    }
+
+    fn push_timevars(&mut self, u: u32, timevars: &[Timevar], strings: &mut Strings) {
+        let mut push_timevar = |t: &Timevar, parent: i64, rows: &mut i64| -> i64 {
+            let tv = &mut self.timevars;
+            tv.unit.push(u);
+            tv.name.push(strings.id(&t.name));
+            tv.parent.push(parent);
+            tv.wall_ns.push(t.wall_ns);
+            tv.ggc_bytes.push(t.ggc_bytes);
+            *rows += 1;
+            *rows - 1
+        };
+        let mut rows = 0i64;
+        for t in timevars {
+            let index = push_timevar(t, -1, &mut rows);
+            for c in &t.children {
+                push_timevar(c, index, &mut rows);
+            }
+        }
+    }
+
+    fn string(&self, id: Sid) -> String {
+        usize::try_from(id)
+            .ok()
+            .and_then(|i| self.strings.get(i))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn read_functions(&self, records: &mut [Invocation]) {
+        // Functions, rebuilding each unit's file table.
+        let f = &self.functions;
+        let mut file_index: Vec<HashMap<Sid, i64>> = vec![HashMap::new(); records.len()];
+        // Each row's index in its unit's function list.
+        let mut local = vec![0usize; f.unit.len()];
+        for i in 0..f.unit.len() {
+            let u = f.unit[i] as usize;
+            let Some(r) = records.get_mut(u) else {
+                continue;
+            };
+            let file = if f.file[i] < 0 {
+                -1
+            } else {
+                *file_index[u].entry(f.file[i]).or_insert_with(|| {
+                    r.functions.files.push(self.string(f.file[i]));
+                    r.functions.files.len() as i64 - 1
+                })
+            };
+            local[i] = r.functions.list.len();
+            r.functions.list.push(FunctionRow {
+                name: self.string(f.name[i]),
+                asm_name: (f.asm_name[i] >= 0).then(|| self.string(f.asm_name[i])),
+                file,
+                line: f.line[i],
+                passes_ns: f.passes_ns[i],
+                flags: f.flags[i],
+            });
+        }
+
+        // Pass times and bodies of functions.
+        for r in records.iter_mut() {
+            r.functions.passes = vec![Vec::new(); r.functions.list.len()];
+            r.functions.bodies = vec![None; r.functions.list.len()];
+        }
+        let b = &self.bodies;
+        for i in 0..b.function.len() {
+            let row = b.function[i] as usize;
+            let Some(r) = f.unit.get(row).and_then(|&u| records.get_mut(u as usize)) else {
+                continue;
+            };
+            if let Some(body) = r.functions.bodies.get_mut(local[row]) {
+                *body = Some((b.kind[i], b.clone[i], b.inclusive_ns[i], b.self_ns[i]));
+            }
+        }
+        let fp = &self.function_passes;
+        for i in 0..fp.function.len() {
+            let row = fp.function[i] as usize;
+            let Some(r) = f.unit.get(row).and_then(|&u| records.get_mut(u as usize)) else {
+                continue;
+            };
+            if let Some(list) = r.functions.passes.get_mut(local[row]) {
+                list.push((fp.pass[i] as usize, fp.self_ns[i]));
+            }
+        }
+    }
+
+    fn read_includes(&self, records: &mut [Invocation]) {
+        let bytes: HashMap<Sid, u64> = self.include_bytes.iter().copied().collect();
+        let inc = &self.includes;
+        let mut include_index: Vec<HashMap<Sid, usize>> = vec![HashMap::new(); records.len()];
+        let mut include_file = |u: usize, includes: &mut Includes, sid: Sid| -> usize {
+            *include_index[u].entry(sid).or_insert_with(|| {
+                includes.files.push(IncludedFile {
+                    path: self.string(sid),
+                    bytes: bytes.get(&sid).copied(),
+                });
+                includes.files.len() - 1
+            })
+        };
+        for i in 0..inc.unit.len() {
+            let u = inc.unit[i] as usize;
+            let Some(includes) = records.get_mut(u).and_then(|r| r.includes.as_mut()) else {
+                continue;
+            };
+            let file = include_file(u, includes, inc.file[i]);
+            includes
+                .nodes
+                .push((file, inc.parent[i], inc.preprocess_ns[i]));
+        }
+        let d = &inc.directives;
+        for i in 0..d.unit.len() {
+            if let Some(includes) = records
+                .get_mut(d.unit[i] as usize)
+                .and_then(|r| r.includes.as_mut())
+            {
+                includes.directives.push((
+                    d.includer[i],
+                    self.string(d.directive[i]),
+                    self.string(d.name[i]),
+                    d.angle[i],
+                    d.line[i],
+                    d.target[i],
+                ));
+                let file = if d.file[i] >= 0 {
+                    include_file(d.unit[i] as usize, includes, d.file[i]) as i64
+                } else {
+                    -1
+                };
+                includes.directive_files.push(file);
+            }
+        }
+    }
+
+    fn read_passes(&self, records: &mut [Invocation]) {
+        let p = &self.passes;
+        for i in 0..p.unit.len() {
+            if let Some(r) = records.get_mut(p.unit[i] as usize) {
+                r.passes.push(PassStat {
+                    name: self.string(p.name[i]),
+                    kind: self.string(p.kind[i]),
+                    list: self.string(p.list[i]),
+                    parent: p.parent[i],
+                    instance: p.instance[i],
+                    gc_ns: p.gc_ns[i],
+                    count: p.count[i],
+                    inclusive_ns: p.inclusive_ns[i],
+                    self_ns: p.self_ns[i],
+                });
+            }
+        }
+    }
+
+    fn read_timevars(&self, records: &mut [Invocation]) {
+        // Timevars: rows of a unit are consecutive, children after their parent.
+        let tv = &self.timevars;
+        let mut unit_rows: Vec<Vec<(i64, Timevar)>> = vec![Vec::new(); records.len()];
+        for i in 0..tv.unit.len() {
+            let u = tv.unit[i] as usize;
+            if let Some(rows) = unit_rows.get_mut(u) {
+                rows.push((
+                    tv.parent[i],
+                    Timevar {
+                        name: self.string(tv.name[i]),
+                        wall_ns: tv.wall_ns[i],
+                        ggc_bytes: tv.ggc_bytes[i],
+                        children: Vec::new(),
+                    },
+                ));
+            }
+        }
+        for (u, rows) in unit_rows.into_iter().enumerate() {
+            let mut top: Vec<Timevar> = Vec::new();
+            let mut position: HashMap<i64, usize> = HashMap::new();
+            for (index, (parent, timevar)) in rows.into_iter().enumerate() {
+                if parent < 0 {
+                    position.insert(index as i64, top.len());
+                    top.push(timevar);
+                } else if let Some(&p) = position.get(&parent) {
+                    top[p].children.push(timevar);
+                }
+            }
+            if let Some(RawTimevars::Normalized(t)) = records[u].timevars.as_mut() {
+                *t = top;
+            }
+        }
+    }
+}
+
 /// Pack records into the store file of `dir`.
 pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Result<()> {
     let mut strings = Strings::default();
@@ -215,102 +493,10 @@ pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Resu
             has_timevars: r.timevars.is_some(),
         });
 
-        let f = &mut store.functions;
-        for (i, function) in r.functions.list.iter().enumerate() {
-            let row = f.unit.len() as u32;
-            for &(pass, ns) in r.functions.passes.get(i).map_or(&[][..], Vec::as_slice) {
-                store.function_passes.function.push(row);
-                store.function_passes.pass.push(pass as u32);
-                store.function_passes.self_ns.push(ns);
-            }
-            f.unit.push(u);
-            if let Some((kind, clone, inclusive, own)) =
-                r.functions.bodies.get(i).copied().flatten()
-            {
-                let b = &mut store.bodies;
-                b.function.push(row);
-                b.kind.push(kind);
-                b.clone.push(clone);
-                b.inclusive_ns.push(inclusive);
-                b.self_ns.push(own);
-            }
-            f.name.push(strings.id(&function.name));
-            f.asm_name.push(strings.opt(function.asm_name.as_deref()));
-            let path = usize::try_from(function.file)
-                .ok()
-                .and_then(|i| r.functions.files.get(i));
-            f.file.push(strings.opt(path.map(String::as_str)));
-            f.line.push(function.line);
-            f.passes_ns.push(function.passes_ns);
-            f.flags.push(function.flags);
-        }
-
-        if let Some(inc) = &r.includes {
-            for &(file, parent, ns) in &inc.nodes {
-                let Some(f) = inc.files.get(file) else {
-                    continue;
-                };
-                let sid = strings.id(&f.path);
-                if let Some(b) = f.bytes {
-                    include_bytes.insert(sid, b);
-                }
-                store.includes.unit.push(u);
-                store.includes.file.push(sid);
-                store.includes.parent.push(parent);
-                store.includes.preprocess_ns.push(ns);
-            }
-            let d = &mut store.includes.directives;
-            for (i, (includer, directive, name, angle, line, target)) in
-                inc.directives.iter().enumerate()
-            {
-                d.unit.push(u);
-                d.includer.push(*includer);
-                d.directive.push(strings.id(directive));
-                d.name.push(strings.id(name));
-                d.angle.push(*angle);
-                d.line.push(*line);
-                d.target.push(*target);
-                let file = inc.directive_files.get(i).copied().unwrap_or(-1);
-                let file = usize::try_from(file).ok().and_then(|f| inc.files.get(f));
-                let sid = strings.opt(file.map(|f| f.path.as_str()));
-                if let Some(bytes) = file.and_then(|f| f.bytes) {
-                    include_bytes.insert(sid, bytes);
-                }
-                d.file.push(sid);
-            }
-        }
-
-        let p = &mut store.passes;
-        for pass in &r.passes {
-            p.unit.push(u);
-            p.name.push(strings.id(&pass.name));
-            p.kind.push(strings.id(&pass.kind));
-            p.list.push(strings.id(&pass.list));
-            p.parent.push(pass.parent);
-            p.instance.push(pass.instance);
-            p.gc_ns.push(pass.gc_ns);
-            p.count.push(pass.count);
-            p.inclusive_ns.push(pass.inclusive_ns);
-            p.self_ns.push(pass.self_ns);
-        }
-
-        let mut push_timevar = |t: &Timevar, parent: i64, rows: &mut i64| -> i64 {
-            let tv = &mut store.timevars;
-            tv.unit.push(u);
-            tv.name.push(strings.id(&t.name));
-            tv.parent.push(parent);
-            tv.wall_ns.push(t.wall_ns);
-            tv.ggc_bytes.push(t.ggc_bytes);
-            *rows += 1;
-            *rows - 1
-        };
-        let mut rows = 0i64;
-        for t in &timevars {
-            let index = push_timevar(t, -1, &mut rows);
-            for c in &t.children {
-                push_timevar(c, index, &mut rows);
-            }
-        }
+        store.push_functions(u, r, &mut strings);
+        store.push_includes(u, r, &mut strings, &mut include_bytes);
+        store.push_passes(u, r, &mut strings);
+        store.push_timevars(u, &timevars, &mut strings);
     }
 
     let mut bytes: Vec<(Sid, u64)> = include_bytes.into_iter().collect();
@@ -357,15 +543,6 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
             store.schema
         );
     }
-    let s = |id: Sid| -> String {
-        usize::try_from(id)
-            .ok()
-            .and_then(|i| store.strings.get(i))
-            .cloned()
-            .unwrap_or_default()
-    };
-    let bytes: HashMap<Sid, u64> = store.include_bytes.iter().copied().collect();
-
     let mut records: Vec<Invocation> = store
         .units
         .iter()
@@ -374,8 +551,8 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
             process: ProcessInfo {
                 pid: u.pid,
                 ppid: u.ppid,
-                cwd: s(u.cwd),
-                argv: u.argv.iter().map(|&a| s(a)).collect(),
+                cwd: store.string(u.cwd),
+                argv: u.argv.iter().map(|&a| store.string(a)).collect(),
             },
             unit: u.unit.clone(),
             time: u.time.clone(),
@@ -397,155 +574,10 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
         })
         .collect();
 
-    // Functions, rebuilding each unit's file table.
-    let f = &store.functions;
-    let mut file_index: Vec<HashMap<Sid, i64>> = vec![HashMap::new(); records.len()];
-    // Each row's index in its unit's function list.
-    let mut local = vec![0usize; f.unit.len()];
-    for i in 0..f.unit.len() {
-        let u = f.unit[i] as usize;
-        let Some(r) = records.get_mut(u) else {
-            continue;
-        };
-        let file = if f.file[i] < 0 {
-            -1
-        } else {
-            *file_index[u].entry(f.file[i]).or_insert_with(|| {
-                r.functions.files.push(s(f.file[i]));
-                r.functions.files.len() as i64 - 1
-            })
-        };
-        local[i] = r.functions.list.len();
-        r.functions.list.push(FunctionRow {
-            name: s(f.name[i]),
-            asm_name: (f.asm_name[i] >= 0).then(|| s(f.asm_name[i])),
-            file,
-            line: f.line[i],
-            passes_ns: f.passes_ns[i],
-            flags: f.flags[i],
-        });
-    }
-
-    // Pass times and bodies of functions.
-    for r in &mut records {
-        r.functions.passes = vec![Vec::new(); r.functions.list.len()];
-        r.functions.bodies = vec![None; r.functions.list.len()];
-    }
-    let b = &store.bodies;
-    for i in 0..b.function.len() {
-        let row = b.function[i] as usize;
-        let Some(r) = f.unit.get(row).and_then(|&u| records.get_mut(u as usize)) else {
-            continue;
-        };
-        if let Some(body) = r.functions.bodies.get_mut(local[row]) {
-            *body = Some((b.kind[i], b.clone[i], b.inclusive_ns[i], b.self_ns[i]));
-        }
-    }
-    let fp = &store.function_passes;
-    for i in 0..fp.function.len() {
-        let row = fp.function[i] as usize;
-        let Some(r) = f.unit.get(row).and_then(|&u| records.get_mut(u as usize)) else {
-            continue;
-        };
-        if let Some(list) = r.functions.passes.get_mut(local[row]) {
-            list.push((fp.pass[i] as usize, fp.self_ns[i]));
-        }
-    }
-
-    // Include trees.
-    let inc = &store.includes;
-    let mut include_index: Vec<HashMap<Sid, usize>> = vec![HashMap::new(); records.len()];
-    let mut include_file = |u: usize, includes: &mut Includes, sid: Sid| -> usize {
-        *include_index[u].entry(sid).or_insert_with(|| {
-            includes.files.push(IncludedFile {
-                path: s(sid),
-                bytes: bytes.get(&sid).copied(),
-            });
-            includes.files.len() - 1
-        })
-    };
-    for i in 0..inc.unit.len() {
-        let u = inc.unit[i] as usize;
-        let Some(includes) = records.get_mut(u).and_then(|r| r.includes.as_mut()) else {
-            continue;
-        };
-        let file = include_file(u, includes, inc.file[i]);
-        includes
-            .nodes
-            .push((file, inc.parent[i], inc.preprocess_ns[i]));
-    }
-    let d = &inc.directives;
-    for i in 0..d.unit.len() {
-        if let Some(includes) = records
-            .get_mut(d.unit[i] as usize)
-            .and_then(|r| r.includes.as_mut())
-        {
-            includes.directives.push((
-                d.includer[i],
-                s(d.directive[i]),
-                s(d.name[i]),
-                d.angle[i],
-                d.line[i],
-                d.target[i],
-            ));
-            let file = if d.file[i] >= 0 {
-                include_file(d.unit[i] as usize, includes, d.file[i]) as i64
-            } else {
-                -1
-            };
-            includes.directive_files.push(file);
-        }
-    }
-
-    let p = &store.passes;
-    for i in 0..p.unit.len() {
-        if let Some(r) = records.get_mut(p.unit[i] as usize) {
-            r.passes.push(PassStat {
-                name: s(p.name[i]),
-                kind: s(p.kind[i]),
-                list: s(p.list[i]),
-                parent: p.parent[i],
-                instance: p.instance[i],
-                gc_ns: p.gc_ns[i],
-                count: p.count[i],
-                inclusive_ns: p.inclusive_ns[i],
-                self_ns: p.self_ns[i],
-            });
-        }
-    }
-
-    // Timevars: rows of a unit are consecutive, children after their parent.
-    let tv = &store.timevars;
-    let mut unit_rows: Vec<Vec<(i64, Timevar)>> = vec![Vec::new(); records.len()];
-    for i in 0..tv.unit.len() {
-        let u = tv.unit[i] as usize;
-        if let Some(rows) = unit_rows.get_mut(u) {
-            rows.push((
-                tv.parent[i],
-                Timevar {
-                    name: s(tv.name[i]),
-                    wall_ns: tv.wall_ns[i],
-                    ggc_bytes: tv.ggc_bytes[i],
-                    children: Vec::new(),
-                },
-            ));
-        }
-    }
-    for (u, rows) in unit_rows.into_iter().enumerate() {
-        let mut top: Vec<Timevar> = Vec::new();
-        let mut position: HashMap<i64, usize> = HashMap::new();
-        for (index, (parent, timevar)) in rows.into_iter().enumerate() {
-            if parent < 0 {
-                position.insert(index as i64, top.len());
-                top.push(timevar);
-            } else if let Some(&p) = position.get(&parent) {
-                top[p].children.push(timevar);
-            }
-        }
-        if let Some(RawTimevars::Normalized(t)) = records[u].timevars.as_mut() {
-            *t = top;
-        }
-    }
+    store.read_functions(&mut records);
+    store.read_includes(&mut records);
+    store.read_passes(&mut records);
+    store.read_timevars(&mut records);
 
     let unreadable = store
         .unreadable

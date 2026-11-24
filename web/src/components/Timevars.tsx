@@ -27,7 +27,7 @@ export function Timevars({ m, unit }: { m: Model; unit: number | null }) {
         limit={15}
         search={(t) => t.name}
         columns={[
-          { id: "name", label: "Timer", value: (t) => t.name, render: (t) => <span className="mono">{t.name.replace(/^\|/, "")}</span> },
+          { id: "name", label: "Timer", value: (t) => t.name, render: (t) => <span className="mono">{t.name}</span> },
           { id: "time", label: "Wall", num: true, bar: true, tone: "timer", overlaps: true, title: "As GCC reported it with -ftime-report; timers overlap", value: (t) => t.wall, render: (t) => dur(t.wall) },
           { id: "share", label: unit === null ? "Of compile" : "Of the unit", num: true, value: (t) => t.wall, render: (t) => pct(t.wall, total) },
           ...(unit === null ? [{ id: "units", label: "Units", num: true, title: "Units GCC reported it in", value: (t: { units: number }) => t.units }] : []),

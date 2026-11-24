@@ -188,40 +188,33 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
     return [...c.entries()].map(([f, us]) => ({ f, n: us.size }));
   }, [m, file]);
   const functions = useMemo(() => fileTree(m, file), [m, file]);
-  const by = useMemo(() => {
-    const units = [...m.belowByUnit(file)];
-    const at = (pick: (t: { own: number; total: number }) => number) => new Map(units.map(([u, t]) => [u, pick(t)]));
-    return { total: at((t) => t.total), own: at((t) => t.own) };
-  }, [m, file]);
+  const by = useMemo(() => new Map([...(h?.byUnit ?? [])].map(([u, t]) => [u, t.total])), [h]);
   const around = useMemo(() => {
     const map = buildIncludeMap(m);
     return map && mapAround(map, file);
   }, [m, file]);
   if (!h) return <NotFound />;
-  const sum = (v: Map<number, number>) => [...v.values()].reduce((a, b) => a + b, 0);
-  const below = sum(by.total);
-  const own = sum(by.own);
   return (
     <div className="page">
       <PageHead kind="header" title={m.str(file)} mono />
       <Section
         title="Preprocessing"
-        aside={<span className="head-value" title="Reading the file and all it includes, also what was already read, summed over units">{dur(below)}</span>}
+        aside={<span className="head-value" title="Reading the file and all it includes, also what was already read, summed over units">{dur(h.total)}</span>}
       >
         <UnitBars
           m={m}
-          values={by.total}
+          values={by}
           overlaps
           label="all units"
-          total={below}
+          total={h.total}
           partition
           facts={
             <>
-              <Fact value={`${by.total.size} of ${m.nUnits}`} label="units" title="Units whose includes lead to it" />
-              <Fact value={dur(own)} label="itself" title="Reading the file, without what it includes" />
-              <Fact value={dur(below - own)} label="included" title="Reading the files it includes; other headers may include them, too" />
-              <Fact value={m.below(file).count} label="files" title="Files its includes lead to, in any unit" />
-              <Fact value={h.bytes != null ? size(h.bytes) : "unknown"} label="size" title="Size of the file" />
+              <Fact value={`${by.size} of ${m.nUnits}`} label="units" title="Units whose includes lead to it" />
+              <Fact value={dur(h.own)} label="itself" title="Reading the file, without what it includes" />
+              <Fact value={dur(h.total - h.own)} label="included" title="Reading the files it includes; other headers may include them, too" />
+              <Fact value={h.count} label="files" title="Files its includes lead to, in any unit" />
+              <Fact value={h.bytes !== null ? size(h.bytes) : "unknown"} label="size" title="Size of the file" />
             </>
           }
         />

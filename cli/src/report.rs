@@ -14,6 +14,7 @@
 
 use std::fmt::Write;
 
+use crate::invocation::Phase;
 use crate::summary::{SessionExit, Summary, UnitStats};
 
 /// The overview printed after a build.
@@ -100,16 +101,12 @@ fn build_section(out: &mut String, summary: &Summary) {
             ),
         ]);
     }
-    let phase = |names: &[&str]| -> u64 {
-        summary
-            .phases
-            .iter()
-            .filter(|p| names.contains(&p.name.as_str()))
-            .map(|p| p.ns)
-            .sum()
+    let phases = |of: &dyn Fn(Phase) -> bool| -> u64 {
+        let of = summary.phases.iter().filter(|(p, _)| of(*p));
+        of.map(|(_, ns)| ns).sum()
     };
-    let frontend = phase(&["frontend"]);
-    let backend = phase(&["lowering", "ipa", "late_ipa", "optimize_codegen"]);
+    let frontend = phases(&|p| p == Phase::Frontend);
+    let backend = phases(&Phase::is_optimization);
     let other = b.compiler_wall_ns.saturating_sub(frontend + backend);
     rows.push(vec![
         "compile time".into(),
@@ -122,7 +119,12 @@ fn build_section(out: &mut String, summary: &Summary) {
             percent(other, b.compiler_wall_ns)
         ),
     ]);
-    let in_several: u64 = summary.groups.iter().map(|g| g.in_several_ns).sum();
+    let in_several: u64 = summary
+        .functions
+        .groups
+        .iter()
+        .map(|g| g.in_several_ns)
+        .sum();
     rows.push(vec![
         "in several units".into(),
         format!(
@@ -160,12 +162,7 @@ fn units_section(out: &mut String, summary: &Summary, top: usize) {
         .iter()
         .take(top)
         .map(|u| {
-            let phase = |name: &str| {
-                u.phases
-                    .iter()
-                    .find(|(p, _)| p == name)
-                    .map_or(0, |(_, ns)| *ns)
-            };
+            let front_end = u.phases.iter().find(|(p, _)| *p == Phase::Frontend);
             vec![
                 format!(
                     "{}{}",
@@ -174,7 +171,7 @@ fn units_section(out: &mut String, summary: &Summary, top: usize) {
                 ),
                 duration(u.wall_ns),
                 percent(u.attributed_ns, b.wall_ns),
-                percent(phase("frontend"), u.wall_ns),
+                percent(front_end.map_or(0, |(_, ns)| *ns), u.wall_ns),
                 bytes(u.peak_rss_bytes),
             ]
         })
@@ -197,12 +194,12 @@ fn phases_section(out: &mut String, summary: &Summary) {
     let rows: Vec<Vec<String>> = summary
         .phases
         .iter()
-        .map(|p| {
+        .map(|&(phase, ns)| {
             vec![
-                p.name.clone(),
-                percent(p.ns, b.compiler_wall_ns),
-                duration(p.ns),
-                phase_description(&p.name).to_owned(),
+                phase.name().to_owned(),
+                percent(ns, b.compiler_wall_ns),
+                duration(ns),
+                phase.description().to_owned(),
             ]
         })
         .collect();
@@ -234,7 +231,7 @@ fn timevars_section(out: &mut String, summary: &Summary, top: usize) {
         .take(top)
         .map(|t| {
             vec![
-                t.name.trim_start_matches('|').to_owned(),
+                t.name.clone(),
                 percent(t.wall_ns, b.compiler_wall_ns),
                 duration(t.wall_ns),
             ]
@@ -278,6 +275,7 @@ fn groups_section(out: &mut String, summary: &Summary, top: usize) {
         "\nFunctions and templates (front end and optimization, all units)"
     );
     let rows: Vec<Vec<String>> = summary
+        .functions
         .groups
         .iter()
         .take(top)
@@ -297,7 +295,7 @@ fn groups_section(out: &mut String, summary: &Summary, top: usize) {
                 } else {
                     g.instances.to_string()
                 },
-                short_location(&g.file).to_owned(),
+                short_location(g.file.as_deref().unwrap_or("")).to_owned(),
             ]
         })
         .collect();
@@ -330,7 +328,7 @@ fn headers_section(out: &mut String, summary: &Summary, top: usize) {
     let rows: Vec<Vec<String>> = summary
         .headers
         .iter()
-        .filter(|h| h.included_by_project)
+        .filter(|h| h.included_by_project && !h.is_source)
         .take(top)
         .map(|h| {
             vec![
@@ -394,20 +392,6 @@ fn unit_name(u: &UnitStats) -> String {
     match &u.variant {
         Some(variant) => format!("{} [{variant}]", u.source),
         None => u.source.clone(),
-    }
-}
-
-fn phase_description(name: &str) -> &'static str {
-    match name {
-        "setup" => "compiler start-up",
-        "frontend" => "preprocessing, parsing, template instantiation",
-        "lowering" => "gimplification and lowering",
-        "ipa" => "early optimizations, interprocedural analysis",
-        "late_ipa" => "late interprocedural passes",
-        "optimize_codegen" => "optimization and code generation per function",
-        "output" => "assembly and debug info output",
-        "finish" => "shutdown",
-        _ => "",
     }
 }
 

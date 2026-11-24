@@ -9,9 +9,11 @@ export interface View {
   schema: "gnumonic.view/2";
   strings: string[];
   build: Build;
-  /** Phase names, in the order of `units.phases` rows. */
-  phases: string[];
+  /** In the order of `units.phases` rows. */
+  phases: Phase[];
   units: Units;
+  /** Every function and template. */
+  groups: Groups;
   functions: Functions;
   /** GCC's pass pipeline, one node per pass instance. */
   pass_tree: PassTree;
@@ -36,8 +38,6 @@ export interface View {
   function_passes: FunctionPasses;
   /** The front end's time in function bodies. */
   body_tree: BodyTrees;
-  /** Every function and template, with the front end's time in the bodies of its instances (not its definition) over all units. */
-  group_bodies: GroupBodies;
   /** The front end's time in the bodies of optimized functions, over all units; functions that cannot be told apart are not here. */
   function_bodies: { key: Sid[]; ns: number[]; units: number[] };
   /** Keys of optimized functions declared inline, also by being defined in a class or constexpr. */
@@ -47,11 +47,15 @@ export interface View {
   includes: Includes;
   /** The includes the project's files have: edges, and each unit's edges. */
   project_graph: { from: Sid[]; to: Sid[]; to_project: boolean[]; unit: number[]; edge: number[]; read: boolean[] };
-  /** What is below each included file, along all #include directives. */
-  include_reach: IncludeReach;
-  /** [display path, size in bytes] */
-  header_bytes: [Sid, number][];
+  headers: Headers;
   timevars: Timevars;
+}
+
+export interface Phase {
+  name: string;
+  description: string;
+  /** Whether passes run in it. */
+  optimization: boolean;
 }
 
 export interface Build {
@@ -101,7 +105,6 @@ export interface Functions {
   name: Sid[];
   key: Sid[];
   group: Sid[];
-  is_template: boolean[];
   file: Sid[];
   line: number[];
   passes_ns: number[];
@@ -111,16 +114,17 @@ export interface Functions {
   body_ns: number[];
 }
 
-export interface GroupBodies {
+export interface Groups {
   group: Sid[];
   is_template: boolean[];
   file: Sid[];
-  ns: number[];
+  /** The front end's time in the bodies of its functions (not in a template's definition) over all units. */
+  front_end_ns: number[];
   /** Units with a body of it or optimizing it. */
   units: number[];
   /** The part of the front end's and optimization time in functions that several units process. */
   several_ns: number[];
-  /** Of those no unit optimizes: the time in each unit (row in this). */
+  /** Of those no unit optimizes: the front end's time in each unit (row in this). */
   by_unit: { row: number[]; unit: number[]; ns: number[] };
 }
 
@@ -172,21 +176,26 @@ export interface Includes {
   /** Node index within the unit, -1 for the main file. */
   parent: number[];
   preprocess_ns: number[];
-  from_project: boolean[];
+  /** A file of the project. */
+  project: boolean[];
 }
 
-/** Rows per file; times are summed over units. */
-export interface IncludeReach {
+/** Included files, with what is below each along all #include directives; times are summed over units. */
+export interface Headers {
   file: Sid[];
+  bytes: (number | null)[];
+  /** The source of a unit that another one includes, not a header. */
+  source: boolean[];
+  /** Included by a unit's source or by a header of the project. */
+  from_project: boolean[];
   /** Preprocessing the file itself. */
   own_ns: number[];
   /** With the files below it. */
   below_ns: number[];
+  /** Files below it, in any unit. */
   below_files: number[];
-  /** Units whose includes lead to it. */
-  units: number[];
-  /** The same times in each unit. */
-  by_unit: { unit: number[]; file: Sid[]; own_ns: number[]; below_ns: number[] };
+  /** The same times in each unit whose includes lead to it (row in this). */
+  by_unit: { row: number[]; unit: number[]; own_ns: number[]; below_ns: number[] };
 }
 
 /** The timevars the reports list. */

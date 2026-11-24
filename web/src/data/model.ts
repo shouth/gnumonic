@@ -6,8 +6,6 @@
 
 import type { BodyRows, Sid, View } from "./types";
 
-export const BACKEND = ["lowering", "ipa", "late_ipa", "optimize_codegen"];
-
 /** Time per unit (unit index → ns). */
 export type PerUnit = Map<number, number>;
 
@@ -15,7 +13,6 @@ export interface FnEntry {
   key: Sid;
   name: Sid;
   group: Sid;
-  isTemplate: boolean;
   file: Sid;
   line: number;
   total: number;
@@ -55,24 +52,16 @@ export interface TimevarEntry {
 
 export interface HeaderEntry {
   file: Sid;
-  /** The units reading it. */
-  units: Set<number>;
+  source: boolean;
   fromProject: boolean;
-  bytes: number | undefined;
-}
-
-/** What is below a header, along all #include directives (see IncludeReach). */
-export interface BelowEntry {
+  bytes: number | null;
+  /** Preprocessing it, and it with the files below it, along all #include directives. */
   own: number;
   total: number;
+  /** How many files are below it, in any unit. */
   count: number;
-  units: number;
-}
-
-export interface PhaseEntry {
-  id: number;
-  name: string;
-  total: number;
+  /** The times in each unit whose includes lead to it. */
+  byUnit: Map<number, { own: number; total: number }>;
 }
 
 /** A node of the front end's time in function bodies (see BodyTrees). */
@@ -110,7 +99,8 @@ export interface Model {
   /** A pass of the tree, told apart from those of the same name beside it. */
   passName(node: number): string;
   wall(u: number): number;
-  phase(name: string, u: number): number;
+  /** The time in a phase, in a unit or over all units (null). */
+  phase(index: number, unit: number | null): number;
   /** Units in record order. */
   units: number[];
   /** The units of a source. */
@@ -121,12 +111,9 @@ export interface Model {
   groupMap: Map<Sid, GroupEntry>;
   timevars: TimevarEntry[];
   headers: HeaderEntry[];
-  /** What is below a file. */
-  below(file: Sid): BelowEntry;
-  /** The time preprocessing a file itself and all below it, in each unit whose includes lead to it. */
-  belowByUnit(file: Sid): Map<number, { own: number; total: number }>;
   headerMap: Map<Sid, HeaderEntry>;
-  phases: PhaseEntry[];
+  /** The headers, and the sources of units that others include. */
+  included: Map<Sid, HeaderEntry>;
   fnRows: Ranges;
   includeRows: Ranges;
   timevarRows: Ranges;
@@ -244,19 +231,14 @@ export function buildModel(view: View): Model {
   };
   const passName = (n: number) => str(view.pass_tree.name[n]) + (view.pass_tree.occurrence[n] > 1 ? ` #${view.pass_tree.occurrence[n]}` : "");
   const wall = (u: number) => U.end_ns[u] - U.start_ns[u];
-  const phaseIndex = new Map(view.phases.map((p, i) => [p, i]));
-  const phase = (name: string, u: number) => {
-    const i = phaseIndex.get(name);
-    return i === undefined ? 0 : U.phases[i][u];
-  };
 
   // Functions and templates, and the functions optimized.
-  const GB = view.group_bodies;
+  const GB = view.groups;
   const groupMap = new Map<Sid, GroupEntry>();
   GB.group.forEach((group, i) => {
     groupMap.set(group, {
       group, isTemplate: GB.is_template[i], file: GB.file[i], total: 0, inSeveral: GB.several_ns[i], units: new Map(),
-      keys: [], frontEnd: GB.ns[i], allUnits: GB.units[i], bodyUnits: undefined,
+      keys: [], frontEnd: GB.front_end_ns[i], allUnits: GB.units[i], bodyUnits: undefined,
     });
   });
   const perUnit = GB.by_unit;
@@ -275,7 +257,7 @@ export function buildModel(view: View): Model {
     const f = at(fnMap, k, () => {
       g.keys.push(k);
       return {
-        key: k, name: F.name[i], group: g.group, isTemplate: g.isTemplate, file: F.file[i], line: F.line[i],
+        key: k, name: F.name[i], group: g.group, file: F.file[i], line: F.line[i],
         total: 0, main: 0, units: new Map(), body: 0, bodies: fnBodies.get(k), inline: inline.has(k),
       };
     });
@@ -295,22 +277,18 @@ export function buildModel(view: View): Model {
     e.units++;
   });
 
-  // Headers: included files other than pseudo files and the units' sources.
-  const sources = new Set(U.source);
-  const bytesOf = new Map(view.header_bytes);
-  const I = view.includes;
-  const headerMap = new Map<Sid, HeaderEntry>();
-  for (let i = 0; i < I.unit.length; i++) {
-    const f = I.file[i];
-    if (str(f).startsWith("<") || sources.has(f)) continue;
-    const e = at(headerMap, f, () => ({ file: f, units: new Set<number>(), fromProject: false, bytes: bytesOf.get(f) }));
-    e.units.add(I.unit[i]);
-    if (I.from_project[i]) e.fromProject = true;
-  }
+  const H = view.headers;
+  const included: HeaderEntry[] = H.file.map((file, i) => ({
+    file, source: H.source[i], fromProject: H.from_project[i], bytes: H.bytes[i],
+    own: H.own_ns[i], total: H.below_ns[i], count: H.below_files[i], byUnit: new Map(),
+  }));
+  H.by_unit.row.forEach((row, i) => included[row].byUnit.set(H.by_unit.unit[i], { own: H.by_unit.own_ns[i], total: H.by_unit.below_ns[i] }));
 
+  const headers = included.filter((h) => !h.source);
   const groups = [...groupMap.values()].sort((a, b) => timeOf(b) - timeOf(a));
   return {
-    view, nUnits, str, unitName, passName, wall, phase,
+    view, nUnits, str, unitName, passName, wall,
+    phase: (p, u) => (u === null ? U.phases[p].reduce((a, b) => a + b, 0) : U.phases[p][u]),
     units: [...Array(nUnits).keys()],
     unitsOf: (() => {
       const index = new Map<Sid, number[]>();
@@ -334,26 +312,11 @@ export function buildModel(view: View): Model {
     groups,
     groupMap,
     timevars: [...timevarMap.values()].sort((a, b) => b.wall - a.wall),
-    headers: [...headerMap.values()].filter((h) => h.fromProject),
-    headerMap,
-    below: (() => {
-      const R = view.include_reach;
-      const none: BelowEntry = { own: 0, total: 0, count: 0, units: 0 };
-      const index = new Map(R.file.map((f, i) => [f, { own: R.own_ns[i], total: R.below_ns[i], count: R.below_files[i], units: R.units[i] }]));
-      return (file: Sid) => index.get(file) ?? none;
-    })(),
-    belowByUnit: (() => {
-      const R = view.include_reach.by_unit;
-      const index = lazy(() => {
-        const files = new Map<Sid, Map<number, { own: number; total: number }>>();
-        R.unit.forEach((u, i) => at(files, R.file[i], () => new Map()).set(u, { own: R.own_ns[i], total: R.below_ns[i] }));
-        return files;
-      });
-      return (file: Sid) => index().get(file) ?? new Map();
-    })(),
-    phases: view.phases.map((name, id) => ({ id, name, total: U.phases[id].reduce((a, b) => a + b, 0) })),
+    headers: headers.filter((h) => h.fromProject),
+    headerMap: new Map(headers.map((h) => [h.file, h])),
+    included: new Map(included.map((h) => [h.file, h])),
     fnRows: ranges(F.unit, nUnits),
-    includeRows: ranges(I.unit, nUnits),
+    includeRows: ranges(view.includes.unit, nUnits),
     timevarRows: ranges(T.unit, nUnits),
     passSelf: perPassNode(view, view.unit_passes.self_ns),
     passWhole: perPassNode(view, view.unit_passes.whole_ns),

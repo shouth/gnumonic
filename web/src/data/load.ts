@@ -2,6 +2,11 @@
 
 import type { View } from "./types";
 
+function check(view: View): View {
+  if (view.schema !== "gnumonic.view/2") throw new Error(`the data is of another version (${view.schema})`);
+  return view;
+}
+
 /** Reads the embedded data (gzip, base64), or /view.json in development. */
 export async function loadView(): Promise<View> {
   const text = document.getElementById("gnumonic-data")?.textContent?.trim() ?? "";
@@ -10,11 +15,11 @@ export async function loadView(): Promise<View> {
     if (import.meta.env.DEV) {
       const res = await fetch("/view.json");
       if (!res.ok) throw new Error(`/view.json: ${res.status}`);
-      return (await res.json()) as View;
+      return check(await res.json());
     }
     throw new Error("the report has no data");
   }
   const raw = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
   const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"));
-  return JSON.parse(await new Response(stream).text()) as View;
+  return check(JSON.parse(await new Response(stream).text()));
 }
