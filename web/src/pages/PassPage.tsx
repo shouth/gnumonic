@@ -73,13 +73,13 @@ export function PassPage({ m, node, unit }: { m: Model; node: number; unit: numb
           )
         }
       >
-        {unit === null && <UnitBars m={m} values={byUnit} label="all units" total={total} measure="time in this pass" partition lane={8} />}
+        {unit === null && <UnitBars m={m} values={byUnit} label="all units" total={total} partition />}
       </Section>
       <Section title="Functions" note={`The functions with the most time in this pass, including the passes nested in it${unit === null ? ", summed over units" : ""}.`}>
         <PassFunctions m={m} unit={unit} node={node} label={name(node)} total={total} />
       </Section>
       {sub && nested && (
-        <Section title="Nested passes" note="The passes nested in it, as in GCC's pipeline; its own time as (itself).">
+        <Section title="Nested passes" note={`The passes nested in it, as in GCC's pipeline; its own time as (itself).${unit === null ? " Summed over all units and functions." : ""}`}>
           <TimeTree key={`${node}:${unit}`} m={m} root={sub} unit={unit} initiallyOpen={() => true} />
         </Section>
       )}

@@ -82,7 +82,7 @@ fn list_name(list: &str) -> &str {
 /// Self time by node.
 pub type Times = HashMap<usize, u64>;
 
-/// Pass times of functions by (unit, function key); unit -1 for all units.
+/// Pass times of functions by (unit, function key).
 #[derive(Serialize, Default)]
 pub struct FunctionPasses {
     pub unit: Vec<i64>,

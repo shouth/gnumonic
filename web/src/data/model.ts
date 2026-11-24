@@ -132,8 +132,8 @@ export interface Model {
   passRows: Ranges;
   includeRows: Ranges;
   timevarRows: Ranges;
-  /** A function's passes in a unit, or over all units (unit null); undefined when the report has none. */
-  passesOf(unit: number | null, key: Sid): FnPasses | undefined;
+  /** A function's passes in a unit; undefined when the report has none. */
+  passesOf(unit: number, key: Sid): FnPasses | undefined;
   /** Self time of each pass node in a unit, or summed over all units (null). */
   passSelf(unit: number | null): Map<number, number>;
   /** The same for the part on units as a whole, not on a function. */
@@ -214,7 +214,7 @@ function bodyNodes(t: BodyRows, top: (n: BodyNode, row: number) => void) {
   }
 }
 
-/** Index of pass times by unit (-1 for all units), then key. */
+/** Index of pass times by unit, then key. */
 function indexFunctionPasses(view: View) {
   const index = new Map<number, Map<Sid, FnPasses>>();
   const entry = (u: number, k: Sid) => {
@@ -224,12 +224,11 @@ function indexFunctionPasses(view: View) {
     if (!e) byKey.set(k, (e = { nodes: [], omitted: [] }));
     return e;
   };
-  for (const t of [view.function_passes, view.build_function_passes]) {
-    if (!t || !view.pass_tree) continue;
-    for (let i = 0; i < t.key.length; i++) entry(t.unit[i], t.key[i]).nodes.push([t.node[i], t.self_ns[i]]);
-    const o = t.omitted;
-    for (let i = 0; i < o.key.length; i++) entry(o.unit[i], o.key[i]).omitted.push([o.parent[i], o.count[i], o.inclusive_ns[i]]);
-  }
+  const t = view.function_passes;
+  if (!t || !view.pass_tree) return index;
+  for (let i = 0; i < t.key.length; i++) entry(t.unit[i], t.key[i]).nodes.push([t.node[i], t.self_ns[i]]);
+  const o = t.omitted;
+  for (let i = 0; i < o.key.length; i++) entry(o.unit[i], o.key[i]).omitted.push([o.parent[i], o.count[i], o.inclusive_ns[i]]);
   return index;
 }
 
@@ -467,7 +466,7 @@ export function buildModel(view: View): Model {
     })(),
     passesOf: (() => {
       const index = indexFunctionPasses(view);
-      return (unit: number | null, key: Sid) => index.get(unit ?? -1)?.get(key);
+      return (unit: number, key: Sid) => index.get(unit)?.get(key);
     })(),
   };
 }

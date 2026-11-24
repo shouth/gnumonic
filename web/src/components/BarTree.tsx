@@ -8,7 +8,7 @@
 import { useEffect, useRef } from "react";
 import type { FlameNode } from "../data/flame";
 import { dur, pct } from "../format";
-import { colorClass } from "./Flame";
+import { colorClass, unitsOf } from "./Flame";
 import { Path } from "./ui";
 
 export const STEP = 10;
@@ -163,9 +163,9 @@ export function BarTree(p: Props) {
               <span className="bt-value">
                 {dur(n.value)}
                 {n.summed ? (
-                  <span className="muted">{n.unitCount ? `in ${n.unitCount} unit${n.unitCount === 1 ? "" : "s"}` : "in all"}</span>
+                  <span className="muted">{unitsOf(n) ? `in ${unitsOf(n)}` : "in all"}</span>
                 ) : (
-                  <span className="muted">{pct(n.value, root.value)}{n.units && ` in ${n.units.size} unit${n.units.size === 1 ? "" : "s"}`}</span>
+                  <span className="muted">{pct(n.value, root.value)}{unitsOf(n) && ` in ${unitsOf(n)}`}</span>
                 )}
               </span>
             </span>

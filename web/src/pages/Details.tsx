@@ -218,7 +218,7 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
         aside={<span className="head-value" title="Preprocessing time, including the headers it includes, summed over units">{dur(h.preprocess)}</span>}
         note={<>Including the headers it includes, summed over the {h.units.size} of {m.nUnits} units including it.</>}
       >
-        <UnitBars m={m} values={h.units} label="all units" total={h.preprocess} measure="preprocessing" partition lane={8} />
+        <UnitBars m={m} values={h.units} label="all units" total={h.preprocess} partition />
         <p className="facts-line">
           <span title="Size of the file alone">
             Size <b>{h.bytes != null ? size(h.bytes) : "unknown"}</b>

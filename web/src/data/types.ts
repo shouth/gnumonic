@@ -27,8 +27,6 @@ export interface View {
   };
   /** Pass times of each function (by key) in each unit, as many as the report keeps. */
   function_passes?: FunctionPasses;
-  /** The same summed over all units (unit is -1). */
-  build_function_passes?: FunctionPasses;
   /** The front end's time in function bodies; absent in older reports. */
   body_tree?: BodyTrees | null;
   /** The front end's time in the bodies of a function's or template's instances (not its definition) over all units, also those not optimized. */

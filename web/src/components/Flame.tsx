@@ -123,7 +123,7 @@ export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
 }
 
 /** The units a block's value is the sum of. */
-function unitsOf(n: FlameNode): string | undefined {
+export function unitsOf(n: FlameNode): string | undefined {
   const count = n.unitCount ?? n.units?.size;
   return count === undefined ? undefined : `${count} unit${count === 1 ? "" : "s"}`;
 }

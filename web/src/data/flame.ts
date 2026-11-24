@@ -25,7 +25,7 @@ export interface FlameNode {
   title?: string;
   /** The value is a sum of times that can overlap. */
   summed?: boolean;
-  /** How many units the value is of, when shown as a group of them. */
+  /** How many units the value is of, when it is a sum over them. */
   unitCount?: number;
   /** Filled by layout: offset from the root's start, width, depth. */
   x: number;
@@ -222,7 +222,11 @@ export function groupTree(m: Model, g: GroupEntry): FlameNode {
   return frontAndBack(name, front, back);
 }
 
-/** Optimization time of some rows of functions, by function or template, then by instance, then by pass; of one unit, or all (null). */
+/**
+ * Optimization time of some rows of functions, by function or template, then
+ * by instance, then, in one unit, by pass. Over all units (null) it ends at the
+ * functions: each unit's passes are on their pages.
+ */
 function optimized(m: Model, rows: Iterable<number>, units: number[] | null): FlameNode[] {
   const F = m.view.functions;
   const groups = new Map<number, { total: number; keys: Map<number, number> }>();
@@ -232,9 +236,8 @@ function optimized(m: Model, rows: Iterable<number>, units: number[] | null): Fl
     g.total += F.passes_ns[i];
     g.keys.set(F.key[i], (g.keys.get(F.key[i]) ?? 0) + F.passes_ns[i]);
   }
-  // A function's passes: in its unit, or summed over all units.
-  const scope = units && units.length === 1 ? units[0] : null;
-  const passes = (k: number) => passNodes(m, m.passesOf(scope, k));
+  const unit = units && units.length === 1 ? units[0] : null;
+  const passes = (k: number) => (unit === null ? [] : passNodes(m, m.passesOf(unit, k)));
   const children: FlameNode[] = [];
   for (const [g, e] of groups) {
     const kids =
@@ -310,9 +313,12 @@ function bodyNode(m: Model, unit: number | null, top: BodyNode): FlameNode {
       case 2:
         n = node(m.str(b.name), "group", b.ns, b.name, children);
         n.title = counts;
+        if (unit === null) n.unitCount = b.units;
         return n;
       case 3:
-        return instanceNode(m.str(parent?.name ?? -1), m.str(b.name), b.ns, m.fnByName.get(b.name)?.key, [], counts);
+        n = instanceNode(m.str(parent?.name ?? -1), m.str(b.name), b.ns, m.fnByName.get(b.name)?.key, [], counts);
+        if (unit === null) n.unitCount = b.units;
+        return n;
       default: {
         // The limits keep at least one of what they cut.
         const [what, list, kept] = BODY_LISTS[parent?.children[0]?.level ?? 2];

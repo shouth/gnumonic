@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Units on the build's timeline, and each unit's part of a total as bars,
-// sharing one selection: selecting a unit in either shows it in both, and
-// hovering one shows it in both; a row of several units shows them all.
-// Selecting it again clears the selection.
+// Each unit's part of a total as bars, and, where the value is the units' own
+// time, the units on the build's timeline, sharing one selection: selecting a
+// unit in either shows it in both, and hovering one shows it in both; a row of
+// several units shows them all. Selecting it again clears the selection.
 
 import { useMemo, useState } from "react";
 import { unitsTree, type FlameNode } from "../data/flame";
@@ -19,11 +19,10 @@ interface Props {
   /** The first row: what the total is. */
   label: string;
   total: number;
-  /** What the value is, shown on the timeline's tooltip. */
-  measure: string;
+  /** What the value is, shown on the timeline's tooltip. Without it there is no timeline. */
+  measure?: string;
   /** Whether the parts add up to the total (false for overlapping wall times). */
   partition: boolean;
-  lane?: number;
   /** The rows, when they are not one per unit. */
   rows?: FlameNode;
 }
@@ -39,7 +38,7 @@ function leaves(n: FlameNode): FlameNode[] {
   return n.kind === "unit" ? [n] : n.children.flatMap(leaves);
 }
 
-export function UnitBars({ m, values, label, total, measure, partition, lane, rows }: Props) {
+export function UnitBars({ m, values, label, total, measure, partition, rows }: Props) {
   const root = useMemo(() => rows ?? unitsTree(m, values, label, total), [m, values, label, total, rows]);
   const byUnit = useMemo(() => new Map(leaves(root).map((n) => [n.ref as number, n])), [root]);
   const [selected, setSelected] = useState<FlameNode | null>(null);
@@ -68,15 +67,16 @@ export function UnitBars({ m, values, label, total, measure, partition, lane, ro
 
   return (
     <div className="time-tree">
-      <Timeline
-        m={m}
-        lane={lane}
-        highlight={values.size < m.nUnits ? { units: values, label: measure } : undefined}
-        selected={selected && unitsIn(selected)}
-        onSelect={(u) => select(byUnit.get(u), "chart")}
-        hovered={hovered && hovered !== root ? unitsIn(hovered) : NONE}
-        onHover={(u) => setHovered(u !== null ? byUnit.get(u) ?? null : null)}
-      />
+      {measure !== undefined && (
+        <Timeline
+          m={m}
+          highlight={values.size < m.nUnits ? { units: values, label: measure } : undefined}
+          selected={selected && unitsIn(selected)}
+          onSelect={(u) => select(byUnit.get(u), "chart")}
+          hovered={hovered && hovered !== root ? unitsIn(hovered) : NONE}
+          onHover={(u) => setHovered(u !== null ? byUnit.get(u) ?? null : null)}
+        />
+      )}
       <BarTree
         root={root}
         state={state}

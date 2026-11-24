@@ -49,9 +49,6 @@ pub struct View<'a> {
     /// The self time of each pass instance on each function (by identity
     /// key) in each unit, kept at every level by the function-passes limit.
     function_passes: FunctionPasses,
-    /// The same over all units: summed over the units, then kept by the
-    /// limit (unit is -1).
-    build_function_passes: FunctionPasses,
     /// The front end's time in function bodies; null when no unit has it.
     body_tree: Option<BodyTrees>,
     /// Of the functions and templates with optimization time.
@@ -278,7 +275,6 @@ pub fn build<'a>(
     let mut functions = FunctionColumns::default();
     let mut pass_tree = PassTree::default();
     let mut function_passes = FunctionPasses::default();
-    let mut build_function_passes = FunctionPasses::default();
     let mut build_by_key = ByKey::new();
     let mut unit_passes = UnitPasses::default();
     let mut pass_functions = PassFunctions::default();
@@ -511,16 +507,6 @@ pub fn build<'a>(
             pass_functions
         },
         unit_passes,
-        build_function_passes: {
-            push_all(
-                &mut build_function_passes,
-                &pass_tree,
-                -1,
-                &build_by_key,
-                pass_limit,
-            );
-            build_function_passes
-        },
         function_passes,
         pass_tree,
         body_tree: (!build_bodies.is_empty()).then_some(body_tree),
