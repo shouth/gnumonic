@@ -55,7 +55,6 @@ Options:
 - `--compiler PATH`: a compiler driver the build uses that is neither on `PATH`
   nor recorded in a `CMakeCache.txt`
 - `--no-report`: do not print the report after the build
-- `--keep-records`: keep the plugin's per-process records after packing
 
 Requirements: Linux with glibc, GCC 11 or later with its plugin headers (e.g.
 `gcc-13-plugin-dev` on Debian/Ubuntu). The plugin is built for each GCC on

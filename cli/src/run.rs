@@ -45,8 +45,6 @@ pub struct RunArgs {
     pub compilers: Vec<PathBuf>,
     /// Print the report after the build.
     pub report: bool,
-    /// Keep the plugin's per-process records after packing them.
-    pub keep_records: bool,
 }
 
 #[derive(Serialize)]
@@ -222,7 +220,7 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
 
     // Pack the records, then report on stderr (keeping the build's stdout
     // clean). Neither may change the exit status.
-    let overview = finish_session(&session_dir, args.keep_records);
+    let overview = finish_session(&session_dir);
     if args.report {
         match overview {
             Ok(Some(text)) => {
@@ -249,14 +247,12 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
     exit_like(status)
 }
 
-/// Pack the plugin's records into the session store (removing the packed
-/// records unless asked to keep them), and render the overview.
-fn finish_session(dir: &Path, keep_records: bool) -> Result<Option<String>> {
+/// Pack the plugin's records into the session store, removing the packed
+/// records, and render the overview.
+fn finish_session(dir: &Path) -> Result<Option<String>> {
     let (session, records, unreadable) = summary::load(dir)?;
     store::write(dir, &records, &unreadable)?;
-    if !keep_records {
-        remove_packed_records(dir, &unreadable);
-    }
+    remove_packed_records(dir, &unreadable);
     let summary = summary::summarize(&session, &records, unreadable);
     if summary.build.compiler_runs == 0 && summary.unreadable_records.is_empty() {
         return Ok(None);

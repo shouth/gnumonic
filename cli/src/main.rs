@@ -36,11 +36,6 @@ struct Cli {
     #[arg(long)]
     no_report: bool,
 
-    /// Keep the plugin's per-process records (inv/*.json) after packing them
-    /// into the session store.
-    #[arg(long)]
-    keep_records: bool,
-
     /// Build command to run under measurement, e.g. `make -j8`.
     #[arg(
         trailing_var_arg = true,
@@ -135,7 +130,6 @@ fn main() -> ExitCode {
             timevars: cli.timevars,
             compilers: cli.compilers,
             report: !cli.no_report,
-            keep_records: cli.keep_records,
         })
         .map(|never| match never {}),
     };
