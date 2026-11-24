@@ -25,6 +25,8 @@ export interface FlameNode {
   title?: string;
   /** The value is a sum of times that can overlap. */
   summed?: boolean;
+  /** How many units the value is of, when shown as a group of them. */
+  unitCount?: number;
   /** Filled by layout: offset from the root's start, width, depth. */
   x: number;
   w: number;
@@ -110,15 +112,20 @@ function passNodes(m: Model, p: FnPasses | undefined, counted = true): FlameNode
   return top;
 }
 
+/** The name of an instance, without what all of its template begin with. */
+export function instanceLabel(group: string, name: string): string {
+  const shared = group.includes("<") ? group.slice(0, group.indexOf("<")) : "";
+  return shared !== "" && name.startsWith(shared) && name.length > shared.length ? "…" + name.slice(shared.length) : name;
+}
+
 /**
  * A function under its template: without the part all of the template's
  * instances share, which is its name up to its arguments; in full on hover.
  */
 function instanceNode(group: string, name: string, value: number, key: number | undefined, children: FlameNode[] = [], title?: string): FlameNode {
-  const shared = group.includes("<") ? group.slice(0, group.indexOf("<")) : "";
-  const short = shared !== "" && name.startsWith(shared) && name.length > shared.length;
-  const n = node(short ? "…" + name.slice(shared.length) : name, "fn", value, key, children);
-  n.title = [short ? name : undefined, title].filter(Boolean).join(" · ") || undefined;
+  const label = instanceLabel(group, name);
+  const n = node(label, "fn", value, key, children);
+  n.title = [label !== name ? name : undefined, title].filter(Boolean).join(" · ") || undefined;
   return n;
 }
 
@@ -129,31 +136,89 @@ function frontAndBack(label: string, front: FlameNode, back: FlameNode): FlameNo
   return layout(node(label, "root", front.value + back.value, undefined, [front, back].filter((n) => n.value > 0)));
 }
 
-/** The time of a function, summed over the units optimizing it: the front end's in its body, and that of the passes run on it. */
-export function functionTree(m: Model, f: FnEntry): FlameNode {
-  const front = node("front end", "phase", f.body, "frontend");
-  const back = node("optimization", "phase", f.total, "backend", passNodes(m, m.passesOf(null, f.key)));
-  return frontAndBack(m.str(f.name), front, withRest(back, "not attributed to passes"));
+/** Blocks for the units a function's time is in, each one's own. */
+function inUnits(m: Model, values: Map<number, number>, children: (u: number) => FlameNode[]): FlameNode[] {
+  return [...values].map(([u, ns]) => withRest(node(m.unitName(u), "unit", ns, u, children(u)), "not attributed to passes")).sort(byValue);
 }
 
-/** The time of a template's instances, or of the functions of a name, summed over units: each one's, as in the tree of all time. */
+/** A function's units as a group: the sum of what they took. */
+function unitsTogether(n: FlameNode, units: number): FlameNode {
+  n.summed = true;
+  n.unitCount = units;
+  return n;
+}
+
+/** The front end's time in a function's body: in the units optimizing it, and the rest. */
+function bodyOf(m: Model, f: FnEntry, byUnit: Map<number, number>): { value: number; children: FlameNode[]; units: number } {
+  const value = Math.max(f.bodies?.ns ?? 0, f.body);
+  const children = inUnits(m, byUnit, () => []);
+  if (value > f.body) {
+    const n = (f.bodies?.units ?? 0) - byUnit.size;
+    const rest = node(n > 0 ? `${plural(n, "unit")} not optimizing it` : "not by unit", "omitted", value - f.body);
+    rest.title = "The front end's time in its body in units that did not optimize it (unused, or left to another unit)";
+    children.push(rest);
+  }
+  return { value, children, units: f.bodies?.units ?? byUnit.size };
+}
+
+/** The front end's time in the bodies, by function and unit, where it has any. */
+function bodiesByUnit(m: Model, rows: Iterable<number>): Map<Sid, Map<number, number>> {
+  const F = m.view.functions;
+  const byKey = new Map<Sid, Map<number, number>>();
+  for (const i of rows) {
+    const ns = F.body_ns?.[i] ?? 0;
+    if (ns === 0) continue;
+    let units = byKey.get(F.key[i]);
+    if (!units) byKey.set(F.key[i], (units = new Map()));
+    units.set(F.unit[i], (units.get(F.unit[i]) ?? 0) + ns);
+  }
+  return byKey;
+}
+
+/** The optimization of a function in each unit, with its passes there. */
+function optimizedIn(m: Model, f: FnEntry): FlameNode[] {
+  return inUnits(m, f.units, (u) => passNodes(m, m.passesOf(u, f.key)));
+}
+
+/** The time of a function, in each unit: the front end's in its body, and that of the passes run on it. */
+export function functionTree(m: Model, f: FnEntry): FlameNode {
+  const F = m.view.functions;
+  const rows = [...F.key.keys()].filter((i) => F.key[i] === f.key);
+  const body = bodyOf(m, f, bodiesByUnit(m, rows).get(f.key) ?? new Map());
+  const front = unitsTogether(node("front end", "phase", body.value, "frontend", body.children), body.units);
+  const back = unitsTogether(node("optimization", "phase", f.total, "backend", optimizedIn(m, f)), f.units.size);
+  return frontAndBack(m.str(f.name), front, back);
+}
+
+/** The time of a template's instances, or of the functions of a name: each one's, in each unit. */
 export function groupTree(m: Model, g: GroupEntry): FlameNode {
   const name = m.str(g.group);
   const F = m.view.functions;
-  const fns = g.keys.map((k) => m.fnMap.get(k)!).filter((f) => f.body > 0);
-  const known = fns.reduce((a, f) => a + f.body, 0);
+  const rows = [...F.group.keys()].filter((i) => F.group[i] === g.group);
+  const byUnit = bodiesByUnit(m, rows);
+  const fns = g.keys.map((k) => m.fnMap.get(k)!);
+  const bodies = fns.map((f) => bodyOf(m, f, byUnit.get(f.key) ?? new Map()));
+  const known = bodies.reduce((a, b) => a + b.value, 0);
+  const several = g.isTemplate || g.keys.length > 1;
   const front = node("front end", "phase", Math.max(g.bodies?.ns ?? 0, known), "frontend");
   if (known > 0) {
-    if (g.isTemplate || g.keys.length > 1) front.children = fns.map((f) => instanceNode(name, m.str(f.name), f.body, f.key)).sort(byValue);
-    else if (front.value > known) front.children = [node("where optimized", "part", known)];
+    if (several) {
+      front.children = fns
+        .map((f, i) => unitsTogether(instanceNode(name, m.str(f.name), bodies[i].value, f.key, bodies[i].children), bodies[i].units))
+        .filter((n) => n.value > 0)
+        .sort(byValue);
+    } else {
+      unitsTogether(front, bodies[0].units).children = bodies[0].children;
+    }
     if (front.value > known) {
       const rest = node("where not optimized", "omitted", front.value - known);
-      rest.title = "Functions of this name that were not optimized, or in units that did not optimize them (unused, or left to another unit)";
+      rest.title = "Functions of this name that were not optimized, or that share their name, file and line with another";
       front.children.push(rest);
     }
   }
-  const rows = [...F.group.keys()].filter((i) => F.group[i] === g.group);
-  const back = node("optimization", "phase", g.total, "backend", optimized(m, rows, null)[0]?.children ?? []);
+  const back = node("optimization", "phase", g.total, "backend");
+  if (several) back.children = fns.map((f) => unitsTogether(instanceNode(name, m.str(f.name), f.total, f.key, optimizedIn(m, f)), f.units.size)).sort(byValue);
+  else unitsTogether(back, fns[0].units.size).children = optimizedIn(m, fns[0]);
   return frontAndBack(name, front, back);
 }
 

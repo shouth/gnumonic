@@ -113,7 +113,6 @@ export function GroupPage({ m, g }: { m: Model; g: number }) {
         {grp.isTemplate && <>. Template arguments are collapsed: its {grp.keys.length} instances are grouped.</>}
         </>
       } />
-      <Optimization m={m} total={grp.total} repeated={grp.repeated} units={grp.units} />
       {tree && (
         <TimeOf
           key={g}
@@ -121,8 +120,10 @@ export function GroupPage({ m, g }: { m: Model; g: number }) {
           root={tree}
           note={
             <>
+              <Share m={m} total={grp.total} repeated={grp.repeated} units={grp.units} />
+              <br />
               The front end's time in {single ? "its body" : grp.isTemplate ? "the bodies of its instances (not in the template's definition)" : "their bodies"}, and
-              the optimization passes run on {single ? "it" : "them"}, summed over units.
+              the optimization passes run on {single ? "it" : "them"}. Each unit does its own; {single ? "the totals are" : "a function's row is"} the sum over its units.
             </>
           }
         />
@@ -145,21 +146,13 @@ function TimeOf({ m, root, note }: { m: Model; root: FlameNode; note: ReactNode 
   );
 }
 
-/** Optimization time of a function or template: its total, and each unit's part on the build's timeline. */
-function Optimization({ m, total, repeated, units }: { m: Model; total: number; repeated: number; units: PerUnit }) {
+/** How much of the build the optimization of a function or template is, and how often it is done. */
+function Share({ m, total, repeated, units }: { m: Model; total: number; repeated: number; units: PerUnit }) {
   return (
-    <Section
-      title="Optimization by unit"
-      aside={<span className="head-value" title="Optimization pass time, summed over units">{dur(total)}</span>}
-      note={
-        <>
-          Summed over the {units.size} of {m.nUnits} units optimizing it; {pct(total, m.view.build.compiler_wall_ns)} of compile time.{" "}
-          {repeated ? <>{dur(repeated)} of it is beyond optimizing each function once.</> : <>Optimized in one unit only.</>}
-        </>
-      }
-    >
-      <UnitBars m={m} values={units} label="all units" total={total} measure="optimization" partition lane={8} />
-    </Section>
+    <>
+      Optimized in {units.size} of {m.nUnits} units: {dur(total)}, {pct(total, m.view.build.compiler_wall_ns)} of compile time.{" "}
+      {repeated ? <>{dur(repeated)} of that is beyond optimizing each function once.</> : units.size > 1 && <>No function is optimized in more than one unit.</>}
+    </>
   );
 }
 
@@ -181,8 +174,13 @@ export function FunctionPage({ m, g, k }: { m: Model; g: number; k: number }) {
         )}
         </>
       } />
-      <Optimization m={m} total={f.total} repeated={f.repeated} units={f.units} />
-      {tree && <TimeOf key={k} m={m} root={tree} note="The front end's time in its body, and the optimization passes run on it, summed over the units optimizing it." />}
+      {tree && <TimeOf key={k} m={m} root={tree} note={
+        <>
+          <Share m={m} total={f.total} repeated={f.repeated} units={f.units} />
+          <br />
+          The front end's time in its body, and the optimization passes run on it, unit by unit. The totals are the sums over the units.
+        </>
+      } />}
     </div>
   );
 }

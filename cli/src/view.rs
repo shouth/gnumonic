@@ -56,6 +56,7 @@ pub struct View<'a> {
     body_tree: Option<BodyTrees>,
     /// Of the functions and templates with optimization time.
     group_bodies: GroupBodyColumns,
+    function_bodies: FunctionBodyColumns,
     /// The limits the report was made with, by list (null: all).
     limits: Vec<(&'static str, Limit)>,
     passes: PassColumns,
@@ -129,6 +130,17 @@ struct FunctionColumns {
     passes_ns: Vec<u64>,
     /// The front end's time in its body in this unit (self).
     body_ns: Vec<u64>,
+}
+
+/// The front end's time in the bodies of functions with optimization time,
+/// over all units, also those not optimizing them. Bodies that are not
+/// optimized have no linkage or mangled name, so they are matched by name,
+/// file and line; functions that share those are not here.
+#[derive(Serialize, Default)]
+struct FunctionBodyColumns {
+    key: Vec<Sid>,
+    ns: Vec<u64>,
+    units: Vec<u32>,
 }
 
 /// The front end's time in the bodies of a function's or template's
@@ -273,6 +285,11 @@ pub fn build<'a>(
     let mut body_tree = BodyTrees::default();
     let mut build_bodies = Bodies::default();
     let mut groups_with_time: HashSet<String> = HashSet::new();
+    // By name, file and line: time and units of the bodies, and the keys of
+    // the functions optimized.
+    type Place = (String, Option<String>, i64);
+    let mut place_bodies: HashMap<Place, (u64, HashSet<u32>)> = HashMap::new();
+    let mut place_keys: HashMap<Place, HashSet<Sid>> = HashMap::new();
     let mut group_totals: HashMap<String, (u64, u32)> = HashMap::new();
     // Names of all bodies; only those the report keeps go into its strings.
     let mut body_names = Strings::default();
@@ -311,6 +328,11 @@ pub fn build<'a>(
             functions.line.push(f.line);
             functions.passes_ns.push(f.passes_ns);
             functions.body_ns.push(f.body.map_or(0, |b| b.self_ns));
+            let name = crate::functions::strip_clone_suffix(f.name).to_owned();
+            place_keys
+                .entry((name, file.clone(), f.line))
+                .or_default()
+                .insert(key);
             groups_with_time.insert(group);
         }
 
@@ -336,6 +358,12 @@ pub fn build<'a>(
                 let total = group_totals.entry(group.clone()).or_default();
                 total.0 += body.self_ns;
                 total.1 += 1;
+                let name = crate::functions::strip_clone_suffix(f.name).to_owned();
+                let place = place_bodies
+                    .entry((name, f.file.map(display), f.line))
+                    .or_default();
+                place.0 += body.self_ns;
+                place.1.insert(unit);
             }
             if in_headers && f.file != source {
                 continue;
@@ -440,6 +468,29 @@ pub fn build<'a>(
         group_bodies.bodies.push(bodies);
     }
 
+    let mut function_bodies = FunctionBodyColumns::default();
+    // A function with several places (an IPA clone's name, say) adds them up.
+    let mut by_key: HashMap<Sid, (u64, HashSet<u32>)> = HashMap::new();
+    let mut shared: HashSet<Sid> = HashSet::new();
+    for (place, keys) in &place_keys {
+        if keys.len() > 1 {
+            shared.extend(keys);
+        } else if let Some((ns, units)) = place_bodies.get(place) {
+            let entry = by_key.entry(*keys.iter().next().unwrap()).or_default();
+            entry.0 += ns;
+            entry.1.extend(units);
+        }
+    }
+    let mut by_key: Vec<_> = by_key.into_iter().collect();
+    by_key.sort_by_key(|(key, _)| *key);
+    for (key, (ns, units)) in by_key {
+        if !shared.contains(&key) {
+            function_bodies.key.push(key);
+            function_bodies.ns.push(ns);
+            function_bodies.units.push(units.len() as u32);
+        }
+    }
+
     View {
         schema: VIEW_SCHEMA,
         strings: strings.table,
@@ -474,6 +525,7 @@ pub fn build<'a>(
         pass_tree,
         body_tree: (!build_bodies.is_empty()).then_some(body_tree),
         group_bodies,
+        function_bodies,
         limits: limits.resolved(),
         passes,
         includes,

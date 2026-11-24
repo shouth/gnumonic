@@ -54,7 +54,12 @@ export function TimeTree({ m, root, unit = null, initiallyOpen }: Props) {
     if (typeof n.ref !== "number") return undefined;
     if (n.kind === "header" && m.headerMap.has(n.ref)) return href.header(n.ref);
     if (n.kind === "group" && m.groupMap.has(n.ref)) return href.group(n.ref);
-    if (n.kind === "pass") return href.pass(n.ref, unit);
+    if (n.kind === "unit") return href.unit(n.ref);
+    if (n.kind === "pass") {
+      let u = unit;
+      for (let a = n.parent; a && u === null; a = a.parent) if (a.kind === "unit" && typeof a.ref === "number") u = a.ref;
+      return href.pass(n.ref, u);
+    }
     const f = n.kind === "fn" ? m.fnMap.get(n.ref) : undefined;
     return f && href.fn(f.group, f.key);
   };

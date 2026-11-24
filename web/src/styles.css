@@ -212,6 +212,7 @@ details summary { cursor: pointer; }
 .bt-more { color: var(--accent); }
 .time-tree .flame { margin-bottom: 10px; }
 .fl-block rect { transition: opacity 0.12s; }
+.fl-block.summed rect { opacity: 0.55; }
 .fl-block.dim rect { opacity: 0.28; }
 .fl-block.dim text { opacity: 0.5; }
 .fl-block.sel rect { stroke: var(--accent); stroke-width: 3px; }

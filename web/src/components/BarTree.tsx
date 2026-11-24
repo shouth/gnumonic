@@ -162,7 +162,11 @@ export function BarTree(p: Props) {
               <span className="bt-bar" style={{ width: `calc((100% - 130px) * ${share(n.value)})` }} />
               <span className="bt-value">
                 {dur(n.value)}
-                {n.summed ? <span className="muted">in all</span> : <span className="muted">{pct(n.value, root.value)}</span>}
+                {n.summed ? (
+                  <span className="muted">{n.unitCount ? `in ${n.unitCount} unit${n.unitCount === 1 ? "" : "s"}` : "in all"}</span>
+                ) : (
+                  <span className="muted">{pct(n.value, root.value)}{n.units && ` in ${n.units.size} unit${n.units.size === 1 ? "" : "s"}`}</span>
+                )}
               </span>
             </span>
           </div>

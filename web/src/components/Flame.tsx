@@ -87,7 +87,8 @@ export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
                 colorClass(n) +
                 (focused && n === selected ? " sel" : "") +
                 (focused && !related(n) ? " dim" : "") +
-                (n === hovered ? " hov" : "")
+                (n === hovered ? " hov" : "") +
+                (n.summed ? " summed" : "")
               }
               onClick={() => onSelect(n)}
               onMouseMove={(e) => {
@@ -113,11 +114,18 @@ export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
           <div>
             {dur(hover.n.value)}
             {hover.n.parent && <span className="muted"> · {pct(hover.n.value, hover.n.parent.value)} of {hover.n.parent.label}</span>}
+            {unitsOf(hover.n) && <span className="muted"> · in {unitsOf(hover.n)}</span>}
           </div>
         </div>
       )}
     </div>
   );
+}
+
+/** The units a block's value is the sum of. */
+function unitsOf(n: FlameNode): string | undefined {
+  const count = n.unitCount ?? n.units?.size;
+  return count === undefined ? undefined : `${count} unit${count === 1 ? "" : "s"}`;
 }
 
 /** A label cut to fit: files keep their end, where their name is. */
