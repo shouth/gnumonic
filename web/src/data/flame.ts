@@ -331,55 +331,86 @@ function bodyNode(m: Model, unit: number | null, top: BodyNode): FlameNode {
   return build(top);
 }
 
-/** The front end: the headers it read, the function bodies, and the rest. */
-function frontEnd(m: Model, units: number[], value: number, timeOrder: boolean, unit: number | null): FlameNode {
+/**
+ * The front end: the headers it read, the function bodies, and the rest. Of
+ * one unit, with the headers as it read them; over all units (null), only by
+ * where they are from.
+ */
+function frontEnd(m: Model, unit: number | null, value: number): FlameNode {
   const inBodies = bodies(m, unit);
-  const front = includes(m, units, value, timeOrder);
-  if (inBodies.length > 0) {
-    const headers = front.children;
-    const pre = node("preprocessing", "part", headers.reduce((a, c) => a + c.value, 0), undefined, headers);
-    pre.title = "Reading the included files: preprocessing and lexing (in C, also parsing them)";
-    front.children = [...(pre.value > 0 ? [pre] : []), ...inBodies];
-  }
-  front.children.push(...apart(m, units, ["frontend"]));
+  const front = node("front end", "phase", value, "frontend");
+  const pre = node("preprocessing", "part", preprocessing(m, unit), "preprocessing");
+  pre.title = "Reading the included files: preprocessing and lexing (in C, also parsing them)";
+  pre.children = unit !== null ? includes(m, unit) : origins(m);
+  if (pre.value > 0) front.children.push(...(inBodies.length > 0 || unit === null ? [pre] : pre.children));
+  front.children.push(...inBodies, ...apart(m, unit === null ? null : [unit], ["frontend"]));
   return inBodies.length > 0
     ? withRest(front, "everything else (not measured separately)", "What is left of the front end: declarations, classes, variables, and what comes before and after a function body" + (m.view.units.own_phases ? "" : ", and gnumonic's own work"))
     : withRest(front, "parsing and template instantiation (not measured per header)");
 }
 
-/** Include trees of the given units, merged by include path. */
-function includes(m: Model, units: number[], value: number, timeOrder: boolean): FlameNode {
+/** The time of reading the files a unit includes, or all units (null). */
+function preprocessing(m: Model, unit: number | null): number {
   const I = m.view.includes;
-  const front = node("front end", "phase", value, "frontend");
-  const index = new Map<FlameNode, Map<number, FlameNode>>();
-  const childOf = (parent: FlameNode, file: number) => {
+  const rows = unit === null ? I.unit.keys() : rowsOf(m.includeRows, unit);
+  let ns = 0;
+  for (const i of rows) if (I.parent[i] < 0) ns += I.preprocess_ns[i];
+  return ns;
+}
+
+/** The time of reading the project's files and those from outside, each file's own, over all units. */
+function origins(m: Model): FlameNode[] {
+  const I = m.view.includes;
+  const parts = [
+    { label: "project headers", title: "Files under the project's directory, without the files they include", ns: 0, units: new Set<number>() },
+    { label: "headers from outside", title: "Files outside the project's directory, like the standard library's, without the files they include", ns: 0, units: new Set<number>() },
+  ];
+  for (const u of m.units) {
+    const rows = rowsOf(m.includeRows, u);
+    const own = rows.map((i) => I.preprocess_ns[i]);
+    rows.forEach((i) => {
+      if (I.parent[i] >= 0) own[I.parent[i]] -= I.preprocess_ns[i];
+    });
+    rows.forEach((i, n) => {
+      // Paths are relative to the project's directory when under it.
+      const part = parts[m.str(I.file[i]).startsWith("/") ? 1 : 0];
+      part.ns += own[n];
+      part.units.add(u);
+    });
+  }
+  return parts
+    .filter((p) => p.ns > 0)
+    .map((p) => {
+      const n = node(p.label, "part", p.ns);
+      n.title = p.title;
+      n.unitCount = p.units.size;
+      return n;
+    });
+}
+
+/** The include tree of a unit, in the order the files were read; the reads of a file by the same one are together. */
+function includes(m: Model, unit: number): FlameNode[] {
+  const I = m.view.includes;
+  const top: FlameNode[] = [];
+  const index = new Map<FlameNode | null, Map<number, FlameNode>>();
+  const childOf = (parent: FlameNode | null, file: number) => {
     let map = index.get(parent);
     if (!map) index.set(parent, (map = new Map()));
     let c = map.get(file);
     if (!c) {
       c = node(m.str(file), "header", 0, file);
       map.set(file, c);
-      parent.children.push(c);
+      (parent?.children ?? top).push(c);
     }
     return c;
   };
-  for (const u of units) {
-    const rows = rowsOf(m.includeRows, u);
-    const placed: FlameNode[] = [];
-    rows.forEach((i, n) => {
-      const parent = I.parent[i] < 0 ? front : placed[I.parent[i]];
-      const c = childOf(parent ?? front, I.file[i]);
-      c.value += I.preprocess_ns[i];
-      if (units.length > 1) (c.units ??= new Set()).add(u);
-      placed[n] = c;
-    });
-  }
-  const sortAll = (n: FlameNode) => {
-    if (!timeOrder) n.children.sort(byValue);
-    n.children.forEach(sortAll);
-  };
-  sortAll(front);
-  return front;
+  const placed: FlameNode[] = [];
+  rowsOf(m.includeRows, unit).forEach((i, n) => {
+    const c = childOf(I.parent[i] < 0 ? null : placed[I.parent[i]] ?? null, I.file[i]);
+    c.value += I.preprocess_ns[i];
+    placed[n] = c;
+  });
+  return top;
 }
 
 /** The phases around the front end and optimization, with the given times. */
@@ -394,7 +425,7 @@ function phases(front: FlameNode, back: FlameNode, time: (p: string) => number):
 export function unitTree(m: Model, u: number): FlameNode {
   const time = (p: string) => m.phase(p, u);
   const backend = BACKEND.reduce((a, p) => a + time(p), 0);
-  const kids = phases(frontEnd(m, [u], time("frontend"), true, u), optimization(m, backend, [u]), time);
+  const kids = phases(frontEnd(m, u, time("frontend")), optimization(m, backend, [u]), time);
   return layout(node(m.unitName(u), "root", m.wall(u), undefined, kids));
 }
 
@@ -402,7 +433,7 @@ export function unitTree(m: Model, u: number): FlameNode {
 export function buildTree(m: Model): FlameNode {
   const time = (p: string) => m.phases.find((e) => e.name === p)?.total ?? 0;
   const backend = BACKEND.reduce((a, p) => a + time(p), 0);
-  const kids = phases(frontEnd(m, m.units, time("frontend"), false, null), optimization(m, backend, null), time);
+  const kids = phases(frontEnd(m, null, time("frontend")), optimization(m, backend, null), time);
   return layout(node("all units", "root", m.view.build.compiler_wall_ns, undefined, kids));
 }
 

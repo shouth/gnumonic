@@ -51,6 +51,7 @@ export function TimeTree({ m, root, unit = null, initiallyOpen }: Props) {
   };
 
   const linkOf = (n: FlameNode) => {
+    if (n.ref === "preprocessing" && unit === null) return href.headers;
     if (typeof n.ref !== "number") return undefined;
     if (n.kind === "header" && m.headerMap.has(n.ref)) return href.header(n.ref);
     if (n.kind === "group" && m.groupMap.has(n.ref)) return href.group(n.ref);
