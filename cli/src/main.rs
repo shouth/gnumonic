@@ -72,18 +72,6 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
-    /// Measure what compiling each header on its own costs, with a recorded
-    /// compiler command (experimental).
-    Headers {
-        /// Session directory (default: the latest in ./.gnumonic).
-        session: Option<PathBuf>,
-        /// Number of headers to measure, by total preprocessing time.
-        #[arg(long, default_value_t = 15)]
-        top: usize,
-        /// Compilations per measurement; the fastest is kept.
-        #[arg(long, default_value_t = 3)]
-        runs: usize,
-    },
     /// Write the session's data as CSV tables for other tools (DuckDB,
     /// pandas, SQLite...).
     Export {
@@ -128,9 +116,6 @@ fn main() -> ExitCode {
             host_cxx,
             force,
         }),
-        Some(Cmd::Headers { session, top, runs }) => {
-            gnumonic::include_cost::run(gnumonic::include_cost::Args { session, top, runs })
-        }
         Some(Cmd::Export { session, out }) => {
             gnumonic::export::run(gnumonic::export::Args { session, out })
         }
@@ -184,8 +169,7 @@ fn report_command(
     let summary = summary::summarize(&info, &records, unreadable);
     if let Some(path) = html {
         let path = path.unwrap_or_else(|| dir.join("report.html"));
-        let costs = gnumonic::include_cost::load(&dir);
-        let page = gnumonic::html::render(&info, &records, &summary, &costs, &limits)?;
+        let page = gnumonic::html::render(&info, &records, &summary, &limits)?;
         gnumonic::html::write(&path, &page)?;
         eprintln!(
             "gnumonic: wrote the HTML report ({:.1} MB)",
@@ -197,11 +181,7 @@ fn report_command(
     } else if brief {
         print!("{}", report::render_overview(&summary));
     } else {
-        let options = report::Options {
-            top,
-            include_costs: gnumonic::include_cost::load(&dir),
-        };
-        print!("{}", report::render_details(&summary, &options));
+        print!("{}", report::render_details(&summary, top));
         println!("\nSession: {}", dir.display());
     }
     Ok(())

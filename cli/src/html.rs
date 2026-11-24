@@ -12,7 +12,6 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 
-use crate::include_cost::Measurement;
 use crate::invocation::Invocation;
 use crate::limits::Limits;
 use crate::summary::{SessionInfo, Summary};
@@ -30,7 +29,6 @@ pub fn render(
     session: &SessionInfo,
     records: &[Invocation],
     summary: &Summary,
-    include_costs: &[Measurement],
     limits: &Limits,
 ) -> Result<String> {
     let Some(page) = PAGE else {
@@ -39,7 +37,7 @@ pub fn render(
              (npm ci && npm run build in web/) and then gnumonic again"
         );
     };
-    let view = view::build(session, records, summary, include_costs, limits);
+    let view = view::build(session, records, summary, limits);
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     serde_json::to_writer(&mut encoder, &view)?;
     let compressed = encoder.finish()?;

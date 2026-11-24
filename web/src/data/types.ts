@@ -46,7 +46,6 @@ export interface View {
   /** [display path, size in bytes] */
   header_bytes: [Sid, number][];
   timevars: Timevars;
-  include_costs: IncludeCost[];
 }
 
 export interface Build {
@@ -195,16 +194,6 @@ export interface IncludeReach {
   below_files: number[];
   /** Units whose includes lead to it. */
   units: number[];
-  /** Of these, those where not all that is below it is known. */
-  unknown_units: number[];
-  below: {
-    /** Row of the file these are below of. */
-    of: number[];
-    file: Sid[];
-    ns: number[];
-    units: number[];
-    omitted: { of: number[]; count: number[]; ns: number[] };
-  };
   /** The same times in each unit. */
   by_unit: { unit: number[]; file: Sid[]; own_ns: number[]; below_ns: number[] };
 }
@@ -215,12 +204,4 @@ export interface Timevars {
   /** Sid of the parent's name, -1 at the top level. */
   parent: Sid[];
   wall_ns: number[];
-}
-
-export interface IncludeCost {
-  header: string;
-  units_including: number;
-  standalone_ns: number | null;
-  peak_rss_bytes: number | null;
-  error: string | null;
 }

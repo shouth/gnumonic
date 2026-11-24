@@ -16,7 +16,6 @@ use serde::Serialize;
 use crate::body_tree::{Bodies, BodyLimits, BodyTrees};
 use crate::causes::display_path;
 use crate::functions::{group_key, identity, strip_clone_suffix};
-use crate::include_cost::Measurement;
 use crate::include_graph::{ProjectGraph, ProjectGraphColumns};
 use crate::include_reach::{BuildReach, Reach, ReachColumns};
 use crate::invocation::{BodyKind, Invocation, Phase};
@@ -68,7 +67,6 @@ pub struct View<'a> {
     /// Size of included files, by display path.
     header_bytes: Vec<(Sid, u64)>,
     timevars: TimevarColumns,
-    include_costs: &'a [Measurement],
 }
 
 #[derive(Serialize)]
@@ -224,7 +222,6 @@ pub fn build<'a>(
     session: &SessionInfo,
     records: &[Invocation],
     summary: &'a Summary,
-    include_costs: &'a [Measurement],
     limits: &Limits,
 ) -> View<'a> {
     let pass_limit = limits.get("function-passes");
@@ -558,9 +555,8 @@ pub fn build<'a>(
         passes,
         includes,
         project_graph: project_graph.columns(),
-        include_reach: build_reach.columns(limits.get("header-files")),
+        include_reach: build_reach.columns(),
         header_bytes,
         timevars,
-        include_costs,
     }
 }

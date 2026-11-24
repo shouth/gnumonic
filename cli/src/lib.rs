@@ -12,7 +12,6 @@ pub mod embedded;
 pub mod export;
 pub mod functions;
 pub mod html;
-pub mod include_cost;
 pub mod include_graph;
 pub mod include_reach;
 pub mod invocation;

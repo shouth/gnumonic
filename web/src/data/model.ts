@@ -4,7 +4,7 @@
 // defined as in the text reports (cli/src/summary.rs, functions.rs, causes.rs);
 // nothing here depends on GCC's details.
 
-import type { BodyRows, IncludeCost, Sid, View } from "./types";
+import type { BodyRows, Sid, View } from "./types";
 
 export const BACKEND = ["lowering", "ipa", "late_ipa", "optimize_codegen"];
 
@@ -68,7 +68,6 @@ export interface HeaderEntry {
   units: Set<number>;
   fromProject: boolean;
   bytes: number | undefined;
-  cost: IncludeCost | undefined;
 }
 
 /** What is below a header, along all #include directives (see IncludeReach). */
@@ -77,9 +76,6 @@ export interface BelowEntry {
   total: number;
   count: number;
   units: number;
-  unknownUnits: number;
-  files: { file: Sid; ns: number; units: number }[];
-  omitted?: { count: number; ns: number };
 }
 
 export interface PhaseEntry {
@@ -358,7 +354,6 @@ export function buildModel(view: View): Model {
   // Headers: included files other than pseudo files and the units' sources.
   const sources = new Set(U.source);
   const bytesOf = new Map(view.header_bytes);
-  const costs = new Map(view.include_costs.map((c) => [c.header, c]));
   const I = view.includes;
   const headerMap = new Map<Sid, HeaderEntry>();
   for (let i = 0; i < I.unit.length; i++) {
@@ -368,7 +363,7 @@ export function buildModel(view: View): Model {
     if (!e) {
       e = {
         file: f, units: new Set(), fromProject: false,
-        bytes: bytesOf.get(f), cost: costs.get(str(f)),
+        bytes: bytesOf.get(f),
       };
       headerMap.set(f, e);
     }
@@ -424,15 +419,7 @@ export function buildModel(view: View): Model {
         const R = view.include_reach;
         if (!R) return undefined;
         if (!index) {
-          const rows: BelowEntry[] = R.file.map((_, i) => ({
-            own: R.own_ns[i], total: R.below_ns[i], count: R.below_files[i],
-            units: R.units[i], unknownUnits: R.unknown_units[i], files: [],
-          }));
-          const B = R.below;
-          for (let i = 0; i < B.of.length; i++) rows[B.of[i]].files.push({ file: B.file[i], ns: B.ns[i], units: B.units[i] });
-          const O = B.omitted;
-          for (let i = 0; i < O.of.length; i++) rows[O.of[i]].omitted = { count: O.count[i], ns: O.ns[i] };
-          index = new Map(R.file.map((f, i) => [f, rows[i]]));
+          index = new Map(R.file.map((f, i) => [f, { own: R.own_ns[i], total: R.below_ns[i], count: R.below_files[i], units: R.units[i] }]));
         }
         return index.get(file);
       };

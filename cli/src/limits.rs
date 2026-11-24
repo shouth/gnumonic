@@ -57,11 +57,6 @@ pub const LISTS: &[List] = &[
         default: Limit::Count(200),
     },
     List {
-        name: "header-files",
-        what: "files below a header, by its includes",
-        default: Limit::Count(100),
-    },
-    List {
         name: "body-instances",
         what: "functions under a template or a name several have, by their bodies",
         default: Limit::Count(5),

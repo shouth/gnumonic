@@ -14,15 +14,7 @@
 
 use std::fmt::Write;
 
-use crate::include_cost::Measurement;
 use crate::summary::{SessionExit, Summary, UnitStats};
-
-pub struct Options {
-    /// Rows per section.
-    pub top: usize,
-    /// Results of `gnumonic headers`, shown next to the included headers.
-    pub include_costs: Vec<Measurement>,
-}
 
 /// The overview printed after a build.
 pub fn render_overview(summary: &Summary) -> String {
@@ -38,10 +30,10 @@ pub fn render_overview(summary: &Summary) -> String {
     out
 }
 
-/// Every section, `options.top` rows each.
-pub fn render_details(summary: &Summary, options: &Options) -> String {
+/// Every section, `top` rows each.
+pub fn render_details(summary: &Summary, top: usize) -> String {
     let mut out = String::new();
-    let top = options.top.max(1);
+    let top = top.max(1);
     build_section(&mut out, summary);
     if summary.build.compiler_runs == 0 {
         notes(&mut out, summary);
@@ -52,7 +44,7 @@ pub fn render_details(summary: &Summary, options: &Options) -> String {
     timevars_section(&mut out, summary, top);
     passes_section(&mut out, summary, top);
     groups_section(&mut out, summary, top);
-    headers_section(&mut out, summary, &options.include_costs, top);
+    headers_section(&mut out, summary, top);
     notes(&mut out, summary);
     out
 }
@@ -336,12 +328,11 @@ fn groups_section(out: &mut String, summary: &Summary, top: usize) {
     );
 }
 
-fn headers_section(out: &mut String, summary: &Summary, costs: &[Measurement], top: usize) {
+fn headers_section(out: &mut String, summary: &Summary, top: usize) {
     let _ = writeln!(
         out,
         "\nHeaders included by the project (preprocessing time, all units)"
     );
-    let cost = |path: &str| costs.iter().find(|m| m.header == path);
     let rows: Vec<Vec<String>> = summary
         .causes
         .includes
@@ -349,36 +340,25 @@ fn headers_section(out: &mut String, summary: &Summary, costs: &[Measurement], t
         .filter(|h| h.included_by_project)
         .take(top)
         .map(|h| {
-            let alone = match cost(&h.path) {
-                Some(Measurement {
-                    standalone_ns: Some(ns),
-                    ..
-                }) => duration(*ns),
-                Some(_) => "n/a".to_owned(),
-                None => String::new(),
-            };
             vec![
                 h.path.clone(),
                 h.units_including.to_string(),
                 duration(h.below_ns),
                 duration(h.own_ns),
-                alone,
                 h.bytes.map(bytes_short).unwrap_or_default(),
             ]
         })
         .collect();
     table(
         out,
-        &["header", "units", "below it", "itself", "alone*", "size"],
-        &[false, true, true, true, true, true],
+        &["header", "units", "below it", "itself", "size"],
+        &[false, true, true, true, true],
         &rows,
     );
     let _ = writeln!(
         out,
         "  below it: preprocessing the header and all it includes, also what was already read; headers\n  \
-         include the same files, so rows overlap, and it is not what leaving one out would save\n  \
-         * compile time of the header on its own, measured by `gnumonic headers`{}",
-        if costs.is_empty() { " (not run)" } else { "" }
+         include the same files, so rows overlap, and it is not what leaving one out would save"
     );
 }
 

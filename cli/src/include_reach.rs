@@ -13,12 +13,11 @@
 // the header out would save: other files can be above the same ones, so what is
 // below different headers overlaps.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
 use crate::invocation::Invocation;
-use crate::limits::Limit;
 
 /// String table index.
 pub type Sid = i64;
@@ -32,8 +31,6 @@ pub struct Reach {
     pub own_ns: Vec<u64>,
     /// The reads of each file: the file it was included from, and that time.
     reads: Vec<Vec<(usize, u64)>>,
-    /// Whether a directive in the file names a file that is not known.
-    pub unknown: Vec<bool>,
     /// For each file, the files below it and itself, as bits.
     below: Vec<Vec<u64>>,
 }
@@ -78,12 +75,10 @@ impl Reach {
                 reads[f].push((from, ns));
             }
         }
-        let mut unknown = vec![false; n];
         let mut includes: Vec<Vec<usize>> = vec![Vec::new(); n];
         for (from, to) in edges {
-            match to {
-                Some(to) => includes[from].push(to),
-                None => unknown[from] = true,
+            if let Some(to) = to {
+                includes[from].push(to);
             }
         }
         for list in &mut includes {
@@ -97,7 +92,6 @@ impl Reach {
                 .map(|r| r.iter().map(|&(_, ns)| ns).sum())
                 .collect(),
             reads,
-            unknown,
             below: below(&includes),
         })
     }
@@ -150,13 +144,11 @@ struct File {
     own_ns: u64,
     below_ns: u64,
     units: u32,
-    unknown_units: u32,
-    /// Below it: time and units.
-    below: HashMap<Sid, (u64, u32)>,
+    /// Files below it, in any unit.
+    below: HashSet<Sid>,
 }
 
-/// Rows per file, by path; what the limit leaves out of a file's list is a
-/// count and a total.
+/// Rows per file, by path.
 #[derive(Serialize, Default)]
 pub struct ReachColumns {
     file: Vec<Sid>,
@@ -168,9 +160,6 @@ pub struct ReachColumns {
     below_files: Vec<u32>,
     /// Units whose includes lead to it.
     units: Vec<u32>,
-    /// Of these, those where not all that is below it is known.
-    unknown_units: Vec<u32>,
-    below: BelowColumns,
     by_unit: ReachUnitColumns,
 }
 
@@ -183,23 +172,6 @@ struct ReachUnitColumns {
     below_ns: Vec<u64>,
 }
 
-#[derive(Serialize, Default)]
-struct BelowColumns {
-    /// Row of the file.
-    of: Vec<u32>,
-    file: Vec<Sid>,
-    ns: Vec<u64>,
-    units: Vec<u32>,
-    omitted: OmittedColumns,
-}
-
-#[derive(Serialize, Default)]
-struct OmittedColumns {
-    of: Vec<u32>,
-    count: Vec<u32>,
-    ns: Vec<u64>,
-}
-
 impl BuildReach {
     /// Adds a unit; `sid` interns a path, or gives None for what is no file.
     pub fn add(&mut self, unit: u32, r: &Reach, mut sid: impl FnMut(&str) -> Option<Sid>) {
@@ -209,20 +181,14 @@ impl BuildReach {
             let file = self.files.entry(*id).or_default();
             file.own_ns += r.own_ns[f];
             file.units += 1;
-            let mut unknown = false;
             let mut below_ns = 0;
             for b in r.below(f) {
-                unknown |= r.unknown[b];
-                let ns = r.below_ns(f, b);
-                below_ns += ns;
+                below_ns += r.below_ns(f, b);
                 if let Some(id) = ids[b].filter(|_| b != f) {
-                    let e = file.below.entry(id).or_default();
-                    e.0 += ns;
-                    e.1 += 1;
+                    file.below.insert(id);
                 }
             }
             file.below_ns += below_ns;
-            file.unknown_units += u32::from(unknown);
             self.units.unit.push(unit);
             self.units.file.push(*id);
             self.units.own_ns.push(r.own_ns[f]);
@@ -230,7 +196,7 @@ impl BuildReach {
         }
     }
 
-    pub fn columns(&self, limit: Limit) -> ReachColumns {
+    pub fn columns(&self) -> ReachColumns {
         let mut c = ReachColumns {
             by_unit: self.units.clone(),
             ..Default::default()
@@ -238,28 +204,11 @@ impl BuildReach {
         let mut files: Vec<_> = self.files.iter().collect();
         files.sort_by_key(|(id, _)| **id);
         for (id, f) in files {
-            let row = c.file.len() as u32;
             c.file.push(*id);
             c.own_ns.push(f.own_ns);
             c.below_ns.push(f.below_ns);
             c.below_files.push(f.below.len() as u32);
             c.units.push(f.units);
-            c.unknown_units.push(f.unknown_units);
-            let mut list: Vec<_> = f.below.iter().collect();
-            list.sort_by_key(|(id, (ns, _))| (std::cmp::Reverse(*ns), **id));
-            let (kept, left) = list.split_at(limit.keep(list.len()));
-            let b = &mut c.below;
-            for (id, (ns, units)) in kept {
-                b.of.push(row);
-                b.file.push(**id);
-                b.ns.push(*ns);
-                b.units.push(*units);
-            }
-            if !left.is_empty() {
-                b.omitted.of.push(row);
-                b.omitted.count.push(left.len() as u32);
-                b.omitted.ns.push(left.iter().map(|(_, (ns, _))| ns).sum());
-            }
         }
         c
     }
@@ -382,7 +331,6 @@ mod tests {
         assert_eq!(under(&r, "ostream").0, 45);
         // Everything, once.
         assert_eq!(under(&r, "a.cc").0, 46);
-        assert!(r.unknown.iter().all(|u| !u));
 
         // The other order reads them elsewhere, the same is below.
         let r = reach(
@@ -440,7 +388,5 @@ mod tests {
         assert_eq!(under(&r, "string").0, 12);
         // From memory, string was read once more (2); its longest read was 5.
         assert_eq!(under(&r, "memory").0, 10);
-        let memory = r.files.iter().position(|f| f == "memory").unwrap();
-        assert!(r.unknown[memory]);
     }
 }

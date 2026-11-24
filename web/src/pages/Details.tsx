@@ -234,13 +234,6 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
               <Fact value={dur(below - own)} label="included" title="Reading the files it includes; other headers may include them, too" />
               <Fact value={m.below(file)?.count ?? 0} label="files" title="Files its includes lead to, in any unit" />
               <Fact value={h.bytes != null ? size(h.bytes) : "unknown"} label="size" title="Size of the file" />
-              {h.cost && (
-                <Fact
-                  value={h.cost.standalone_ns != null ? dur(h.cost.standalone_ns) : "failed"}
-                  label="alone"
-                  title={"Compile time of the header on its own, measured by gnumonic headers" + (h.cost.error ? `: ${h.cost.error}` : "")}
-                />
-              )}
             </>
           }
         />
