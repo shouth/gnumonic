@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Renders the pages of a report without a browser, to see that none fails.
+// Renders the pages of a report without a browser, to see that none fails, and
+// checks that what the trees of time are made of adds up.
 // Usage: node scripts/render.mjs report.html
 
 import { readFileSync } from "node:fs";
@@ -10,6 +11,87 @@ import { gunzipSync } from "node:zlib";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { createServer } from "vite";
+
+/** Every tree: parts are no more than the whole, and where they should be all of it they are. */
+async function checkTrees(server, m, wrong) {
+  const F = await server.ssrLoadModule("/src/data/flame.ts");
+  const V = m.view;
+  const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+  const walk = (what, n) => {
+    if (n.value < 0) wrong(`${what}: ${n.label} is negative`);
+    const parts = sum(n.children.map((c) => c.value));
+    // A whole has what its parts do not say as a part, too ("not attributed"),
+    // but for headers, whose own time is in no row of its own.
+    if (n.children.length && (n.kind === "header" ? parts > n.value : parts !== n.value)) wrong(`${what}: the parts of ${n.label} are ${parts} of ${n.value}`);
+    n.children.forEach((c) => walk(what, c));
+  };
+  const total = (what, n, value) => {
+    if (n.value !== value) wrong(`${what}: ${n.value} instead of ${value}`);
+  };
+  const units = [...m.units];
+  for (const u of units) {
+    const t = F.unitTree(m, u);
+    total(`unit ${u}`, t, m.wall(u));
+    walk(`unit ${u}`, t);
+    for (const phase of t.children)
+      if (phase.ref !== "backend") total(`unit ${u} ${phase.label}`, phase, m.phase(phase.ref, u));
+  }
+  // What the rest of a phase cannot make up for: the parts that were measured.
+  const measured = (what, tree, unit) => {
+    const front = tree.children.find((c) => c.ref === "frontend");
+    if (!front) return;
+    const bodies = sum(m.bodiesOf(unit).map((b) => b.ns));
+    const I = V.includes;
+    let read = 0;
+    for (let i = 0; i < I.unit.length; i++) if (I.parent[i] < 0 && (unit === null || I.unit[i] === unit)) read += I.preprocess_ns[i];
+    const part = (kind) => sum(front.children.filter((c) => c.kind === kind).map((c) => c.value));
+    const pre = front.children.find((c) => c.label === "preprocessing");
+    if (pre) total(`${what} preprocessing`, pre, read);
+    if (part("part") - (pre?.value ?? 0) !== bodies) wrong(`${what}: bodies are ${part("part") - (pre?.value ?? 0)} instead of ${bodies}`);
+  };
+  for (const u of units) measured(`unit ${u}`, F.unitTree(m, u), u);
+  const all = F.buildTree(m);
+  measured("all units", all, null);
+  total("all units", all, V.build.compiler_wall_ns);
+  walk("all units", all);
+  for (const phase of all.children) {
+    if (phase.ref === "backend") continue;
+    const ns = sum(units.map((u) => m.phase(phase.ref, u)));
+    total(`all units ${phase.label}`, phase, ns);
+  }
+  for (const g of m.groups.slice(0, 300)) {
+    const t = F.groupTree(m, g);
+    total(`group ${m.str(g.group)}`, t, g.total + (g.bodies?.ns ?? 0));
+    walk(`group ${m.str(g.group)}`, t);
+  }
+  for (const g of m.groups.filter((x) => x.total === 0).slice(0, 100)) walk(`group ${m.str(g.group)}`, F.groupTree(m, g));
+  for (const f of m.fns.slice(0, 300)) {
+    const t = F.functionTree(m, f);
+    total(`function ${m.str(f.name)}`, t, f.total + Math.max(f.bodies?.ns ?? 0, f.body));
+    walk(`function ${m.str(f.name)}`, t);
+  }
+  for (const n of m.passSelf(null).keys()) {
+    const t = F.passSubtree(m, null, n);
+    if (t) {
+      walk(`pass ${n}`, t);
+      total(`pass ${n}`, t, sum([...m.passByUnit(n).values()]));
+    }
+  }
+  for (const file of [...m.headerMap.keys()].slice(0, 100)) {
+    const t = F.fileTree(m, file);
+    if (t) walk(`file ${m.str(file)}`, t);
+  }
+}
+
+/** URLs with numbers that cannot be rows lead to the lists. */
+async function checkRoutes(server, wrong) {
+  const { parse } = await server.ssrLoadModule("/src/route.ts");
+  for (const [hash, page] of [
+    ["#/units/3", "unit"], ["#/units/-1", "units"], ["#/units/1.5", "units"], ["#/functions/1/2", "function"], ["#/functions/x", "functions"],
+    ["#/passes/3/units/2", "pass"], ["#/passes/-1/units/0", "passes"], ["#/passes/3/units/-1", "passes"], ["#/passes/3/units/x", "passes"], ["#/nowhere", "overview"],
+  ])
+    if (parse(hash).page !== page) wrong(`${hash} leads to ${parse(hash).page} instead of ${page}`);
+}
 
 const html = readFileSync(process.argv[2], "utf8");
 const data = html.match(/<script id="gnumonic-data"[^>]*>([^<]*)<\/script>/)[1];
@@ -51,8 +133,16 @@ try {
     render(`#/passes/${n}/units/0`);
   }
   for (const page of ["units", "functions", "headers", "passes"]) render(`#/${page}/999999999`, false);
+  await checkTrees(server, m, (what) => {
+    failures++;
+    console.log("WRONG", what);
+  });
+  await checkRoutes(server, (what) => {
+    failures++;
+    console.log("WRONG", what);
+  });
 } finally {
   await server.close();
 }
-console.log(failures ? `${failures} of ${pages} pages failed` : `${pages} pages rendered`);
+console.log(failures ? `${failures} problem(s) in ${pages} pages and the trees` : `${pages} pages rendered, trees add up`);
 process.exit(failures ? 1 : 0);
