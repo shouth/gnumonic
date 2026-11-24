@@ -4,19 +4,20 @@
 // tests can use the same code as the CLI.
 
 pub mod body_tree;
-pub mod causes;
 pub mod compiler;
 pub mod dirs;
 pub mod doctor;
 pub mod embedded;
 pub mod export;
 pub mod functions;
+pub mod headers;
 pub mod html;
 pub mod include_graph;
 pub mod include_reach;
 pub mod invocation;
 pub mod limits;
 pub mod pass_tree;
+pub mod paths;
 pub mod plugin_cache;
 pub mod report;
 pub mod run;

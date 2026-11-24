@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::invocation::Invocation;
-use crate::summary::normalize;
+use crate::paths::normalize;
 
 /// An #include directive of a unit.
 #[derive(Debug, Clone, PartialEq, Eq)]

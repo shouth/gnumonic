@@ -24,8 +24,7 @@ translation units (with their share of the build's wall time, accounting for
 parallel compiles) and what functions that several units process take.
 `gnumonic report` shows every section: compile time by phase, GCC's timevars
 where available, optimization passes, functions, templates and included headers
-(`--brief` for the overview, `--json` for the complete machine-readable
-summary).
+(`--brief` for the overview).
 `gnumonic export --out DIR` writes the data as CSV tables (units, functions,
 the time of each pass on each function, includes and every #include directive,
 passes, garbage collections, gnumonic's own time, timevars) for DuckDB, pandas or SQLite.

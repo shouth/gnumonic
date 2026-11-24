@@ -122,12 +122,7 @@ fn build_section(out: &mut String, summary: &Summary) {
             percent(other, b.compiler_wall_ns)
         ),
     ]);
-    let in_several: u64 = summary
-        .functions
-        .groups
-        .iter()
-        .map(|g| g.in_several_ns)
-        .sum();
+    let in_several: u64 = summary.groups.iter().map(|g| g.in_several_ns).sum();
     rows.push(vec![
         "in several units".into(),
         format!(
@@ -283,7 +278,6 @@ fn groups_section(out: &mut String, summary: &Summary, top: usize) {
         "\nFunctions and templates (front end and optimization, all units)"
     );
     let rows: Vec<Vec<String>> = summary
-        .functions
         .groups
         .iter()
         .take(top)
@@ -334,8 +328,7 @@ fn headers_section(out: &mut String, summary: &Summary, top: usize) {
         "\nHeaders included by the project (preprocessing time, all units)"
     );
     let rows: Vec<Vec<String>> = summary
-        .causes
-        .includes
+        .headers
         .iter()
         .filter(|h| h.included_by_project)
         .take(top)

@@ -88,14 +88,11 @@ enum Cmd {
         /// Rows per section.
         #[arg(long, default_value_t = 10)]
         top: usize,
-        /// Print the machine-readable summary (JSON) instead.
-        #[arg(long)]
-        json: bool,
         /// Print only the overview shown after a build.
-        #[arg(long, conflicts_with = "json")]
+        #[arg(long)]
         brief: bool,
         /// Write an HTML report (default path: <session>/report.html).
-        #[arg(long, value_name = "FILE", num_args = 0..=1, conflicts_with_all = ["json", "brief"])]
+        #[arg(long, value_name = "FILE", num_args = 0..=1, conflicts_with = "brief")]
         html: Option<Option<PathBuf>>,
         /// How much of the session the HTML report embeds (see --help).
         #[arg(long, value_name = "[LIST=]N|all", requires = "html", long_help = gnumonic::limits::help())]
@@ -122,11 +119,10 @@ fn main() -> ExitCode {
         Some(Cmd::Report {
             session,
             top,
-            json,
             brief,
             html,
             limit,
-        }) => report_command(session, top, json, brief, html, &limit),
+        }) => report_command(session, top, brief, html, &limit),
         None if cli.build.is_empty() => {
             use clap::CommandFactory;
             Cli::command().print_help().ok();
@@ -155,7 +151,6 @@ fn main() -> ExitCode {
 fn report_command(
     session: Option<PathBuf>,
     top: usize,
-    json: bool,
     brief: bool,
     html: Option<Option<PathBuf>>,
     limit: &[String],
@@ -176,8 +171,6 @@ fn report_command(
             page.len() as f64 / 1e6
         );
         println!("{}", path.display());
-    } else if json {
-        println!("{}", serde_json::to_string_pretty(&summary)?);
     } else if brief {
         print!("{}", report::render_overview(&summary));
     } else {

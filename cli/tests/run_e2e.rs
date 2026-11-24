@@ -319,26 +319,19 @@ fn check_capture(cxx: &Path) {
         );
     }
 
-    // The report follows the build on stderr, and summary.json is written.
+    // The report follows the build on stderr.
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("Slowest units"), "{stderr}");
     assert!(stderr.contains("b.cc"), "{stderr}");
     // The records are packed into the session store.
     assert!(dir.join("session/data.json.gz").is_file());
     assert!(!dir.join("session/inv").exists());
-    let json = run(gnumonic(&dir.join("cache"))
-        .current_dir(dir)
-        .args(["report", "--json", "session"]));
-    let summary: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
-    assert_eq!(summary["build"]["compiler_runs"], 3);
-    let share: u64 = summary["units"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|u| u["attributed_ns"].as_u64().unwrap())
-        .sum();
+    let (info, loaded, unreadable) = gnumonic::summary::load(&dir.join("session")).unwrap();
+    let summary = gnumonic::summary::summarize(&info, &loaded, unreadable);
+    assert_eq!(summary.build.compiler_runs, 3);
     // Shares are rounded per unit.
-    let busy = summary["build"]["compiler_busy_ns"].as_u64().unwrap();
+    let share: u64 = summary.units.iter().map(|u| u.attributed_ns).sum();
+    let busy = summary.build.compiler_busy_ns;
     assert!(share.abs_diff(busy) <= 3, "shares {share} vs busy {busy}");
 
     let report = run(gnumonic(&dir.join("cache"))
@@ -350,7 +343,7 @@ fn check_capture(cxx: &Path) {
     assert!(text.contains("frontend"), "{text}");
 
     if gnumonic::html::has_page() {
-        check_html(dir, &json.stdout);
+        check_html(dir, &serde_json::to_vec(&summary).unwrap());
     } else {
         let required = env::var("GNUMONIC_TEST_REQUIRE").is_ok_and(|v| v == "1");
         assert!(!required, "the HTML report's page is not built");

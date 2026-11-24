@@ -9,13 +9,12 @@
 // so that its numbers are defined exactly as in the text reports.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::Path;
 
 use serde::Serialize;
 
 use crate::body_tree::{Bodies, BodyLimits, BodyTrees};
-use crate::causes::display_path;
 use crate::functions::{group_key, identity, strip_clone_suffix};
+use crate::headers::included_by_project;
 use crate::include_graph::{ProjectGraph, ProjectGraphColumns};
 use crate::include_reach::{BuildReach, Reach, ReachColumns};
 use crate::invocation::{BodyKind, Invocation, Phase};
@@ -23,6 +22,7 @@ use crate::limits::{Limit, Limits};
 use crate::pass_tree::{
     ByKey, FunctionPasses, PassFunctions, PassTree, UnitPasses, add_times, push_all,
 };
+use crate::paths::{display_path, is_pseudo_file};
 use crate::summary::{BuildStats, SessionExit, SessionInfo, Summary, UnmeasuredCompiler};
 
 pub const VIEW_SCHEMA: &str = "gnumonic.view/1";
@@ -307,7 +307,6 @@ pub fn build<'a>(
     let mut place_keys: HashMap<Place, HashSet<Sid>> = HashMap::new();
     // The front end's time in each unit, of the groups that no unit optimizes.
     let never_optimized: HashSet<&str> = summary
-        .functions
         .groups
         .iter()
         .filter(|g| g.passes_ns == 0)
@@ -422,16 +421,11 @@ pub fn build<'a>(
 
         if let Some(inc) = &r.includes {
             let paths: Vec<String> = inc.files.iter().map(|f| display(&f.path)).collect();
-            let in_project: Vec<bool> = paths.iter().map(|p| !Path::new(p).is_absolute()).collect();
-            for &(file, parent, ns) in &inc.nodes {
+            for (n, &(file, parent, ns)) in inc.nodes.iter().enumerate() {
                 let Some(path) = paths.get(file) else {
                     continue;
                 };
-                let from_project = parent < 0
-                    || inc
-                        .nodes
-                        .get(parent as usize)
-                        .is_some_and(|p| in_project.get(p.0).copied().unwrap_or(false));
+                let from_project = included_by_project(inc, &paths, n);
                 let sid = strings.id(path);
                 if let Some(b) = inc.files[file].bytes {
                     header_bytes.insert(sid, b);
@@ -449,7 +443,8 @@ pub fn build<'a>(
         if let Some(reach) = &reach {
             let main = r.unit.main_input.as_deref().map(display);
             build_reach.add(unit, reach, |path| {
-                let pseudo = path.rsplit('/').next().is_some_and(|n| n.starts_with('<'));
+                // A path as shown has the directory before the name of a pseudo file.
+                let pseudo = path.rsplit('/').next().is_some_and(is_pseudo_file);
                 (!pseudo && main.as_deref() != Some(path)).then(|| strings.id(path))
             });
         }
@@ -476,7 +471,7 @@ pub fn build<'a>(
     });
 
     let mut group_bodies = GroupBodyColumns::default();
-    for g in &summary.functions.groups {
+    for g in &summary.groups {
         let row = group_bodies.group.len() as u32;
         group_bodies.group.push(strings.id(&g.name));
         group_bodies.is_template.push(g.is_template);

@@ -10,11 +10,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::causes::{self, Causes};
-use crate::functions::{self, Functions};
+use crate::functions::{self, GroupTotal};
+use crate::headers::{self, HeaderTotal};
 use crate::invocation::{Invocation, Phase};
-
-pub const SUMMARY_SCHEMA: &str = "gnumonic.summary/1";
+use crate::paths::{display_path, normalize};
 
 /// What the CLI records about the build itself (session.json).
 #[derive(Debug, Clone, Deserialize)]
@@ -53,7 +52,6 @@ pub struct SessionHost {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Summary {
-    pub schema: &'static str,
     pub command: Vec<String>,
     /// Paths below this directory are shown relative to it: the deepest
     /// directory containing every unit's source (or the build's directory).
@@ -67,10 +65,9 @@ pub struct Summary {
     /// overlap (e.g. name lookup happens during template instantiation).
     pub timevars: Vec<TimevarTotal>,
     pub timevar_units: usize,
-    /// Every function, template and defining file by optimization time.
-    pub functions: Functions,
-    /// Experimental: headers and templates shared across units.
-    pub causes: Causes,
+    /// Functions and templates, by the front end's and optimization time.
+    pub groups: Vec<GroupTotal>,
+    pub headers: Vec<HeaderTotal>,
     pub unmeasured_compilers: Vec<UnmeasuredCompiler>,
     /// ccache appears to be in use: units served from its cache were not
     /// compiled and are missing.
@@ -197,15 +194,7 @@ pub fn summarize(
         .unwrap_or(session.start_ns);
 
     let sweep = sweep(records);
-    let share_factor: Vec<f64> = records
-        .iter()
-        .enumerate()
-        .map(|(i, r)| match r.time.wall_ns() {
-            0 => 0.0,
-            wall => sweep.attributed[i] as f64 / wall as f64,
-        })
-        .collect();
-    let causes = causes::analyze(records, cwd);
+    let headers = headers::analyze(records, cwd);
 
     let mut units: Vec<UnitStats> = records
         .iter()
@@ -308,7 +297,7 @@ pub fn summarize(
     let mut timevars: Vec<TimevarTotal> = timevars.into_values().collect();
     timevars.sort_by(|a, b| b.wall_ns.cmp(&a.wall_ns).then(a.name.cmp(&b.name)));
 
-    let functions = functions::analyze(records, cwd, &share_factor);
+    let groups = functions::analyze(records, cwd);
 
     let compiler_wall_ns: u64 = records.iter().map(|r| r.time.wall_ns()).sum();
     let build = BuildStats {
@@ -335,7 +324,6 @@ pub fn summarize(
     };
 
     Summary {
-        schema: SUMMARY_SCHEMA,
         command: session.command.clone(),
         project_root: root.clone(),
         exit: session.exit.clone(),
@@ -345,8 +333,8 @@ pub fn summarize(
         passes,
         timevars,
         timevar_units,
-        functions,
-        causes,
+        groups,
+        headers,
         unmeasured_compilers: session.unmeasured_compilers.clone(),
         ccache: session.ccache,
         unreadable_records: unreadable,
@@ -457,7 +445,7 @@ pub fn compile_options(r: &Invocation, root: &Path) -> Vec<String> {
         "-iwithprefixbefore",
         "-isysroot",
     ];
-    let path = |p: &str| crate::causes::display_path(&r.process.cwd, p, root);
+    let path = |p: &str| display_path(&r.process.cwd, p, root);
     let mut out = Vec::new();
     let mut args = r.process.argv.iter().skip(1);
     while let Some(a) = args.next() {
@@ -523,28 +511,7 @@ fn source_name(r: &Invocation, build_cwd: &Path) -> String {
             r.process.pid
         );
     };
-    let path = Path::new(&r.process.cwd).join(input);
-    let normalized = normalize(&path);
-    normalized
-        .strip_prefix(normalize(build_cwd))
-        .map(|p| p.display().to_string())
-        .unwrap_or_else(|_| normalized.display().to_string())
-}
-
-/// Lexically resolve "." and ".." (the files may no longer exist).
-pub(crate) fn normalize(path: &Path) -> PathBuf {
-    use std::path::Component;
-    let mut out = PathBuf::new();
-    for c in path.components() {
-        match c {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
+    display_path(&r.process.cwd, input, build_cwd)
 }
 
 struct Sweep {
