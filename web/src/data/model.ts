@@ -24,6 +24,8 @@ export interface FnEntry {
   body: number;
   /** The same over all units, and in how many; undefined when not known. */
   bodies: { ns: number; units: number } | undefined;
+  /** Declared inline, also by being defined in a class or constexpr; undefined when not recorded. */
+  inline: boolean | undefined;
 }
 
 export interface GroupEntry {
@@ -248,6 +250,7 @@ export function buildModel(view: View): Model {
   // Functions, by key and by group.
   const GB = view.group_bodies;
   const groupBodies = new Map(GB?.group.map((g, i) => [g, { ns: GB.ns[i], count: GB.bodies[i] }]));
+  const inline = view.inline_functions && new Set(view.inline_functions);
   const FB = view.function_bodies;
   const fnBodies = new Map(FB?.key.map((k, i) => [k, { ns: FB.ns[i], units: FB.units[i] }]));
   const F = view.functions;
@@ -260,7 +263,7 @@ export function buildModel(view: View): Model {
       f = {
         key: k, name: F.name[i], group: F.group[i], isTemplate: F.is_template[i],
         file: F.file[i], line: F.line[i], total: 0, units: new Map(), body: 0,
-        bodies: fnBodies.get(k),
+        bodies: fnBodies.get(k), inline: inline?.has(k),
       };
       fnMap.set(k, f);
     }

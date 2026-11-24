@@ -32,6 +32,8 @@ export interface View {
   /** The front end's time in the bodies of a function's or template's instances (not its definition) over all units, also those not optimized. */
   group_bodies?: { group: Sid[]; ns: number[]; bodies: number[] };
   /** The front end's time in the bodies of optimized functions, over all units; functions that cannot be told apart are not here. Absent in older reports. */
+  /** Keys of optimized functions declared inline, also by being defined in a class or constexpr; absent in older reports. */
+  inline_functions?: Sid[];
   function_bodies?: { key: Sid[]; ns: number[]; units: number[] };
   /** The limits the report was made with, by list (null: all). */
   limits?: [string, number | null][];

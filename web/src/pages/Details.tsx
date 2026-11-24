@@ -85,6 +85,19 @@ export function UnitPage({ m, u }: { m: Model; u: number }) {
   );
 }
 
+/** Whether functions are declared inline, in the line under a title. */
+function Inline({ m, keys }: { m: Model; keys: number[] }) {
+  const of = keys.map((k) => m.fnMap.get(k)!).filter((f) => f.inline !== undefined);
+  if (of.length === 0) return null;
+  const n = of.filter((f) => f.inline).length;
+  return (
+    <span title="Declared inline, also by being defined in a class or constexpr">
+      {" · "}
+      {n === of.length ? "inline" : n === 0 ? "not inline" : `${n} inline`}
+    </span>
+  );
+}
+
 function DefinedIn({ m, file, line }: { m: Model; file: number; line?: number }) {
   const path = m.str(file);
   if (!path) return <span className="muted">unknown</span>;
@@ -104,6 +117,7 @@ export function GroupPage({ m, g }: { m: Model; g: number }) {
         <>
         <DefinedIn m={m} file={grp.file} line={single?.line} />
         {grp.isTemplate && <> · {grp.keys.length} instance{grp.keys.length === 1 ? "" : "s"}</>}
+        <Inline m={m} keys={grp.keys} />
         </>
       } />
       {tree && (
@@ -162,6 +176,7 @@ export function FunctionPage({ m, g, k }: { m: Model; g: number; k: number }) {
             <a className="mono" href={href.group(grp.group)}>{abbreviate(m.str(grp.group), 60)}</a>
           </>
         )}
+        <Inline m={m} keys={[k]} />
         </>
       } />
       {tree && <TimeOf key={k} m={m} root={tree} facts={<Share m={m} total={f.total} inSeveral={0} units={f.units} several={false} main={mainPasses(tree)} />} />}

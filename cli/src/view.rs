@@ -8,7 +8,7 @@
 // The page itself only groups and sums rows by these keys, sorts and filters,
 // so that its numbers are defined exactly as in the text reports.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use serde::Serialize;
@@ -54,6 +54,9 @@ pub struct View<'a> {
     /// Of the functions and templates with optimization time.
     group_bodies: GroupBodyColumns,
     function_bodies: FunctionBodyColumns,
+    /// Keys of optimized functions declared inline, also by being defined in
+    /// a class or constexpr.
+    inline_functions: Vec<Sid>,
     /// The limits the report was made with, by list (null: all).
     limits: Vec<(&'static str, Limit)>,
     passes: PassColumns,
@@ -282,6 +285,7 @@ pub fn build<'a>(
     // By name, file and line: time and units of the bodies, and the keys of
     // the functions optimized.
     type Place = (String, Option<String>, i64);
+    let mut inline_functions: BTreeSet<Sid> = BTreeSet::new();
     let mut place_bodies: HashMap<Place, (u64, HashSet<u32>)> = HashMap::new();
     let mut place_keys: HashMap<Place, HashSet<Sid>> = HashMap::new();
     let mut group_totals: HashMap<String, (u64, u32)> = HashMap::new();
@@ -322,6 +326,9 @@ pub fn build<'a>(
             functions.line.push(f.line);
             functions.passes_ns.push(f.passes_ns);
             functions.body_ns.push(f.body.map_or(0, |b| b.self_ns));
+            if f.declared_inline {
+                inline_functions.insert(key);
+            }
             let name = crate::functions::strip_clone_suffix(f.name).to_owned();
             place_keys
                 .entry((name, file.clone(), f.line))
@@ -494,6 +501,7 @@ pub fn build<'a>(
         body_tree: (!build_bodies.is_empty()).then_some(body_tree),
         group_bodies,
         function_bodies,
+        inline_functions: inline_functions.into_iter().collect(),
         limits: limits.resolved(),
         passes,
         includes,
