@@ -147,10 +147,6 @@ export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props
     if (light.other?.has(e.id)) return "im-edge other";
     return "im-edge dim";
   };
-  const edgeWidth = (e: MapEdge) => {
-    const n = light ? (light.edges.get(e.id) ?? light.other?.get(e.id))?.size ?? 0 : e.units.size;
-    return single ? 1.4 : 0.8 + (3.2 * n) / m.nUnits;
-  };
   const drawn = light ? [...layout.edges].sort((a, b) => Number(light.edges.has(a.id)) - Number(light.edges.has(b.id))) : layout.edges;
   const reached = (list: MapNode[], h: Highlight | null) => (h ? list.filter((n) => h.nodes.has(n.file)) : list);
 
@@ -183,7 +179,7 @@ export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props
           })}
           <g transform={`translate(0 ${HEAD})`}>
             {drawn.map((e) => (
-              <path key={e.id} className={edgeClass(e) + (e.read.size === 0 ? " skipped" : "")} d={path(e)} strokeWidth={edgeWidth(e)} />
+              <path key={e.id} className={edgeClass(e) + (e.read.size === 0 ? " skipped" : "")} d={path(e)} />
             ))}
             {/* Wider, invisible lines to point at. */}
             {drawn
@@ -286,11 +282,17 @@ function Legend({ single }: { single: boolean }) {
       <span title={"Filled by the time reading it and all it includes" + (single ? "" : ", in all units")}>
         <i className="im-swatch external" /> header from outside
       </span>
-      <span title={single ? "An include that read the file" : "An include; wider, in more units"}>
-        <i className="im-sample" /> include
+      <span title={single ? "The include read the file" : "The include read the file in some unit"}>
+        <i className="im-sample" /> read
       </span>
-      <span title={single ? "The file was already read" : "In no unit did it read the file: it was already read"}>
+      <span title={single ? "The file was already read" : "In no unit did the include read the file: it was already read"}>
         <i className="im-sample skipped" /> already read
+      </span>
+      <span title="With a file or an include selected: the paths through it">
+        <i className="im-dot" /> selected path
+      </span>
+      <span title="With an include selected: the other paths to the file it names, in the units that have it">
+        <i className="im-dot other" /> other path
       </span>
     </div>
   );
