@@ -21,6 +21,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::compiler::{self, GccInstall};
+use crate::dirs;
 use crate::embedded;
 use crate::plugin_cache::{self, BuildOptions};
 use crate::{report, store, summary};
@@ -144,7 +145,7 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
     }
 
     let session_dir = create_session_dir(&cwd, args.out.as_deref())?;
-    let preload = extract_preload()?;
+    let preload = dirs::Preload::new(&extract_preload()?)?;
     let plugin_map = plugin_map(&measured)?;
 
     let timevars = match args.timevars {
@@ -182,7 +183,7 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
 
     let mut cmd = Command::new(program);
     cmd.args(&args.command[1..])
-        .env("LD_PRELOAD", ld_preload_value(&preload))
+        .env("LD_PRELOAD", ld_preload_value(&preload.path))
         .env("GNUMONIC_SESSION", &session_dir)
         .env("GNUMONIC_PLUGIN_MAP", &plugin_map)
         .env("ASAN_OPTIONS", asan_options(env::var_os("ASAN_OPTIONS")));
@@ -192,7 +193,10 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
         TimevarsMode::Off => cmd.env("GNUMONIC_PLUGIN_ARGS", "timevars=0"),
     };
 
-    let status = match spawn_and_wait(&mut cmd) {
+    let waited = spawn_and_wait(&mut cmd);
+    // What follows ends the process without running destructors.
+    drop(preload);
+    let status = match waited {
         Ok(status) => status,
         Err(err) => {
             // Exit like a shell that cannot run the command.
@@ -404,15 +408,7 @@ fn create_session_dir(cwd: &Path, out: Option<&Path>) -> Result<PathBuf> {
     let dir = match out {
         Some(dir) => cwd.join(dir),
         None => {
-            let root = cwd.join(".gnumonic");
-            fs::create_dir_all(&root)
-                .with_context(|| format!("cannot create {}", root.display()))?;
-            // Keep sessions out of version control without touching the
-            // project's own ignore files.
-            let ignore = root.join(".gitignore");
-            if !ignore.exists() {
-                fs::write(&ignore, "*\n").ok();
-            }
+            let root = dirs::create_root(cwd)?;
             root.join(format!("{}-{}", local_timestamp(), std::process::id()))
         }
     };
@@ -439,7 +435,7 @@ fn write_session(dir: &Path, session: &Session) -> Result<()> {
 fn extract_preload() -> Result<PathBuf> {
     let digest = Sha256::digest(embedded::PRELOAD_SO);
     let hex: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
-    let dir = plugin_cache::cache_root()?.join("preload").join(hex);
+    let dir = dirs::create_cache_root()?.join("preload").join(hex);
     let path = dir.join("libgnumonic-preload.so");
     if fs::read(&path).is_ok_and(|data| data == embedded::PRELOAD_SO) {
         return Ok(path);

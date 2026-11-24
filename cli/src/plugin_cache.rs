@@ -6,7 +6,6 @@
 // compiled against, so each installation gets its own build, identified by a
 // key derived from the installation and the embedded plugin source.
 
-use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -16,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::compiler::GccInstall;
+use crate::dirs;
 use crate::embedded;
 
 /// File name of the built plugin. It must not contain '-': GCC splits
@@ -48,20 +48,8 @@ impl CachedPlugin {
     }
 }
 
-/// `$GNUMONIC_CACHE_DIR`, else `$XDG_CACHE_HOME/gnumonic`, else `~/.cache/gnumonic`.
-pub fn cache_root() -> Result<PathBuf> {
-    if let Some(dir) = env::var_os("GNUMONIC_CACHE_DIR") {
-        return Ok(PathBuf::from(dir));
-    }
-    if let Some(dir) = env::var_os("XDG_CACHE_HOME").filter(|d| !d.is_empty()) {
-        return Ok(PathBuf::from(dir).join("gnumonic"));
-    }
-    let home = env::var_os("HOME").context("cannot locate cache directory: HOME is not set")?;
-    Ok(PathBuf::from(home).join(".cache/gnumonic"))
-}
-
 fn plugins_dir() -> Result<PathBuf> {
-    Ok(cache_root()?.join("plugins"))
+    Ok(dirs::cache_root()?.join("plugins"))
 }
 
 /// Cache key: changes whenever the installation or the plugin source changes.
@@ -158,6 +146,7 @@ pub fn build(install: &GccInstall, options: &BuildOptions) -> Result<CachedPlugi
     } else {
         cxx
     };
+    dirs::create_cache_root()?;
     fs::create_dir_all(&root).with_context(|| format!("cannot create {}", root.display()))?;
     let work = TempDir::new(&root)?;
 

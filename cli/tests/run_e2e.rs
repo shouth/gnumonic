@@ -653,6 +653,52 @@ fn check_ccache(cxx: &Path) {
     assert_eq!(records(&dir.join("plain-hit")).len(), 0, "another key");
 }
 
+/// Everything is written to .gnumonic in the directory it is run in, whatever
+/// the path of that is, and nothing remains elsewhere.
+fn check_one_place(cxx: &Path) {
+    let tmp = tempfile::tempdir().unwrap();
+    for name in ["plain", "a  b", "a:b $c"] {
+        let dir = tmp.path().join(name);
+        let home = tmp.path().join("home");
+        let runtime = tmp.path().join("runtime");
+        for d in [&dir, &home, &runtime] {
+            fs::create_dir_all(d).unwrap();
+        }
+        fs::write(dir.join("a.cc"), "int f(int x) { return x + 1; }\n").unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_gnumonic"));
+        cmd.env_remove("GNUMONIC_CACHE_DIR")
+            .env_remove("XDG_CACHE_HOME")
+            .env("HOME", &home)
+            .env("XDG_RUNTIME_DIR", &runtime)
+            .current_dir(&dir)
+            .args(["--compiler"])
+            .arg(cxx)
+            .arg(cxx)
+            .args(["-c", "a.cc", "-o", "a.o"]);
+        let out = run(&mut cmd);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{name}: {stderr}");
+        assert!(!stderr.contains("ld.so"), "{name}: {stderr}");
+
+        let root = dir.join(".gnumonic");
+        let session = gnumonic::summary::latest_session(&dir).unwrap();
+        assert_eq!(session.parent(), Some(root.as_path()), "{name}");
+        assert_eq!(records(&session).len(), 1, "{name}: {stderr}");
+        assert_eq!(fs::read_to_string(root.join(".gitignore")).unwrap(), "*\n");
+        for kind in ["plugins", "preload"] {
+            let count = fs::read_dir(root.join("cache").join(kind)).unwrap().count();
+            assert!(count > 0, "{name}: {kind}");
+        }
+        for d in [&home, &runtime] {
+            let left: Vec<_> = fs::read_dir(d)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .collect();
+            assert!(left.is_empty(), "{name}: {left:?}");
+        }
+    }
+}
+
 #[test]
 fn captures_compiler_runs() {
     let require = env::var("GNUMONIC_TEST_REQUIRE").is_ok_and(|v| v == "1");
@@ -667,6 +713,7 @@ fn captures_compiler_runs() {
         check_recorded_options(&cxx);
         check_asan_program(&cxx);
         check_ccache(&cxx);
+        check_one_place(&cxx);
         tested += 1;
     }
     assert!(tested > 0 || !require, "no compiler tested");

@@ -15,6 +15,10 @@ packed into `data.json.gz` (strings shared across units; for 50 C++ units that
 use templates heavily, around 20 MB). The build itself runs unchanged: same
 output, environment, signals and exit status.
 
+Everything gnumonic writes is in `.gnumonic` in the directory it is run in: the
+sessions, and the plugins and the preload library in `cache`. Set
+`GNUMONIC_CACHE_DIR` to keep those elsewhere, to share them between directories.
+
 After the build, an overview on stderr shows the build as a whole, the slowest
 translation units (with their share of the build's wall time, accounting for
 parallel compiles) and what functions that several units process take.
@@ -59,7 +63,8 @@ Options:
 
 Requirements: Linux with glibc, GCC 11 or later with its plugin headers (e.g.
 `gcc-13-plugin-dev` on Debian/Ubuntu). The plugin is built for each GCC on
-first use (`gnumonic setup` does it ahead of time).
+first use in a directory, which takes a few seconds (`gnumonic setup` does it
+ahead of time).
 
 ## Limitations
 
@@ -83,6 +88,9 @@ gnumonic injects its plugin through `LD_PRELOAD` into the GCC driver, so:
   Where GCC lists the plugins it loaded, gnumonic's is listed: in the comments of
   `-fverbose-asm` and in SARIF diagnostics (where newer GCCs also list the
   plugin's options).
+- Where the path of the preload library has a space, a colon or a dollar sign,
+  which `LD_PRELOAD` cannot hold, the build gets it through a link in a temporary
+  directory (`$XDG_RUNTIME_DIR` or `/tmp`), which is removed when it ends.
 - A compilation that `-Wfatal-errors` stops leaves no record.
 - AddressSanitizer refuses to run when another library is preloaded first, so
   gnumonic adds `verify_asan_link_order=0` to `ASAN_OPTIONS` (other options are

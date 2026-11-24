@@ -608,7 +608,7 @@ fn is_record(path: &Path) -> bool {
 
 /// The most recent session in `<dir>/.gnumonic`.
 pub fn latest_session(dir: &Path) -> Result<PathBuf> {
-    let root = dir.join(".gnumonic");
+    let root = dir.join(crate::dirs::ROOT);
     let mut sessions: Vec<(std::time::SystemTime, PathBuf)> = fs::read_dir(&root)
         .with_context(|| format!("no sessions in {}", root.display()))?
         .filter_map(|e| e.ok())

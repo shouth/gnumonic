@@ -6,6 +6,7 @@
 pub mod body_tree;
 pub mod causes;
 pub mod compiler;
+pub mod dirs;
 pub mod doctor;
 pub mod embedded;
 pub mod export;
