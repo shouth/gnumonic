@@ -3,33 +3,24 @@
 // A flame chart: each block is a piece of measured time, under the block it
 // is part of; width is time. Clicking a block selects it.
 
-import { useEffect, useRef, useState } from "react";
 import type { FlameNode } from "../data/flame";
-import { dur, pct } from "../format";
+import { dur, pct, plural } from "../format";
+import { Tooltip, usePointer, useWidth } from "./hooks";
 
 interface Props {
   root: FlameNode;
   selected: FlameNode;
   onSelect: (n: FlameNode) => void;
-  hovered?: FlameNode | null;
-  onHover?: (n: FlameNode | null) => void;
+  hovered: FlameNode | null;
+  onHover: (n: FlameNode | null) => void;
 }
 
 const ROW = 20;
 const CHAR = 6.6;
 
 export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
-  const box = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(800);
-  const [hover, setHover] = useState<{ n: FlameNode; x: number; y: number } | null>(null);
-
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+  const [box, width] = useWidth(800);
+  const pointer = usePointer<FlameNode>(box);
 
   const k = width / Math.max(root.w, 1);
 
@@ -64,8 +55,8 @@ export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
       className="flame"
       ref={box}
       onMouseLeave={() => {
-        setHover(null);
-        onHover?.(null);
+        pointer.leave();
+        onHover(null);
       }}
     >
       <svg width={width} height={height} role="img" aria-label="Flame chart of measured time">
@@ -91,11 +82,8 @@ export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
                 (n.summed ? " summed" : "")
               }
               onClick={() => onSelect(n)}
-              onMouseMove={(e) => {
-                const r = box.current!.getBoundingClientRect();
-                setHover({ n, x: e.clientX - r.left, y: e.clientY - r.top });
-              }}
-              onMouseEnter={() => onHover?.(n)}
+              onMouseMove={(e) => pointer.point(e, n)}
+              onMouseEnter={() => onHover(n)}
             >
               <rect x={x0} y={n.depth * ROW} width={Math.max(w - 1, 0.5)} height={ROW - 1} fill={n.kind === "rest" ? "url(#fl-hatch)" : undefined} />
               {text && (
@@ -107,16 +95,15 @@ export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
           );
         })}
       </svg>
-      {hover && (
-        <div className="tooltip" style={{ left: Math.min(hover.x + 12, width - 320), top: hover.y + 16 }}>
-          <div className="mono strong">{hover.n.label}</div>
-          {hover.n.title && <div className="muted">{hover.n.title}</div>}
+      {pointer.at && (
+        <Tooltip at={pointer.at} width={width} title={pointer.at.of.label}>
+          {pointer.at.of.title && <div className="muted">{pointer.at.of.title}</div>}
           <div>
-            {dur(hover.n.value)}
-            {hover.n.parent && <span className="muted"> · {pct(hover.n.value, hover.n.parent.value)} of {hover.n.parent.label}</span>}
-            {unitsOf(hover.n) && <span className="muted"> · in {unitsOf(hover.n)}</span>}
+            {dur(pointer.at.of.value)}
+            {pointer.at.of.parent && <span className="muted"> · {pct(pointer.at.of.value, pointer.at.of.parent.value)} of {pointer.at.of.parent.label}</span>}
+            {unitsOf(pointer.at.of) && <span className="muted"> · in {unitsOf(pointer.at.of)}</span>}
           </div>
-        </div>
+        </Tooltip>
       )}
     </div>
   );
@@ -124,8 +111,7 @@ export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
 
 /** The units a block's value is the sum of. */
 export function unitsOf(n: FlameNode): string | undefined {
-  const count = n.unitCount ?? n.units?.size;
-  return count === undefined ? undefined : `${count} unit${count === 1 ? "" : "s"}`;
+  return n.unitCount === undefined ? undefined : plural(n.unitCount, "unit");
 }
 
 /** A label cut to fit: files keep their end, where their name is. */
@@ -148,7 +134,8 @@ export function colorClass(n: FlameNode): string {
     case "root": return "fl-root";
     case "rest": return "fl-rest";
     case "phase": return n.ref === "frontend" ? "fl-front" : n.ref === "backend" ? "fl-back" : "fl-other";
-    case "part": return n.ref === "whole" ? "fl-back" : "fl-front";
+    case "part": return "fl-front";
+    case "whole": return "fl-back";
     case "header": return "fl-h" + (hash(n.label) % 3);
     case "group":
     case "fn": return "fl-c" + (hash(n.label) % 3);

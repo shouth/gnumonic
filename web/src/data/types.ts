@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The embedded view data (gnumonic.view/2), as built by cli/src/view.rs.
+// The embedded view data (gnumonic.view/3), as built by cli/src/view.rs.
 // Columns are parallel arrays; strings are indices into `strings` (-1: none).
 
 export type Sid = number;
 
 export interface View {
-  schema: "gnumonic.view/2";
+  schema: "gnumonic.view/3";
   strings: string[];
   build: Build;
   /** In the order of `units.phases` rows. */

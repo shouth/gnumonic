@@ -22,6 +22,13 @@ export function pct(part: number, whole: number): string {
   return whole ? ((part * 100) / whole).toFixed(1) + "%" : "-";
 }
 
+const PLURALS: Record<string, string> = { body: "bodies", pass: "passes", "other pass": "other passes", "other function or template": "other functions and templates" };
+
+/** "1 unit", "2 units". */
+export function plural(n: number, what: string): string {
+  return `${n} ${n === 1 ? what : PLURALS[what] ?? what + "s"}`;
+}
+
 /** A name in three: what comes before what tells it apart, that, and the rest. */
 export type NameParts = [string, string, string];
 

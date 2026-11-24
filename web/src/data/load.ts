@@ -3,7 +3,7 @@
 import type { View } from "./types";
 
 function check(view: View): View {
-  if (view.schema !== "gnumonic.view/2") throw new Error(`the data is of another version (${view.schema})`);
+  if (view.schema !== "gnumonic.view/3") throw new Error(`the data is of another version (${view.schema})`);
   return view;
 }
 

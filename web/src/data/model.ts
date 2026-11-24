@@ -114,6 +114,8 @@ export interface Model {
   headerMap: Map<Sid, HeaderEntry>;
   /** The headers, and the sources of units that others include. */
   included: Map<Sid, HeaderEntry>;
+  /** The time of reading the files a unit includes, or all units (null). */
+  preprocessing(unit: number | null): number;
   fnRows: Ranges;
   includeRows: Ranges;
   timevarRows: Ranges;
@@ -315,6 +317,13 @@ export function buildModel(view: View): Model {
     headers: headers.filter((h) => h.fromProject),
     headerMap: new Map(headers.map((h) => [h.file, h])),
     included: new Map(included.map((h) => [h.file, h])),
+    preprocessing: (() => {
+      const byUnit: PerUnit = new Map();
+      const I = view.includes;
+      I.unit.forEach((u, i) => I.parent[i] < 0 && add(byUnit, u, I.preprocess_ns[i]));
+      const all = [...byUnit.values()].reduce((a, b) => a + b, 0);
+      return (unit: number | null) => (unit === null ? all : byUnit.get(unit) ?? 0);
+    })(),
     fnRows: ranges(F.unit, nUnits),
     includeRows: ranges(view.includes.unit, nUnits),
     timevarRows: ranges(T.unit, nUnits),

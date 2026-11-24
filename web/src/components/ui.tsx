@@ -34,11 +34,32 @@ export function FoldedSection({ title, children }: { title: string; children: Re
 }
 
 /** A number and what it is; exactly, on hover. */
-export function Fact({ value, label, title, kind }: { value: string | number; label: string; title?: string; kind?: string }) {
+export function Fact({ value, label, title, kind }: { value: string | number; label?: string; title?: string; kind?: string }) {
   return (
     <span className={"im-fact" + (kind ? " " + kind : "")} title={title}>
       <b>{value}</b> {label}
     </span>
+  );
+}
+
+/** What is selected in a chart: its name and kind, links, and facts about it. */
+export function SelectionBar(p: { kind?: string; name: ReactNode; title?: string; mono?: boolean; links?: ReactNode; onClose?: () => void; children: ReactNode }) {
+  return (
+    <div className="im-bar">
+      <div className="im-line">
+        {p.kind && <span className="im-kind">{p.kind}</span>}
+        <span className={"im-name" + (p.mono ? " mono" : "")} title={p.title}>{p.name}</span>
+        {p.onClose && (
+          <>
+            <span className="im-open">{p.links}</span>
+            <button className="im-close" aria-label="Clear the selection" onClick={p.onClose}>
+              <Icon name="close" />
+            </button>
+          </>
+        )}
+      </div>
+      <div className="im-facts">{p.children}</div>
+    </div>
   );
 }
 

@@ -7,8 +7,9 @@
 
 import { at, limitNote, rowsOf, type BodyNode, type FnEntry, type FnPasses, type GroupEntry, type Model, type PerUnit } from "./model";
 import type { Sid } from "./types";
+import { plural } from "../format";
 
-export type FlameKind = "root" | "phase" | "part" | "source" | "header" | "group" | "fn" | "pass" | "unit" | "rest" | "omitted" | "gc";
+export type FlameKind = "root" | "phase" | "part" | "source" | "header" | "group" | "fn" | "pass" | "whole" | "unit" | "rest" | "omitted" | "gc";
 
 export interface FlameNode {
   label: string;
@@ -18,8 +19,6 @@ export interface FlameNode {
   /** Phase name, header file Sid, group Sid or function key Sid. */
   ref?: number | string;
   children: FlameNode[];
-  /** Units contributing to it (merged trees only). */
-  units?: Set<number>;
   /** What the block is, shown on hover. */
   title?: string;
   /** A few words on what it is, where its name does not say so. */
@@ -28,7 +27,7 @@ export interface FlameNode {
   name?: string;
   /** The value is a sum of times that can overlap. */
   summed?: boolean;
-  /** How many units the value is of, when it is a sum over them. */
+  /** How many units the value is of, when it is a sum over them or of merged trees. */
   unitCount?: number;
   /** Its children are in an order of their own, like the phases; else they are shown by time. */
   inOrder?: boolean;
@@ -79,11 +78,6 @@ function apart(m: Model, unit: number | null, phases: number[]): FlameNode[] {
   return [gc, own].filter((n) => n.value > 0);
 }
 
-function withUnits(n: FlameNode, units: Map<number, number>): FlameNode {
-  n.units = new Set(units.keys());
-  return n;
-}
-
 /** What GCC's lists of passes are, and groups in them, whose names do not say so. */
 const PASS_GLOSS: Record<string, string> = {
   all_lowering_passes: "builds the control flow",
@@ -122,7 +116,7 @@ function passNodes(m: Model, p: FnPasses | undefined): FlameNode[] {
   const under = (parent: number) => (parent >= 0 ? byNode.get(parent)?.children : undefined) ?? top;
   for (const [n, f] of byNode) under(tree.parent[n]).push(f);
   for (const [parent, count, ns] of p.omitted) {
-    const o = node(`${count} other pass${count === 1 ? "" : "es"}`, "omitted", ns);
+    const o = node(plural(count, "other pass"), "omitted", ns);
     o.title = limitNote(m.view, "function-passes", "passes under each function or pass, the largest first");
     under(parent).push(o);
   }
@@ -271,7 +265,10 @@ function optimized(m: Model, rows: Iterable<number>, unit: number | null): Flame
     g.keys.set(F.key[i], (g.keys.get(F.key[i]) ?? 0) + F.passes_ns[i]);
   }
   const passes = (k: number) => (unit === null ? [] : passNodes(m, m.passesOf(unit, k)));
-  const of = (n: FlameNode, units: PerUnit) => (unit === null ? withUnits(n, units) : n);
+  const of = (n: FlameNode, units: PerUnit) => {
+    if (unit === null) n.unitCount = units.size;
+    return n;
+  };
   const instance = (g: GroupEntry, k: number, ns: number) => {
     const f = m.fnMap.get(k)!;
     return of(instanceNode(m.str(g.group), m.str(f.name), ns, k, passes(k)), f.units);
@@ -301,9 +298,6 @@ const BODY_KINDS: Record<string, [string, string]> = {
   source: ["other functions outside classes", "Bodies of functions defined outside a class that are neither a template's definition nor an instance of one"],
   other: ["other functions in classes, lambdas", "Bodies of functions defined in a class, of lambdas (also in template instances), and of functions without a definition in the source, like implicit members"],
 };
-
-const PLURALS: Record<string, string> = { body: "bodies", "other function or template": "other functions and templates" };
-const plural = (n: number, what: string) => `${n} ${n === 1 ? what : PLURALS[what] ?? what + "s"}`;
 
 /** What the limits leave out: what it is, the list, what it keeps; by the level of what is left out. */
 const BODY_LISTS: Record<number, [string, string, string]> = {
@@ -350,7 +344,7 @@ function bodyNode(m: Model, unit: number | null, top: BodyNode): FlameNode {
       default: {
         // The limits keep at least one of what they cut.
         const [what, list, kept] = BODY_LISTS[parent?.children[0]?.level ?? 2];
-        n = node(`${plural(b.name, "other " + what)}`, "omitted", b.ns);
+        n = node(plural(b.name, "other " + what), "omitted", b.ns);
         n.title = `${plural(b.bodies, "body")}. ${limitNote(m.view, list, kept)}`;
         return n;
       }
@@ -366,22 +360,13 @@ function bodyNode(m: Model, unit: number | null, top: BodyNode): FlameNode {
  */
 function frontEnd(m: Model, unit: number | null, value: number): FlameNode {
   const front = node("front end", "phase", value, "frontend");
-  const pre = node("preprocessing", "part", preprocessing(m, unit), "preprocessing");
+  const pre = node("preprocessing", "part", m.preprocessing(unit), "preprocessing");
   pre.title = "Reading the included files: preprocessing and lexing (in C, also parsing them)";
   pre.children = unit !== null ? includes(m, unit) : origins(m);
   if (pre.value > 0) front.children.push(pre);
   // By kind, then function or template, then function.
   front.children.push(...m.bodiesOf(unit).map((b) => bodyNode(m, unit, b)), ...apart(m, unit, [frontEndPhase(m)]));
   return withRest(front, "everything else", "What is left of the front end: declarations, classes, variables, and what comes before and after a function body");
-}
-
-/** The time of reading the files a unit includes, or all units (null). */
-function preprocessing(m: Model, unit: number | null): number {
-  const I = m.view.includes;
-  const rows = unit === null ? I.unit.keys() : rowsOf(m.includeRows, unit);
-  let ns = 0;
-  for (const i of rows) if (I.parent[i] < 0) ns += I.preprocess_ns[i];
-  return ns;
 }
 
 /** The time of reading the project's files and those from outside, each file's own, over all units. */
@@ -515,7 +500,7 @@ function wholeUnitPasses(m: Model, unit: number | null): FlameNode | null {
   const self = new Map([...m.passWhole(unit)].filter(([, ns]) => ns > 0));
   const children = passBlocks(m, self).sort(byValue);
   if (children.length === 0) return null;
-  const n = node("passes on whole units", "part", children.reduce((a, c) => a + c.value, 0), "whole", children);
+  const n = node("passes on whole units", "whole", children.reduce((a, c) => a + c.value, 0), undefined, children);
   n.title = "Time in passes that work on a unit as a whole, like interprocedural analysis, not on one function";
   return n;
 }
@@ -535,6 +520,25 @@ export function passSubtree(m: Model, unit: number | null, n: number): FlameNode
   sub.parent = undefined;
   sub.kind = "root";
   return layout(sub);
+}
+
+/**
+ * The functions with the most time in a pass (including its nested passes),
+ * under the pass's total: what the report left out, and what no function
+ * accounts for (IPA passes, say), last.
+ */
+export function passFunctionsTree(m: Model, unit: number | null, n: number, total: number): FlameNode {
+  const data = m.passFunctionsOf(unit, n);
+  const children = (data?.rows ?? []).map(([key, ns]) => node(m.str(m.fnMap.get(key)!.name), "fn", ns, key));
+  if (data?.omitted) {
+    const o = node(plural(data.omitted.count, "other function"), "omitted", data.omitted.ns);
+    o.title = limitNote(m.view, "pass-functions", "functions under each pass, the largest first");
+    children.push(o);
+  }
+  const listed = children.reduce((a, c) => a + c.value, 0);
+  if (total > listed) children.push(node("not attributed to any function", "rest", total - listed));
+  const root = node(m.passName(n), "pass", total, undefined, children);
+  return withParents(root);
 }
 
 /** Places children left to right inside their parent; scales them down if they overflow it. */

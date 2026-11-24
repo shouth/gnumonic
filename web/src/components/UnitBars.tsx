@@ -5,11 +5,11 @@
 // unit in either shows it in both, and hovering one shows it in both; a row of
 // several units shows them all. Selecting it again clears the selection.
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { unitsTree, type FlameNode } from "../data/flame";
 import type { Model } from "../data/model";
 import { href } from "../route";
-import { BarTree, STEP, orderedChildren, type TreeState } from "./BarTree";
+import { BarTree, useTree } from "./BarTree";
 import { Timeline } from "./Timeline";
 
 interface Props {
@@ -45,29 +45,8 @@ function leaves(n: FlameNode): FlameNode[] {
 export function UnitBars({ m, values, label, total, measure, partition, overlaps, facts, rows }: Props) {
   const root = useMemo(() => rows ?? unitsTree(m, values, label, total, overlaps), [m, values, label, total, overlaps, rows]);
   const byUnit = useMemo(() => new Map(leaves(root).map((n) => [n.ref as number, n])), [root]);
-  const [selected, setSelected] = useState<FlameNode | null>(null);
-  const [hovered, setHovered] = useState<FlameNode | null>(null);
-  const [reveal, setReveal] = useState<FlameNode | null>(null);
-  const [state, setState] = useState<TreeState>({ open: new Set([root]), shown: new Map() });
-
-  const select = (n: FlameNode | null | undefined, from: "chart" | "bars") => {
-    if (!n || n === root || n === selected) {
-      setSelected(null);
-      return;
-    }
-    setSelected(n);
-    if (from === "bars") return;
-    // Open the bars down to it, listing enough siblings to include it.
-    const open = new Set(state.open);
-    const shown = new Map(state.shown);
-    for (let c = n, p = n.parent; p; c = p, p = p.parent) {
-      open.add(p);
-      const index = orderedChildren(p).kids.indexOf(c);
-      if (index >= (shown.get(p) ?? STEP)) shown.set(p, index + 1);
-    }
-    setState({ open, shown });
-    setReveal(n);
-  };
+  const tree = useTree(root);
+  const { selected, hovered } = tree;
 
   return (
     <div className="time-tree">
@@ -75,25 +54,13 @@ export function UnitBars({ m, values, label, total, measure, partition, overlaps
         <Timeline
           m={m}
           highlight={values.size < m.nUnits ? { units: values, label: measure } : undefined}
-          selected={selected && unitsIn(selected)}
-          onSelect={(u) => select(byUnit.get(u), "chart")}
+          selected={selected === root ? null : unitsIn(selected)}
+          onSelect={(u) => tree.select(byUnit.get(u) ?? root, "chart")}
           hovered={hovered && hovered !== root ? unitsIn(hovered) : NONE}
-          onHover={(u) => setHovered(u !== null ? byUnit.get(u) ?? null : null)}
+          onHover={(u) => tree.hover(u !== null ? byUnit.get(u) ?? null : null)}
         />
       )}
-      <BarTree
-        root={root}
-        state={state}
-        onState={setState}
-        selected={selected ?? root}
-        onSelect={(n) => select(n, "bars")}
-        hovered={hovered}
-        onHover={setHovered}
-        reveal={reveal}
-        linkOf={(n) => (n.kind === "unit" ? href.unit(n.ref as number) : undefined)}
-        partition={partition}
-        facts={facts}
-      />
+      <BarTree tree={tree} linkOf={(n) => (n.kind === "unit" ? href.unit(n.ref as number) : undefined)} partition={partition} facts={facts} />
     </div>
   );
 }

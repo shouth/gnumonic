@@ -6,10 +6,9 @@
 
 import { useMemo } from "react";
 import type { Model } from "../data/model";
-import { passSubtree } from "../data/flame";
+import { passFunctionsTree, passSubtree } from "../data/flame";
 import { dur, pct } from "../format";
 import { href } from "../route";
-import { PassFunctions } from "../components/PassFunctions";
 import { TimeTree } from "../components/TimeTree";
 import { UnitBars } from "../components/UnitBars";
 import { Fact, NotFound, PageHead, Section } from "../components/ui";
@@ -18,10 +17,11 @@ export function PassPage({ m, node, unit }: { m: Model; node: number; unit: numb
   const tree = m.view.pass_tree;
   const byUnit = useMemo(() => m.passByUnit(node), [m, node]);
   const sub = useMemo(() => passSubtree(m, unit, node), [m, unit, node]);
+  const total = unit === null ? [...byUnit.values()].reduce((a, b) => a + b, 0) : byUnit.get(unit) ?? 0;
+  const functions = useMemo(() => passFunctionsTree(m, unit, node, total), [m, unit, node, total]);
   if (!(node < tree.parent.length) || (unit !== null && !(unit < m.nUnits))) return <NotFound />;
   const ancestors: number[] = [];
   for (let at = tree.parent[node]; at >= 0; at = tree.parent[at]) ancestors.unshift(at);
-  const total = unit === null ? [...byUnit.values()].reduce((a, b) => a + b, 0) : byUnit.get(unit) ?? 0;
   const nested = sub ? sub.children.some((c) => c.label !== "itself") : false;
   const whole = unit === null ? m.view.build.compiler_wall_ns : m.wall(unit);
 
@@ -70,18 +70,11 @@ export function PassPage({ m, node, unit }: { m: Model; node: number; unit: numb
         </Section>
       )}
       <Section title="Functions" aside={unit === null ? undefined : <span className="head-value" title="Self time of the pass and of the passes nested in it">{dur(total)}</span>}>
-        <PassFunctions
-          m={m}
-          unit={unit}
-          node={node}
-          label={m.passName(node)}
-          total={total}
-          facts={share}
-        />
+        <TimeTree m={m} root={functions} unit={unit} facts={share} chart={false} />
       </Section>
       {sub && nested && (
         <Section title="Nested passes">
-          <TimeTree key={`${node}:${unit}`} m={m} root={sub} unit={unit} initiallyOpen={() => true} facts={share} />
+          <TimeTree m={m} root={sub} unit={unit} initiallyOpen={() => true} facts={share} />
         </Section>
       )}
     </div>

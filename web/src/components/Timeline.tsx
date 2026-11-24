@@ -5,10 +5,11 @@
 // and the rest faintly. Clicking a bar opens the unit, or, given onSelect,
 // selects it: the selected units stand out and the rest fade.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo } from "react";
 import type { Model, PerUnit } from "../data/model";
 import { href } from "../route";
 import { dur } from "../format";
+import { Tooltip, usePointer, useWidth } from "./hooks";
 
 interface Props {
   m: Model;
@@ -25,17 +26,8 @@ const AXIS = 18;
 
 export function Timeline({ m, highlight, lane = 12, selected = null, onSelect, hovered = null, onHover }: Props) {
   const U = m.view.units;
-  const box = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(800);
-  const [hover, setHover] = useState<{ u: number; x: number; y: number } | null>(null);
-
-  useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+  const [box, width] = useWidth(800);
+  const pointer = usePointer<number>(box);
 
   const { lanes, nLanes } = useMemo(() => {
     const order = [...m.units].sort((x, y) => U.start_ns[x] - U.start_ns[y]);
@@ -69,7 +61,7 @@ export function Timeline({ m, highlight, lane = 12, selected = null, onSelect, h
       className="timeline"
       ref={box}
       onMouseLeave={() => {
-        setHover(null);
+        pointer.leave();
         onHover?.(null);
       }}
     >
@@ -95,26 +87,22 @@ export function Timeline({ m, highlight, lane = 12, selected = null, onSelect, h
               className={"bar" + (on ? "" : " off") + (U.errors[u] ? " error" : "") + (selected?.has(u) ? " sel" : "") + (hovered?.has(u) ? " hov" : "")}
               onClick={() => (onSelect ? onSelect(u) : (location.hash = href.unit(u)))}
               onMouseEnter={() => onHover?.(u)}
-              onMouseMove={(e) => {
-                const r = box.current!.getBoundingClientRect();
-                setHover({ u, x: e.clientX - r.left, y: e.clientY - r.top });
-              }}
+              onMouseMove={(e) => pointer.point(e, u)}
             />
           );
         })}
       </svg>
-      {hover && (
-        <div className="tooltip" style={{ left: Math.min(hover.x + 12, width - 300), top: hover.y + 16 }}>
-          <div className="mono strong">{m.unitName(hover.u)}</div>
+      {pointer.at && (
+        <Tooltip at={pointer.at} width={width} title={m.unitName(pointer.at.of)}>
           <div>
-            {dur(m.wall(hover.u))} · {dur(U.start_ns[hover.u])} – {dur(U.end_ns[hover.u])}
+            {dur(m.wall(pointer.at.of))} · {dur(U.start_ns[pointer.at.of])} – {dur(U.end_ns[pointer.at.of])}
           </div>
-          {highlight?.units.has(hover.u) && (
+          {highlight?.units.has(pointer.at.of) && (
             <div>
-              {highlight.label}: {dur(highlight.units.get(hover.u)!)}
+              {highlight.label}: {dur(highlight.units.get(pointer.at.of)!)}
             </div>
           )}
-        </div>
+        </Tooltip>
       )}
     </div>
   );

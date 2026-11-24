@@ -5,7 +5,7 @@
 // the project enters them. Which files lead where is told unit by unit, as
 // recorded: two includes that exist in different units make no path.
 
-import { rowsOf, type Model } from "./model";
+import type { Model } from "./model";
 import type { Sid } from "./types";
 
 export type MapKind = "source" | "project" | "external";
@@ -110,11 +110,11 @@ export function buildIncludeMap(m: Model): IncludeMap | null {
     n.value = header.total;
     n.own = header.own;
   }
-  const I = m.view.includes;
   for (const u of m.units) {
     const n = nodes.get(m.view.units.source[u]);
-    if (n) for (const i of rowsOf(m.includeRows, u)) if (I.parent[i] < 0) n.value += I.preprocess_ns[i];
-    if (n) n.own = n.value;
+    if (!n) continue;
+    n.value += m.preprocessing(u);
+    n.own = n.value;
   }
   return { nodes, edges, columns: deepest + 2, byUnit };
 }
@@ -228,9 +228,7 @@ export function mapAround(map: IncludeMap, file: Sid): IncludeMap | null {
 export function mapOfUnit(m: Model, map: IncludeMap, u: number): IncludeMap | null {
   const edges = map.byUnit.get(u);
   if (!edges) return null;
-  const I = m.view.includes;
-  let own = 0;
-  for (const i of rowsOf(m.includeRows, u)) if (I.parent[i] < 0) own += I.preprocess_ns[i];
+  const own = m.preprocessing(u);
   const source = m.view.units.source[u];
   return part(
     new Set(edges.flatMap((e) => [e.from, e.to])),

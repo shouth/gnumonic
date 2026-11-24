@@ -45,7 +45,6 @@ export function UnitPage({ m, u }: { m: Model; u: number }) {
       </Section>
       <Section title="Inside this unit">
         <TimeTree
-          key={u}
           m={m}
           root={tree}
           unit={u}
@@ -107,7 +106,6 @@ export function GroupPage({ m, g }: { m: Model; g: number }) {
       } />
       {tree && (
         <TimeOf
-          key={g}
           m={m}
           root={tree}
           facts={<Share m={m} total={grp.total} inSeveral={single ? 0 : grp.inSeveral} units={grp.units} all={grp.allUnits} several={!single} main={grp.keys.reduce((a, k) => a + m.fnMap.get(k)!.main, 0)} />}
@@ -164,7 +162,7 @@ export function FunctionPage({ m, g, k }: { m: Model; g: number; k: number }) {
         <Inline m={m} keys={[k]} />
         </>
       } />
-      {tree && <TimeOf key={k} m={m} root={tree} facts={<Share m={m} total={f.total} inSeveral={0} units={f.units} all={0} several={false} main={f.main} />} />}
+      {tree && <TimeOf m={m} root={tree} facts={<Share m={m} total={f.total} inSeveral={0} units={f.units} all={0} several={false} main={f.main} />} />}
     </div>
   );
 }
@@ -245,7 +243,6 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
           aside={<span className="head-value" title="The front end's time in the bodies of the functions defined in this file, and the time of the optimization passes run on them, summed over units">{dur(functions.value)}</span>}
         >
           <TimeTree
-            key={"functions" + file}
             m={m}
             root={functions}
             facts={<Fact value={pct(functions.value, m.view.build.compiler_wall_ns)} label="of compile" title="Of the wall time of all compiler runs" />}
