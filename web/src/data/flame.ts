@@ -27,6 +27,8 @@ export interface FlameNode {
   summed?: boolean;
   /** How many units the value is of, when it is a sum over them. */
   unitCount?: number;
+  /** The part of the value that is this block's own; the rest, shared with others, is hatched. */
+  own?: number;
   /** Filled by layout: offset from the root's start, width, depth. */
   x: number;
   w: number;
@@ -438,10 +440,14 @@ export function buildTree(m: Model): FlameNode {
 }
 
 /** A total and each unit's part of it, largest first: bars only, laid out by the caller. */
-export function unitsTree(m: Model, values: Map<number, number>, label: string, total: number): FlameNode {
+export function unitsTree(m: Model, values: Map<number, number>, label: string, total: number, own?: Map<number, number>): FlameNode {
   const runs = [...values].sort((a, b) => b[1] - a[1]).map(([u, ns]) => node(m.unitName(u), "unit", ns, u));
   const root = node(label, "root", total, undefined, runs);
   runs.forEach((r) => (r.parent = root));
+  if (own) {
+    runs.forEach((r) => (r.own = own.get(r.ref as number) ?? 0));
+    root.own = [...own.values()].reduce((a, b) => a + b, 0);
+  }
   return root;
 }
 

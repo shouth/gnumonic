@@ -204,21 +204,34 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
     return [...c.entries()].map(([f, us]) => ({ f, n: us.size }));
   }, [m, file]);
   const functions = useMemo(() => fileTree(m, file), [m, file]);
+  const by = useMemo(() => {
+    const units = [...m.belowByUnit(file)];
+    const at = (pick: (t: { own: number; total: number }) => number) => new Map(units.map(([u, t]) => [u, pick(t)]));
+    return { total: at((t) => t.total), own: at((t) => t.own) };
+  }, [m, file]);
   const around = useMemo(() => {
     const map = buildIncludeMap(m);
     return map && mapAround(map, file);
   }, [m, file]);
   if (!h) return <NotFound />;
-  const inC = [...h.units.keys()].some((u) => m.str(m.view.units.frontend[u]) === "cc1");
+  const sum = (v: Map<number, number>) => [...v.values()].reduce((a, b) => a + b, 0);
+  const below = sum(by.total);
+  const own = sum(by.own);
+  const inC = [...h.units].some((u) => m.str(m.view.units.frontend[u]) === "cc1");
   return (
     <div className="page">
       <PageHead kind="header" title={m.str(file)} mono />
       <Section
-        title="Preprocessing by unit"
-        aside={<span className="head-value" title="Preprocessing time, including the headers it includes, summed over units">{dur(h.preprocess)}</span>}
-        note={<>Including the headers it includes, summed over the {h.units.size} of {m.nUnits} units including it.</>}
+        title="Preprocessing below it"
+        aside={<span className="head-value" title="Preprocessing the file and all it includes, summed over units">{dur(below)}</span>}
+        note={
+          <>
+            Reading it and all it includes, also what was already read, in the {by.total.size} of {m.nUnits} units whose includes lead to it. The solid part is the
+            file itself: {dur(own)}; the hatched part is the files it includes, which others may include too. It is not what leaving it out would save.
+          </>
+        }
       >
-        <UnitBars m={m} values={h.units} label="all units" total={h.preprocess} partition />
+        <UnitBars m={m} values={by.total} own={by.own} label="all units" total={below} partition />
         <p className="facts-line">
           <span title="Size of the file alone">
             Size <b>{h.bytes != null ? size(h.bytes) : "unknown"}</b>

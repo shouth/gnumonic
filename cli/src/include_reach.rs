@@ -137,6 +137,7 @@ impl Reach {
 #[derive(Default)]
 pub struct BuildReach {
     files: HashMap<Sid, File>,
+    units: ReachUnitColumns,
 }
 
 #[derive(Default)]
@@ -165,6 +166,16 @@ pub struct ReachColumns {
     /// Of these, those where not all that is below it is known.
     unknown_units: Vec<u32>,
     below: BelowColumns,
+    by_unit: ReachUnitColumns,
+}
+
+/// The same times in each unit.
+#[derive(Serialize, Default, Clone)]
+struct ReachUnitColumns {
+    unit: Vec<u32>,
+    file: Vec<Sid>,
+    own_ns: Vec<u64>,
+    below_ns: Vec<u64>,
 }
 
 #[derive(Serialize, Default)]
@@ -186,7 +197,7 @@ struct OmittedColumns {
 
 impl BuildReach {
     /// Adds a unit; `sid` interns a path, or gives None for what is no file.
-    pub fn add(&mut self, r: &Reach, mut sid: impl FnMut(&str) -> Option<Sid>) {
+    pub fn add(&mut self, unit: u32, r: &Reach, mut sid: impl FnMut(&str) -> Option<Sid>) {
         let ids: Vec<Option<Sid>> = r.files.iter().map(|f| sid(f)).collect();
         for (f, id) in ids.iter().enumerate() {
             let Some(id) = id else { continue };
@@ -194,22 +205,31 @@ impl BuildReach {
             file.own_ns += r.own_ns[f];
             file.units += 1;
             let mut unknown = false;
+            let mut below_ns = 0;
             for b in r.below(f) {
                 unknown |= r.unknown[b];
                 let ns = r.below_ns(f, b);
-                file.below_ns += ns;
+                below_ns += ns;
                 if let Some(id) = ids[b].filter(|_| b != f) {
                     let e = file.below.entry(id).or_default();
                     e.0 += ns;
                     e.1 += 1;
                 }
             }
+            file.below_ns += below_ns;
             file.unknown_units += u32::from(unknown);
+            self.units.unit.push(unit);
+            self.units.file.push(*id);
+            self.units.own_ns.push(r.own_ns[f]);
+            self.units.below_ns.push(below_ns);
         }
     }
 
     pub fn columns(&self, limit: Limit) -> ReachColumns {
-        let mut c = ReachColumns::default();
+        let mut c = ReachColumns {
+            by_unit: self.units.clone(),
+            ..Default::default()
+        };
         let mut files: Vec<_> = self.files.iter().collect();
         files.sort_by_key(|(id, _)| **id);
         for (id, f) in files {

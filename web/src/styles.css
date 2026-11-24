@@ -131,7 +131,10 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .td.with-bar { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
 .td.with-bar > span:last-child { min-width: 68px; text-align: right; }
 .td-bar { flex: 1; max-width: 90px; height: 6px; background: var(--line-2); border-radius: 3px; overflow: hidden; }
+.td-bar { position: relative; }
 .td-bar span { display: block; height: 100%; background: var(--bar); }
+.td-bar span.shared { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--bar) 22%, transparent), color-mix(in srgb, var(--bar) 22%, transparent) 2px, color-mix(in srgb, var(--bar) 75%, transparent) 2px, color-mix(in srgb, var(--bar) 75%, transparent) 3.5px); }
+.td-bar span.own { position: absolute; left: 0; top: 0; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .empty { padding: 16px 0; }
 .more { display: inline-block; border: 0; background: none; padding: 8px 0; color: var(--accent); cursor: pointer; font-size: 13px; }
@@ -207,6 +210,8 @@ details summary { cursor: pointer; }
 .bt-bar { height: 14px; min-width: 2px; border-radius: 2px; background: var(--fill); flex: none; }
 .bt-row.rest .bt-bar { background: repeating-linear-gradient(45deg, var(--fl-rest), var(--fl-rest) 3px, var(--fl-rest-line) 3px, var(--fl-rest-line) 5px); }
 .bt-row.summed .bt-bar { opacity: 0.45; }
+.bt-bar.two { position: relative; overflow: hidden; background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--fill) 20%, transparent), color-mix(in srgb, var(--fill) 20%, transparent) 3px, color-mix(in srgb, var(--fill) 70%, transparent) 3px, color-mix(in srgb, var(--fill) 70%, transparent) 5px); }
+.bt-bar.two span { display: block; height: 100%; background: var(--fill); }
 .bt-value { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .bt-value .muted { margin-left: 6px; }
 .bt-more { color: var(--accent); }

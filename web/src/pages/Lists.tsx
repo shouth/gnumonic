@@ -76,7 +76,7 @@ export function FunctionsPage({ m }: { m: Model }) {
           { id: "name", label: "Function or template", value: (g) => m.str(g.group), render: (g) => <GroupName m={m} g={g} /> },
           { id: "time", label: "Optimization", num: true, bar: true, title: "Optimization time, summed over units", value: (g) => g.total, render: (g) => dur(g.total) },
           { id: "rep", label: "Repeated", num: true, title: "Time beyond optimizing each function once", value: (g) => g.repeated, render: (g) => (g.repeated ? dur(g.repeated) : "–") },
-          { id: "units", label: "Units", num: true, width: "70px", value: (g) => g.units.size },
+          { id: "units", label: "Units", num: true, width: "70px", title: "Units optimizing it", value: (g) => g.units.size },
           { id: "file", label: "Defined in", width: "minmax(0, 0.3fr)", value: (g) => m.str(g.file), render: (g) => <span className="muted" title={m.str(g.file)}>{basename(m.str(g.file))}</span> },
         ]}
       />
@@ -90,20 +90,22 @@ export function HeadersPage({ m }: { m: Model }) {
     <div className="page">
       <PageHead title="Headers" />
       <p className="lead">
-        Headers the project includes directly, with the time spent preprocessing them (including the headers they include), summed over
-        the units including them.
+        Headers the project includes directly, with the time spent preprocessing what is below them: the header and all it includes, also what
+        was already read, summed over units. The solid part is the header itself; the hatched part is the files it includes, which other
+        headers may include too: rows overlap, and it is not what leaving a header out would save.
       </p>
       <Table<HeaderEntry>
         rows={m.headers}
         rowKey={(h) => h.file}
         href={(h) => href.header(h.file)}
         noun="headers"
-        sort="pre"
+        sort="below"
         search={(h) => m.str(h.file)}
         columns={[
           { id: "name", label: "Header", value: (h) => m.str(h.file), render: (h) => <span className="mono" title={m.str(h.file)}>{m.str(h.file)}</span> },
-          { id: "pre", label: "Preprocessing", num: true, bar: true, title: "Including nested headers, summed over units", value: (h) => h.preprocess, render: (h) => dur(h.preprocess) },
-          { id: "units", label: "Units", num: true, width: "70px", title: "Units including it", value: (h) => h.units.size },
+          { id: "below", label: "Below it", num: true, bar: true, title: "The header and all it includes, summed over units", value: (h) => m.below(h.file)?.total ?? 0, own: (h) => m.below(h.file)?.own ?? 0, render: (h) => dur(m.below(h.file)?.total ?? 0) },
+          { id: "own", label: "Itself", num: true, title: "The header alone, without what it includes, summed over units", value: (h) => m.below(h.file)?.own ?? 0, render: (h) => dur(m.below(h.file)?.own ?? 0) },
+          { id: "units", label: "Units", num: true, width: "70px", title: "Units whose includes lead to it", value: (h) => m.below(h.file)?.units ?? h.units.size },
           ...(measured
             ? [{
                 id: "alone", label: "Alone", num: true, title: "Compile time of the header on its own (gnumonic headers)",

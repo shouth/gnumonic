@@ -217,9 +217,6 @@ export function mapAround(map: IncludeMap, file: Sid): IncludeMap | null {
 export function mapOfUnit(m: Model, map: IncludeMap, u: number): IncludeMap | null {
   const edges = map.byUnit.get(u);
   if (!edges) return null;
-  const below = new Map<Sid, number>();
-  const F = m.view.project_graph?.files;
-  if (F) for (let i = 0; i < F.unit.length; i++) if (F.unit[i] === u) below.set(F.file[i], F.below_ns[i]);
   const I = m.view.includes;
   let own = 0;
   for (const i of rowsOf(m.includeRows, u)) if (I.parent[i] < 0) own += I.preprocess_ns[i];
@@ -227,6 +224,6 @@ export function mapOfUnit(m: Model, map: IncludeMap, u: number): IncludeMap | nu
   return part(
     new Set(edges.flatMap((e) => [e.from, e.to])),
     edges.map((edge) => ({ edge, units: new Set([u]) })),
-    (n) => (n.file === source ? own : below.get(n.file) ?? 0),
+    (n) => (n.file === source ? own : m.belowByUnit(n.file).get(u)?.total ?? 0),
   );
 }

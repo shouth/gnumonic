@@ -23,6 +23,8 @@ interface Props {
   measure?: string;
   /** Whether the parts add up to the total (false for overlapping wall times). */
   partition: boolean;
+  /** Of each unit's part, what is not shared with others; the rest is hatched. */
+  own?: Map<number, number>;
   /** The rows, when they are not one per unit. */
   rows?: FlameNode;
 }
@@ -38,8 +40,8 @@ function leaves(n: FlameNode): FlameNode[] {
   return n.kind === "unit" ? [n] : n.children.flatMap(leaves);
 }
 
-export function UnitBars({ m, values, label, total, measure, partition, rows }: Props) {
-  const root = useMemo(() => rows ?? unitsTree(m, values, label, total), [m, values, label, total, rows]);
+export function UnitBars({ m, values, label, total, measure, partition, own, rows }: Props) {
+  const root = useMemo(() => rows ?? unitsTree(m, values, label, total, own), [m, values, label, total, own, rows]);
   const byUnit = useMemo(() => new Map(leaves(root).map((n) => [n.ref as number, n])), [root]);
   const [selected, setSelected] = useState<FlameNode | null>(null);
   const [hovered, setHovered] = useState<FlameNode | null>(null);

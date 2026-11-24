@@ -56,8 +56,8 @@ export interface TimevarEntry {
 
 export interface HeaderEntry {
   file: Sid;
-  preprocess: number;
-  units: PerUnit;
+  /** The units reading it. */
+  units: Set<number>;
   fromProject: boolean;
   bytes: number | undefined;
   cost: IncludeCost | undefined;
@@ -125,6 +125,8 @@ export interface Model {
   headers: HeaderEntry[];
   /** What is below a file; undefined when the report does not have it. */
   below(file: Sid): BelowEntry | undefined;
+  /** The time preprocessing a file itself and all below it, in each unit whose includes lead to it. */
+  belowByUnit(file: Sid): Map<number, { own: number; total: number }>;
   headerMap: Map<Sid, HeaderEntry>;
   phases: PhaseEntry[];
   repeatedTotal: number;
@@ -336,14 +338,12 @@ export function buildModel(view: View): Model {
     let e = headerMap.get(f);
     if (!e) {
       e = {
-        file: f, preprocess: 0, units: new Map(), fromProject: false,
+        file: f, units: new Set(), fromProject: false,
         bytes: bytesOf.get(f), cost: costs.get(str(f)),
       };
       headerMap.set(f, e);
     }
-    const ns = I.inside_itself?.[i] ? 0 : I.preprocess_ns[i];
-    e.preprocess += ns;
-    add(e.units, I.unit[i], ns);
+    e.units.add(I.unit[i]);
     if (I.from_project[i]) e.fromProject = true;
   }
 
@@ -387,7 +387,7 @@ export function buildModel(view: View): Model {
     timevars: [...timevarMap.values()].sort((a, b) => b.wall - a.wall),
     timevarMap,
     timevarUnits: timevarUnitSet.size,
-    headers: [...headerMap.values()].filter((h) => h.fromProject).sort((a, b) => b.preprocess - a.preprocess),
+    headers: [...headerMap.values()].filter((h) => h.fromProject),
     headerMap,
     below: (() => {
       let index: Map<Sid, BelowEntry> | null = null;
@@ -406,6 +406,22 @@ export function buildModel(view: View): Model {
           index = new Map(R.file.map((f, i) => [f, rows[i]]));
         }
         return index.get(file);
+      };
+    })(),
+    belowByUnit: (() => {
+      const none = new Map<number, { own: number; total: number }>();
+      let index: Map<Sid, Map<number, { own: number; total: number }>> | null = null;
+      return (file: Sid) => {
+        if (!index) {
+          index = new Map();
+          const R = view.include_reach?.by_unit;
+          for (let i = 0; R && i < R.unit.length; i++) {
+            let units = index.get(R.file[i]);
+            if (!units) index.set(R.file[i], (units = new Map()));
+            units.set(R.unit[i], { own: R.own_ns[i], total: R.below_ns[i] });
+          }
+        }
+        return index.get(file) ?? none;
       };
     })(),
     phases: view.phases.map((name, id) => ({ id, name, total: U.phases[id].reduce((a, b) => a + b, 0) })),

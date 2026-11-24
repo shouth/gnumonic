@@ -38,7 +38,7 @@ export interface View {
   passes: Passes;
   includes: Includes;
   /** The includes the project's files have: edges, and each unit's edges; absent in older reports. */
-  project_graph?: { from: Sid[]; to: Sid[]; to_project: boolean[]; unit: number[]; edge: number[]; read: boolean[]; /** What is below each file of a unit, in it. */ files: { unit: number[]; file: Sid[]; below_ns: number[] } };
+  project_graph?: { from: Sid[]; to: Sid[]; to_project: boolean[]; unit: number[]; edge: number[]; read: boolean[]; };
   /** What is below each included file, along all #include directives; absent in older reports. */
   include_reach?: IncludeReach;
   /** [display path, size in bytes] */
@@ -189,6 +189,8 @@ export interface IncludeReach {
     units: number[];
     omitted: { of: number[]; count: number[]; ns: number[] };
   };
+  /** The same times in each unit. */
+  by_unit: { unit: number[]; file: Sid[]; own_ns: number[]; below_ns: number[] };
 }
 
 export interface Timevars {
