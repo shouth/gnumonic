@@ -15,11 +15,10 @@ export function Section({ title, children, aside }: { title: string; children: R
   );
 }
 
-/** A number and what it is; exactly, on hover. `mark` is the part of the bars it is. */
-export function Fact({ value, label, title, kind, mark }: { value: string | number; label: string; title?: string; kind?: string; mark?: "own" | "shared" }) {
+/** A number and what it is; exactly, on hover. */
+export function Fact({ value, label, title, kind }: { value: string | number; label: string; title?: string; kind?: string }) {
   return (
     <span className={"im-fact" + (kind ? " " + kind : "")} title={title}>
-      {mark && <span className={"mark " + mark} />}
       <b>{value}</b> {label}
     </span>
   );

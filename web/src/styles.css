@@ -133,7 +133,6 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .td-bar { position: relative; }
 .td-bar span { display: block; height: 100%; background: var(--bar); }
 .td-bar span.shared { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--bar) 22%, transparent), color-mix(in srgb, var(--bar) 22%, transparent) 2px, color-mix(in srgb, var(--bar) 75%, transparent) 2px, color-mix(in srgb, var(--bar) 75%, transparent) 3.5px); }
-.td-bar span.own { position: absolute; left: 0; top: 0; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 .empty { padding: 16px 0; }
 .more { display: inline-block; border: 0; background: none; padding: 8px 0; color: var(--accent); cursor: pointer; font-size: 13px; }
@@ -214,8 +213,7 @@ details summary { cursor: pointer; }
 .bt-bar { height: 14px; min-width: 2px; border-radius: 2px; background: var(--fill); flex: none; }
 .bt-row.rest .bt-bar { background: repeating-linear-gradient(45deg, var(--fl-rest), var(--fl-rest) 3px, var(--fl-rest-line) 3px, var(--fl-rest-line) 5px); }
 .bt-row.summed .bt-bar { opacity: 0.45; }
-.bt-bar.two { position: relative; overflow: hidden; background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--fill) 20%, transparent), color-mix(in srgb, var(--fill) 20%, transparent) 3px, color-mix(in srgb, var(--fill) 70%, transparent) 3px, color-mix(in srgb, var(--fill) 70%, transparent) 5px); }
-.bt-bar.two span { display: block; height: 100%; background: var(--fill); }
+.bt-bar.hatched { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--fill) 20%, transparent), color-mix(in srgb, var(--fill) 20%, transparent) 3px, color-mix(in srgb, var(--fill) 70%, transparent) 3px, color-mix(in srgb, var(--fill) 70%, transparent) 5px); }
 .bt-value { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .bt-value .muted { margin-left: 6px; }
 .bt-more { color: var(--accent); }
@@ -256,9 +254,11 @@ details summary { cursor: pointer; }
 .im-pick { fill: none; stroke: transparent; stroke-width: 9; cursor: pointer; }
 .im-node { cursor: pointer; transition: opacity 0.12s; }
 .im-node .bg { fill: var(--bg-2); }
-.im-node .fill { fill: var(--fl-h0); }
 .im-node.source .fill { fill: var(--ph-other); }
-.im-node.external .fill { fill: var(--fl-p1); }
+.im-hatch { --fill: var(--fl-h0); }
+.im-hatch.external { --fill: var(--fl-p1); }
+.im-hatch rect { fill: color-mix(in srgb, var(--fill) 35%, transparent); }
+.im-hatch line { stroke: color-mix(in srgb, var(--fill) 75%, transparent); stroke-width: 4; }
 .im-node text { font-family: var(--mono); font-size: 11px; fill: var(--fl-text); pointer-events: none; }
 .im-node.dim { opacity: 0.22; }
 .im-node:hover .bg { stroke: var(--muted); }
@@ -289,9 +289,9 @@ details summary { cursor: pointer; }
 .im-fact.other b { color: var(--ph-opt); }
 .im-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; color: var(--muted); font-size: 12px; }
 .im-legend > span { display: inline-flex; align-items: center; gap: 6px; }
-.im-swatch { width: 16px; height: 10px; border-radius: 1px; background: var(--fl-h0); }
+.im-swatch { --fill: var(--fl-h0); width: 18px; height: 10px; border-radius: 1px; background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--fill) 35%, transparent), color-mix(in srgb, var(--fill) 35%, transparent) 3px, color-mix(in srgb, var(--fill) 75%, transparent) 3px, color-mix(in srgb, var(--fill) 75%, transparent) 5px); }
 .im-swatch.source { background: var(--ph-other); }
-.im-swatch.external { background: var(--fl-p1); }
+.im-swatch.external { --fill: var(--fl-p1); }
 .im-sample { width: 20px; border-top: 2px solid var(--muted); opacity: 0.7; }
 .im-sample.skipped { border-top-style: dashed; }
 
@@ -299,5 +299,3 @@ details summary { cursor: pointer; }
 .icon { width: 12px; height: 12px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; vertical-align: -1px; transition: transform 0.12s; }
 .icon.open { transform: rotate(90deg); }
 .th .icon { margin-left: 4px; }
-.mark { display: inline-block; width: 14px; height: 8px; margin-right: 6px; border-radius: 2px; vertical-align: 1px; background: var(--bar); }
-.mark.shared { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--bar) 20%, transparent), color-mix(in srgb, var(--bar) 20%, transparent) 2px, color-mix(in srgb, var(--bar) 70%, transparent) 2px, color-mix(in srgb, var(--bar) 70%, transparent) 4px); }

@@ -19,8 +19,8 @@ export interface Column<T> {
   render?: (r: T) => ReactNode;
   /** Draw a bar beside the value, relative to the column's largest. */
   bar?: boolean;
-  /** Of the bar, the part that is the row's own; the rest, shared with others, is hatched. */
-  own?: (r: T) => number;
+  /** The values overlap between rows: the bars are hatched. */
+  overlaps?: boolean;
 }
 
 interface Props<T> {
@@ -119,8 +119,7 @@ export function Table<T>(p: Props<T>) {
             c.bar ? (
               <span key={c.id} className="td num with-bar">
                 <span className="td-bar">
-                  <span className={c.own ? "shared" : ""} style={{ width: `${(100 * (Number(c.value(r)) || 0)) / (maxOf.get(c.id) ?? 1)}%` }} />
-                  {c.own && <span className="own" style={{ width: `${(100 * c.own(r)) / (maxOf.get(c.id) ?? 1)}%` }} />}
+                  <span className={c.overlaps ? "shared" : ""} style={{ width: `${(100 * (Number(c.value(r)) || 0)) / (maxOf.get(c.id) ?? 1)}%` }} />
                 </span>
                 <span>{c.render ? c.render(r) : c.value(r)}</span>
               </span>

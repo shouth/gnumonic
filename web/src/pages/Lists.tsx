@@ -87,7 +87,7 @@ export function HeadersPage({ m }: { m: Model }) {
         search={(h) => m.str(h.file)}
         columns={[
           { id: "name", label: "Header", value: (h) => m.str(h.file), render: (h) => <span className="mono" title={m.str(h.file)}><Name parts={pathParts(m.str(h.file))} /></span> },
-          { id: "below", label: "With includes", num: true, bar: true, title: "Preprocessing the header and all it includes, also what was already read, summed over units; headers include the same files", value: (h) => m.below(h.file)?.total ?? 0, own: (h) => m.below(h.file)?.own ?? 0, render: (h) => dur(m.below(h.file)?.total ?? 0) },
+          { id: "below", label: "With includes", num: true, bar: true, title: "Preprocessing the header and all it includes, also what was already read, summed over units; headers include the same files", value: (h) => m.below(h.file)?.total ?? 0, overlaps: true, render: (h) => dur(m.below(h.file)?.total ?? 0) },
           { id: "units", label: "Units", num: true, title: "Units whose includes lead to it", value: (h) => m.below(h.file)?.units ?? h.units.size },
           { id: "own", label: "Itself", num: true, title: "Preprocessing the header, without what it includes, summed over units", value: (h) => m.below(h.file)?.own ?? 0, render: (h) => dur(m.below(h.file)?.own ?? 0) },
         ]}

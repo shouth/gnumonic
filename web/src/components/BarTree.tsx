@@ -166,9 +166,7 @@ export function BarTree(p: Props) {
               )}
             </span>
             <span className="bt-bars">
-              <span className={"bt-bar" + (n.own === undefined ? "" : " two")} style={{ width: `calc((100% - 130px) * ${share(n.value)})` }}>
-                {n.own !== undefined && <span style={{ width: `${(100 * n.own) / Math.max(n.value, 1)}%` }} />}
-              </span>
+              <span className={"bt-bar" + (n.overlaps ? " hatched" : "")} style={{ width: `calc((100% - 130px) * ${share(n.value)})` }} />
               <span className="bt-value">
                 {dur(n.value)}
                 {n.summed ? (

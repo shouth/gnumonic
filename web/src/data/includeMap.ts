@@ -17,6 +17,8 @@ export interface MapNode {
   column: number;
   /** Time: preprocessing of a source's units; what is below a header. */
   value: number;
+  /** The part of it that is the file itself, not what it includes; all of it for a source. */
+  own: number;
   units: Set<number>;
 }
 
@@ -57,7 +59,7 @@ export function buildIncludeMap(m: Model): IncludeMap | null {
     let n = nodes.get(file);
     if (!n) {
       const kind: MapKind = sources.has(file) ? "source" : project ? "project" : "external";
-      nodes.set(file, (n = { file, kind, column: 0, value: 0, units: new Set() }));
+      nodes.set(file, (n = { file, kind, column: 0, value: 0, own: 0, units: new Set() }));
     }
     return n;
   };
@@ -103,12 +105,15 @@ export function buildIncludeMap(m: Model): IncludeMap | null {
   for (const n of nodes.values()) {
     if (n.kind === "external") n.column = deepest + 1;
     if (n.kind === "source") n.column = 0;
-    n.value = n.kind === "source" ? 0 : m.below(n.file)?.total ?? 0;
+    const below = n.kind === "source" ? undefined : m.below(n.file);
+    n.value = below?.total ?? 0;
+    n.own = below?.own ?? 0;
   }
   const I = m.view.includes;
   for (const u of m.units) {
     const n = nodes.get(m.view.units.source[u]);
     if (n) for (const i of rowsOf(m.includeRows, u)) if (I.parent[i] < 0) n.value += I.preprocess_ns[i];
+    if (n) n.own = n.value;
   }
   return { nodes, edges, columns: deepest + 2, byUnit };
 }
@@ -182,10 +187,15 @@ export function highlightEdge(map: IncludeMap, edge: MapEdge): Highlight {
 }
 
 /** A part of a graph: edges with the units they are in there, and the nodes at their ends. Columns that get empty are left out. */
-function part(nodes: Iterable<MapNode>, edges: { edge: MapEdge; units: Set<number> }[], value: (n: MapNode) => number): IncludeMap {
+function part(nodes: Iterable<MapNode>, edges: { edge: MapEdge; units: Set<number> }[], time: (n: MapNode) => { total: number; own: number }): IncludeMap {
   const list = [...nodes];
   const used = [...new Set(list.map((n) => n.column))].sort((a, b) => a - b);
-  const copy = new Map<MapNode, MapNode>(list.map((n) => [n, { ...n, column: used.indexOf(n.column), value: value(n), units: new Set<number>() }]));
+  const copy = new Map<MapNode, MapNode>(
+    list.map((n) => {
+      const t = time(n);
+      return [n, { ...n, column: used.indexOf(n.column), value: t.total, own: t.own, units: new Set<number>() }];
+    }),
+  );
   const byUnit = new Map<number, MapEdge[]>();
   const out = edges.map(({ edge, units }) => {
     const e: MapEdge = { id: edge.id, from: copy.get(edge.from)!, to: copy.get(edge.to)!, units, read: new Set([...units].filter((u) => edge.read.has(u))) };
@@ -209,7 +219,7 @@ export function mapAround(map: IncludeMap, file: Sid): IncludeMap | null {
   return part(
     [...map.nodes.values()].filter((x) => h.nodes.has(x.file)),
     map.edges.filter((e) => h.edges.has(e.id)).map((edge) => ({ edge, units: h.edges.get(edge.id)! })),
-    (x) => x.value,
+    (x) => ({ total: x.value, own: x.own }),
   );
 }
 
@@ -224,6 +234,6 @@ export function mapOfUnit(m: Model, map: IncludeMap, u: number): IncludeMap | nu
   return part(
     new Set(edges.flatMap((e) => [e.from, e.to])),
     edges.map((edge) => ({ edge, units: new Set([u]) })),
-    (n) => (n.file === source ? own : m.belowByUnit(n.file).get(u)?.total ?? 0),
+    (n) => (n.file === source ? { total: own, own } : m.belowByUnit(n.file).get(u) ?? { total: 0, own: 0 }),
   );
 }

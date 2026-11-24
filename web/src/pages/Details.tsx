@@ -210,15 +210,15 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
         <UnitBars
           m={m}
           values={by.total}
-          own={by.own}
+          overlaps
           label="all units"
           total={below}
           partition
           facts={
             <>
               <Fact value={`${by.total.size} of ${m.nUnits}`} label="units" title="Units whose includes lead to it" />
-              <Fact mark="own" value={dur(own)} label="itself" title="Reading the file, without what it includes" />
-              <Fact mark="shared" value={dur(below - own)} label="included" title="Reading the files it includes; other headers may include them, too" />
+              <Fact value={dur(own)} label="itself" title="Reading the file, without what it includes" />
+              <Fact value={dur(below - own)} label="included" title="Reading the files it includes; other headers may include them, too" />
               <Fact value={m.below(file)?.count ?? 0} label="files" title="Files its includes lead to, in any unit" />
               <Fact value={h.bytes != null ? size(h.bytes) : "unknown"} label="size" title="Size of the file" />
               {h.cost && (

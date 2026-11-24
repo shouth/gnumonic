@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Includes from units' sources on the left, through project headers, to
-// headers from outside on the right. Boxes are filled by their time; a file or
+// headers from outside on the right. Boxes are filled by their time, those of
+// headers hatched: they overlap, as headers include the same files. A file or
 // an include that is selected shows the paths through it. Files that do not
 // fit into a column are counted below it, and how many of them a selection
 // reaches.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Model } from "../data/model";
 import { highlightEdge, highlightNode, type Highlight, type IncludeMap as Graph, type MapEdge, type MapNode } from "../data/includeMap";
 import type { Sid } from "../data/types";
@@ -45,6 +46,7 @@ interface Props {
 
 export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props) {
   const box = useRef<HTMLDivElement>(null);
+  const hatch = "im" + useId().replace(/\W/g, "");
   const [width, setWidth] = useState(1150);
   const [hovered, setHovered] = useState<Target | null>(null);
   const [selected, setSelected] = useState<Target | null>(null);
@@ -163,6 +165,14 @@ export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props
       </div>
       <div ref={box} className="im-box" onMouseLeave={leave}>
         <svg width={width} height={layout.height + HEAD + 4} role="img" aria-label="Includes of the project">
+          <defs>
+            {(["project", "external"] as const).map((kind) => (
+              <pattern key={kind} id={`${hatch}-${kind}`} className={"im-hatch " + kind} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                <rect width="6" height="6" />
+                <line x1="0" y1="0" x2="0" y2="6" />
+              </pattern>
+            ))}
+          </defs>
           {layout.columns.map((list, c) => {
             const kind = list[0]?.kind;
             return kind && layout.columns[c - 1]?.[0]?.kind !== kind ? (
@@ -200,7 +210,7 @@ export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props
                 onClick={() => click(n)}
               >
                 <rect className="bg" width={w} height={BOX} rx={2} />
-                <rect className="fill" width={Math.max((w * n.value) / layout.max[n.kind], 1)} height={BOX} rx={2} />
+                <rect className="fill" width={Math.max((w * n.value) / layout.max[n.kind], 1)} height={BOX} rx={2} fill={n.kind === "source" ? undefined : `url(#${hatch}-${n.kind})`} />
                 <text x={7} y={12.5}>{short(base(name(n)))}</text>
               </g>
             ))}
@@ -362,7 +372,10 @@ function Selected({ m, target, light, edges, single, focus, onClose }: { m: Mode
         {target.kind === "source" ? (
           <Fact value={dur(target.value)} label="preprocessing" />
         ) : (
-          <Fact value={dur(target.value)} label="with includes" title={"Reading it and all it includes" + (single ? "" : ", in all units")} />
+          <>
+            <Fact value={dur(target.own)} label="itself" title={"Reading it, without what it includes" + (single ? "" : ", in all units")} />
+            <Fact value={dur(target.value)} label="with includes" title={"Reading it and all it includes" + (single ? "" : ", in all units")} />
+          </>
         )}
         {!single && <Fact value={target.units.size} label={target.units.size === 1 ? "unit" : "units"} />}
         {target.kind !== "source" && <Fact value={into} label={into === 1 ? "includer" : "includers"} title="Files of the project with an include of it" />}
