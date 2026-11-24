@@ -190,7 +190,6 @@ impl UnitPasses {
             e.2 += p.count;
         }
         let mut on_functions: HashMap<usize, u64> = HashMap::new();
-        let recorded = !r.functions.passes.is_empty();
         for f in r.functions.iter() {
             for &(p, ns) in f.pass_times {
                 if let Some(&n) = nodes.get(p) {
@@ -208,11 +207,7 @@ impl UnitPasses {
             self.node.push(n as i64);
             self.self_ns.push(ns);
             let functions = on_functions.get(&n).copied().unwrap_or(0);
-            self.whole_ns.push(if recorded {
-                ns.saturating_sub(functions)
-            } else {
-                0
-            });
+            self.whole_ns.push(ns.saturating_sub(functions));
             self.gc_ns.push(gc);
             self.count.push(count);
         }
@@ -281,26 +276,15 @@ impl PassFunctions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::invocation::test_record;
 
     fn record(passes: serde_json::Value) -> Invocation {
-        let value = serde_json::json!({
-            "schema": crate::invocation::SCHEMA,
-            "gcc": {"version": "16.2.0"},
-            "process": {"pid": 1, "ppid": 0, "cwd": "/", "argv": []},
-            "unit": {},
-            "time": {"start_ns": 0, "end_ns": 1, "user_ns": 0, "sys_ns": 0},
-            "memory": {"peak_rss_bytes": 0},
-            "timevars": null,
-            "passes": passes,
-            "status": {"errors": false},
-            "diagnostics": {"markers_without_pass": 0, "stale_pass_frames": 0, "timer_owned": false, "finish_ns": 0}
-        });
-        Invocation::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap()
+        test_record(serde_json::json!({"passes": passes}))
     }
 
     fn pass(name: &str, parent: i64) -> serde_json::Value {
         serde_json::json!({"name": name, "type": "gimple", "list": "rest", "parent": parent,
-                           "count": 1, "inclusive_ns": 0, "self_ns": 0})
+                           "instance": 0, "count": 1, "inclusive_ns": 0, "self_ns": 0, "gc_ns": 0})
     }
 
     /// Interns strings for a test.
@@ -324,20 +308,16 @@ mod tests {
         let mut sid = strings();
         let mut tree = PassTree::default();
         let nodes = tree.nodes_of(&r, &mut sid);
-        let whole = |r: &Invocation| {
-            let mut u = UnitPasses::default();
-            u.push(0, r, &nodes);
-            (u.self_ns, u.whole_ns)
-        };
-        // Without functions' pass times it is not known.
-        assert_eq!(whole(&r), (vec![50, 30], vec![0, 0]));
         r.functions = serde_json::from_value(serde_json::json!({
             "files": [],
             "list": [["f", null, -1, 0, 40, 0], ["g", null, -1, 0, 0, 0]],
-            "passes": [[[0, 10], [1, 30]], []]
+            "passes": [[[0, 10], [1, 30]], []],
+            "bodies": [null, null]
         }))
         .unwrap();
-        assert_eq!(whole(&r), (vec![50, 30], vec![40, 0]));
+        let mut u = UnitPasses::default();
+        u.push(0, &r, &nodes);
+        assert_eq!((u.self_ns, u.whole_ns), (vec![50, 30], vec![40, 0]));
     }
 
     #[test]

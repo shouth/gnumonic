@@ -83,10 +83,6 @@ impl Bodies {
         self.by_file.add(&[file, kind, group, name], body.self_ns);
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.by_kind.children.is_empty()
-    }
-
     /// Adds a unit's bodies to those of all units.
     pub fn merge(&mut self, unit: &Bodies) {
         self.by_kind.merge(&unit.by_kind);

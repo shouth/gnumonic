@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // In development, the page reads the view data from GNUMONIC_VIEW (a JSON file,
-// gnumonic.view/1), served at /view.json. The production build is one HTML file
+// gnumonic.view/2), served at /view.json. The production build is one HTML file
 // with a placeholder that the CLI replaces with the embedded data.
 
 import { readFileSync } from "node:fs";

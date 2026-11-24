@@ -106,7 +106,7 @@ namespace {
 
 using gnumonic::JsonWriter;
 
-constexpr const char *kSchema = "gnumonic.invocation/1";
+constexpr const char *kSchema = "gnumonic.invocation/2";
 constexpr const char *kMarkerName = "*gnumonic_marker";
 
 std::uint64_t now_ns()

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The per-compiler-process record written by the gnumonic plugin
-// (schema "gnumonic.invocation/1"), and normalization of GCC's timevar report.
+// (schema "gnumonic.invocation/2"), and normalization of GCC's timevar report.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -9,30 +9,24 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-pub const SCHEMA: &str = "gnumonic.invocation/1";
+pub const SCHEMA: &str = "gnumonic.invocation/2";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Invocation {
-    pub schema: String,
     pub gcc: GccInfo,
     pub process: ProcessInfo,
     pub unit: UnitInfo,
     pub time: TimeInfo,
     pub memory: MemoryInfo,
-    #[serde(default)]
     pub gc: GcStats,
-    /// The plugin's own time; empty in records without it.
-    #[serde(default)]
+    /// The plugin's own time.
     pub own: Own,
-    #[serde(default)]
     pub phase_marks: PhaseMarks,
     pub timevars: Option<RawTimevars>,
     pub passes: Vec<PassStat>,
     /// Every function that was parsed or optimized.
-    #[serde(default)]
     pub functions: FunctionTable,
     /// Include tree; absent for non-C-family compilers (e.g. lto1).
-    #[serde(default)]
     pub includes: Option<Includes>,
     pub status: Status,
     pub diagnostics: Diagnostics,
@@ -95,8 +89,7 @@ pub struct MemoryInfo {
 pub struct GcStats {
     pub count: u64,
     pub wall_ns: u64,
-    /// Every collection: (start, duration); empty in records without it.
-    #[serde(default)]
+    /// Every collection: (start, duration).
     pub events: Vec<(u64, u64)>,
 }
 
@@ -184,7 +177,7 @@ pub enum RawTimevars {
 }
 
 /// One pass instance (a pass name can occur at several places in GCC's
-/// pipeline); older records have one entry per name instead.
+/// pipeline).
 #[derive(Debug, Clone, Deserialize)]
 pub struct PassStat {
     pub name: String,
@@ -195,30 +188,22 @@ pub struct PassStat {
     /// "late_ipa", "rest" or "other".
     pub list: String,
     /// Index of the enclosing pass instance in the record's passes, -1 at
-    /// the top of a list (or when not recorded).
-    #[serde(default = "no_parent")]
+    /// the top of a list.
     pub parent: i64,
-    /// GCC's static_pass_number of the instance (0 when not recorded).
-    #[serde(default)]
+    /// GCC's static_pass_number of the instance.
     pub instance: i64,
     pub count: u64,
     pub inclusive_ns: u64,
     pub self_ns: u64,
     /// Garbage collection while this was the innermost pass (excluded from
-    /// its self time); 0 when not recorded.
-    #[serde(default)]
+    /// its self time).
     pub gc_ns: u64,
-}
-
-fn no_parent() -> i64 {
-    -1
 }
 
 /// A function as the plugin writes it: [name, assembler name, file index or
 /// -1, line, passes_ns, flags (1 comdat, 2 public, 4 declared inline)].
-/// Records written before function bodies were measured have another number
-/// before the flags, the time of some functions' parsing; it is not read.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(from = "(String, Option<String>, i64, i64, u64, u8)")]
 pub struct FunctionRow {
     pub name: String,
     pub asm_name: Option<String>,
@@ -228,44 +213,17 @@ pub struct FunctionRow {
     pub flags: u8,
 }
 
-impl<'de> Deserialize<'de> for FunctionRow {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        use serde::de::{Error, SeqAccess, Visitor};
-        struct Row;
-        impl<'de> Visitor<'de> for Row {
-            type Value = FunctionRow;
-
-            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("a function row")
-            }
-
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<FunctionRow, A::Error> {
-                fn next<'de, T: Deserialize<'de>, A: SeqAccess<'de>>(
-                    seq: &mut A,
-                ) -> Result<T, A::Error> {
-                    seq.next_element()?
-                        .ok_or_else(|| A::Error::custom("function row too short"))
-                }
-                let name = next(&mut seq)?;
-                let asm_name = next(&mut seq)?;
-                let file = next(&mut seq)?;
-                let line = next(&mut seq)?;
-                let passes_ns = next(&mut seq)?;
-                let mut flags: u64 = next(&mut seq)?;
-                if let Some(last) = seq.next_element()? {
-                    flags = last;
-                }
-                Ok(FunctionRow {
-                    name,
-                    asm_name,
-                    file,
-                    line,
-                    passes_ns,
-                    flags: flags as u8,
-                })
-            }
+impl From<(String, Option<String>, i64, i64, u64, u8)> for FunctionRow {
+    fn from(row: (String, Option<String>, i64, i64, u64, u8)) -> Self {
+        let (name, asm_name, file, line, passes_ns, flags) = row;
+        FunctionRow {
+            name,
+            asm_name,
+            file,
+            line,
+            passes_ns,
+            flags,
         }
-        d.deserialize_seq(Row)
     }
 }
 
@@ -327,12 +285,9 @@ pub struct FunctionTable {
     pub list: Vec<FunctionRow>,
     pub files: Vec<String>,
     /// Parallel to `list`: (index into the record's passes, self ns) for
-    /// every pass run on the function. Empty in records without it.
-    #[serde(default)]
+    /// every pass run on the function.
     pub passes: Vec<Vec<(usize, u64)>>,
     /// Parallel to `list`: the front end's time in the function's body.
-    /// Empty in records without it.
-    #[serde(default)]
     pub bodies: Vec<Option<BodyRow>>,
 }
 
@@ -398,13 +353,10 @@ pub struct Includes {
     /// preprocessing ns). In C++ this is preprocessing and lexing only.
     pub nodes: Vec<(usize, i64, u64)>,
     /// Every #include directive, also those that read nothing (a file
-    /// already read under an include guard or #pragma once); empty in
-    /// records without them.
-    #[serde(default)]
+    /// already read under an include guard or #pragma once).
     pub directives: Vec<IncludeDirective>,
     /// Parallel to `directives`: the file each names, as GCC finds it (index
-    /// into `files`, -1 if not known). Empty in records without it.
-    #[serde(default)]
+    /// into `files`, -1 if not known).
     pub directive_files: Vec<i64>,
 }
 
@@ -439,16 +391,12 @@ pub struct Diagnostics {
     pub markers_without_pass: u64,
     pub stale_pass_frames: u64,
     /// Function bodies whose end was seen without a start.
-    #[serde(default)]
     pub bodies_unmatched: u64,
     /// Function bodies given up because an enclosing one ended first, and
     /// their time, which no other body has.
-    #[serde(default)]
     pub bodies_dropped: u64,
-    #[serde(default)]
     pub bodies_dropped_ns: u64,
     /// Function bodies still open at the end.
-    #[serde(default)]
     pub bodies_open: u64,
     pub timer_owned: bool,
     pub finish_ns: u64,
@@ -504,19 +452,10 @@ impl Invocation {
         Ok(serde_json::from_value(value)?)
     }
 
-    /// Read a record, plain (`.json`, as the plugin writes it) or compressed
-    /// (`.json.gz`, after the CLI packed the session).
+    /// Read a record as the plugin writes it.
     pub fn read(path: &Path) -> Result<Self> {
-        let mut data =
+        let data =
             std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
-        if path.extension().is_some_and(|e| e == "gz") {
-            use std::io::Read;
-            let mut plain = Vec::new();
-            flate2::read::GzDecoder::new(data.as_slice())
-                .read_to_end(&mut plain)
-                .with_context(|| format!("cannot decompress {}", path.display()))?;
-            data = plain;
-        }
         Self::from_slice(&data).with_context(|| format!("invalid record {}", path.display()))
     }
 
@@ -689,6 +628,34 @@ fn parse_size_amount(token: &str) -> Option<u64> {
     digits.parse::<u64>().ok().map(|n| n * scale)
 }
 
+/// A record of a unit that did nothing, with `fields` instead of its own.
+#[cfg(test)]
+pub(crate) fn test_record(fields: serde_json::Value) -> Invocation {
+    let mut value = serde_json::json!({
+        "schema": SCHEMA,
+        "gcc": {"version": "16.2.0", "frontend": "cc1plus"},
+        "process": {"pid": 1, "ppid": 0, "cwd": "/", "argv": []},
+        "unit": {},
+        "time": {"start_ns": 0, "end_ns": 1, "user_ns": 0, "sys_ns": 0},
+        "memory": {"peak_rss_bytes": 0},
+        "gc": {"count": 0, "wall_ns": 0, "events": []},
+        "own": {"phases": [0, 0, 0, 0, 0, 0, 0, 0], "hooks": []},
+        "phase_marks": {},
+        "timevars": null,
+        "passes": [],
+        "functions": {"list": [], "files": [], "passes": [], "bodies": []},
+        "includes": null,
+        "status": {"errors": false},
+        "diagnostics": {"markers_without_pass": 0, "stale_pass_frames": 0, "bodies_unmatched": 0,
+                        "bodies_dropped": 0, "bodies_dropped_ns": 0, "bodies_open": 0,
+                        "timer_owned": false, "finish_ns": 0}
+    });
+    for (name, field) in fields.as_object().unwrap() {
+        value[name] = field.clone();
+    }
+    Invocation::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -744,31 +711,10 @@ Time variable                                   usr           sys          wall 
     }
 
     fn record_with_marks(start: u64, end: u64, marks: serde_json::Value) -> Invocation {
-        let value = serde_json::json!({
-            "schema": SCHEMA,
-            "gcc": {"version": "16.2.0"},
-            "process": {"pid": 1, "ppid": 0, "cwd": "/", "argv": []},
-            "unit": {},
+        test_record(serde_json::json!({
             "time": {"start_ns": start, "end_ns": end, "user_ns": 0, "sys_ns": 0},
-            "memory": {"peak_rss_bytes": 0},
             "phase_marks": marks,
-            "timevars": null,
-            "passes": [],
-            "functions": {"list": [], "files": []},
-            "status": {"errors": false},
-            "diagnostics": {"markers_without_pass": 0, "stale_pass_frames": 0, "timer_owned": false, "finish_ns": 0}
-        });
-        Invocation::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap()
-    }
-
-    #[test]
-    fn function_rows_with_and_without_the_old_parse_time() {
-        let rows: Vec<FunctionRow> = serde_json::from_str(
-            r#"[["f", "_Z1fv", 0, 3, 100, 2], ["f", "_Z1fv", 0, 3, 100, 55, 2]]"#,
-        )
-        .unwrap();
-        assert_eq!(rows[0], rows[1]);
-        assert_eq!((rows[0].passes_ns, rows[0].flags), (100, 2));
+        }))
     }
 
     #[test]

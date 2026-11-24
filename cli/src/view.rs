@@ -25,7 +25,7 @@ use crate::pass_tree::{
 use crate::paths::{display_path, is_pseudo_file};
 use crate::summary::{BuildStats, SessionExit, SessionInfo, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/1";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/2";
 
 type Sid = i64;
 
@@ -48,8 +48,8 @@ pub struct View<'a> {
     /// The self time of each pass instance on each function (by identity
     /// key) in each unit, kept at every level by the function-passes limit.
     function_passes: FunctionPasses,
-    /// The front end's time in function bodies; null when no unit has it.
-    body_tree: Option<BodyTrees>,
+    /// The front end's time in function bodies.
+    body_tree: BodyTrees,
     /// Of the functions and templates with optimization time.
     group_bodies: GroupBodyColumns,
     function_bodies: FunctionBodyColumns,
@@ -542,7 +542,7 @@ pub fn build<'a>(
         unit_passes,
         function_passes,
         pass_tree,
-        body_tree: (!build_bodies.is_empty()).then_some(body_tree),
+        body_tree,
         group_bodies,
         function_bodies,
         inline_functions: inline_functions.into_iter().collect(),

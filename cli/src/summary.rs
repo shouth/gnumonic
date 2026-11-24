@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::functions::{self, GroupTotal};
@@ -18,15 +18,14 @@ use crate::paths::{display_path, normalize};
 /// What the CLI records about the build itself (session.json).
 #[derive(Debug, Clone, Deserialize)]
 pub struct SessionInfo {
+    pub schema: String,
     pub command: Vec<String>,
     pub cwd: String,
     pub start_ns: u64,
     pub end_ns: Option<u64>,
     pub exit: Option<SessionExit>,
     pub timevars: String,
-    #[serde(default)]
     pub unmeasured_compilers: Vec<UnmeasuredCompiler>,
-    #[serde(default)]
     pub ccache: bool,
     pub host: SessionHost,
 }
@@ -149,7 +148,6 @@ pub struct TimevarTotal {
     pub units: usize,
 }
 
-/// Load a session directory: session.json and every record in inv/.
 /// Load a session: session.json and its records, from the packed store when
 /// the session has been packed, otherwise from the plugin's records in inv/.
 pub fn load(dir: &Path) -> Result<(SessionInfo, Vec<Invocation>, Vec<PathBuf>)> {
@@ -158,6 +156,14 @@ pub fn load(dir: &Path) -> Result<(SessionInfo, Vec<Invocation>, Vec<PathBuf>)> 
         &fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?,
     )
     .with_context(|| format!("invalid {}", path.display()))?;
+    if session.schema != crate::run::SESSION_SCHEMA {
+        bail!(
+            "{} is from another version of gnumonic (schema {:?}, expected {:?})",
+            dir.display(),
+            session.schema,
+            crate::run::SESSION_SCHEMA
+        );
+    }
     if crate::store::exists(dir) {
         let (records, unreadable) = crate::store::read(dir)?;
         return Ok((session, records, unreadable));
@@ -570,7 +576,7 @@ fn sweep(records: &[Invocation]) -> Sweep {
 
 fn is_record(path: &Path) -> bool {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    name.ends_with(".json") || name.ends_with(".json.gz")
+    name.ends_with(".json")
 }
 
 /// The most recent session in `<dir>/.gnumonic`.
@@ -598,22 +604,15 @@ pub fn latest_session(dir: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::invocation::test_record;
 
     fn record(start: u64, end: u64, rss: u64) -> Invocation {
-        let value = serde_json::json!({
-            "schema": crate::invocation::SCHEMA,
-            "gcc": {"version": "16.2.0", "frontend": "cc1plus"},
+        test_record(serde_json::json!({
             "process": {"pid": 1, "ppid": 0, "cwd": "/src/build", "argv": []},
             "unit": {"main_input": "../a.cc"},
             "time": {"start_ns": start, "end_ns": end, "user_ns": 0, "sys_ns": 0},
             "memory": {"peak_rss_bytes": rss},
-            "timevars": null,
-            "passes": [],
-            "functions": {"list": [], "files": []},
-            "status": {"errors": false},
-            "diagnostics": {"markers_without_pass": 0, "stale_pass_frames": 0, "timer_owned": false, "finish_ns": 0}
-        });
-        Invocation::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap()
+        }))
     }
 
     #[test]

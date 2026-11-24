@@ -26,7 +26,7 @@ use crate::invocation::{
     UnitInfo,
 };
 
-pub const STORE_SCHEMA: &str = "gnumonic.store/1";
+pub const STORE_SCHEMA: &str = "gnumonic.store/2";
 pub const STORE_FILE: &str = "data.json.gz";
 
 /// String table index; -1 for none.
@@ -38,11 +38,7 @@ struct Store {
     strings: Vec<String>,
     units: Vec<UnitRow>,
     functions: FunctionColumns,
-    /// Absent in stores written before it was recorded.
-    #[serde(default)]
     function_passes: FunctionPassColumns,
-    /// Absent in stores written before it was recorded.
-    #[serde(default)]
     bodies: BodyColumns,
     includes: IncludeColumns,
     /// Size of each included file, by path.
@@ -55,7 +51,6 @@ struct Store {
 
 #[derive(Serialize, Deserialize)]
 struct UnitRow {
-    record_schema: String,
     gcc: GccInfo,
     pid: i64,
     ppid: i64,
@@ -65,8 +60,6 @@ struct UnitRow {
     time: TimeInfo,
     memory: MemoryInfo,
     gc: GcStats,
-    /// Absent in stores written before it was recorded.
-    #[serde(default)]
     own: Own,
     phase_marks: PhaseMarks,
     status: Status,
@@ -114,8 +107,7 @@ struct IncludeColumns {
     /// Index of the parent node within the same unit, -1 for the main file.
     parent: Vec<i64>,
     preprocess_ns: Vec<u64>,
-    /// The #include directives; absent in stores written before.
-    #[serde(default)]
+    /// The #include directives.
     directives: DirectiveColumns,
 }
 
@@ -130,8 +122,7 @@ struct DirectiveColumns {
     angle: Vec<u8>,
     line: Vec<i64>,
     target: Vec<i64>,
-    /// The file it names, -1 if not known; absent in stores written before.
-    #[serde(default)]
+    /// The file it names, -1 if not known.
     file: Vec<Sid>,
 }
 
@@ -141,13 +132,9 @@ struct PassColumns {
     name: Vec<Sid>,
     kind: Vec<Sid>,
     list: Vec<Sid>,
-    /// Enclosing instance (index among the unit's passes); absent in stores
-    /// written before instances were recorded.
-    #[serde(default)]
+    /// Enclosing instance (index among the unit's passes).
     parent: Vec<i64>,
-    #[serde(default)]
     instance: Vec<i64>,
-    #[serde(default)]
     gc_ns: Vec<u64>,
     count: Vec<u64>,
     inclusive_ns: Vec<u64>,
@@ -211,7 +198,6 @@ pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Resu
         let u = u as u32;
         let timevars = r.timevars().unwrap_or_default();
         store.units.push(UnitRow {
-            record_schema: r.schema.clone(),
             gcc: r.gcc.clone(),
             pid: r.process.pid,
             ppid: r.process.ppid,
@@ -384,7 +370,6 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
         .units
         .iter()
         .map(|u| Invocation {
-            schema: u.record_schema.clone(),
             gcc: u.gcc.clone(),
             process: ProcessInfo {
                 pid: u.pid,
@@ -441,37 +426,29 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
         });
     }
 
-    // Function bodies, for stores that have them.
+    // Pass times and bodies of functions.
+    for r in &mut records {
+        r.functions.passes = vec![Vec::new(); r.functions.list.len()];
+        r.functions.bodies = vec![None; r.functions.list.len()];
+    }
     let b = &store.bodies;
-    if !b.function.is_empty() {
-        for r in &mut records {
-            r.functions.bodies = vec![None; r.functions.list.len()];
-        }
-        for i in 0..b.function.len() {
-            let row = b.function[i] as usize;
-            let Some(r) = f.unit.get(row).and_then(|&u| records.get_mut(u as usize)) else {
-                continue;
-            };
-            if let Some(body) = r.functions.bodies.get_mut(local[row]) {
-                *body = Some((b.kind[i], b.clone[i], b.inclusive_ns[i], b.self_ns[i]));
-            }
+    for i in 0..b.function.len() {
+        let row = b.function[i] as usize;
+        let Some(r) = f.unit.get(row).and_then(|&u| records.get_mut(u as usize)) else {
+            continue;
+        };
+        if let Some(body) = r.functions.bodies.get_mut(local[row]) {
+            *body = Some((b.kind[i], b.clone[i], b.inclusive_ns[i], b.self_ns[i]));
         }
     }
-
-    // Pass times of functions, for stores that have them.
     let fp = &store.function_passes;
-    if !fp.function.is_empty() {
-        for r in &mut records {
-            r.functions.passes = vec![Vec::new(); r.functions.list.len()];
-        }
-        for i in 0..fp.function.len() {
-            let row = fp.function[i] as usize;
-            let Some(r) = f.unit.get(row).and_then(|&u| records.get_mut(u as usize)) else {
-                continue;
-            };
-            if let Some(list) = r.functions.passes.get_mut(local[row]) {
-                list.push((fp.pass[i] as usize, fp.self_ns[i]));
-            }
+    for i in 0..fp.function.len() {
+        let row = fp.function[i] as usize;
+        let Some(r) = f.unit.get(row).and_then(|&u| records.get_mut(u as usize)) else {
+            continue;
+        };
+        if let Some(list) = r.functions.passes.get_mut(local[row]) {
+            list.push((fp.pass[i] as usize, fp.self_ns[i]));
         }
     }
 
@@ -511,14 +488,12 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
                 d.line[i],
                 d.target[i],
             ));
-            if let Some(&sid) = d.file.get(i) {
-                let file = if sid >= 0 {
-                    include_file(d.unit[i] as usize, includes, sid) as i64
-                } else {
-                    -1
-                };
-                includes.directive_files.push(file);
-            }
+            let file = if d.file[i] >= 0 {
+                include_file(d.unit[i] as usize, includes, d.file[i]) as i64
+            } else {
+                -1
+            };
+            includes.directive_files.push(file);
         }
     }
 
@@ -529,9 +504,9 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
                 name: s(p.name[i]),
                 kind: s(p.kind[i]),
                 list: s(p.list[i]),
-                parent: p.parent.get(i).copied().unwrap_or(-1),
-                instance: p.instance.get(i).copied().unwrap_or(0),
-                gc_ns: p.gc_ns.get(i).copied().unwrap_or(0),
+                parent: p.parent[i],
+                instance: p.instance[i],
+                gc_ns: p.gc_ns[i],
                 count: p.count[i],
                 inclusive_ns: p.inclusive_ns[i],
                 self_ns: p.self_ns[i],
@@ -583,11 +558,10 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::invocation::test_record;
 
     fn sample() -> Invocation {
-        let value = serde_json::json!({
-            "schema": crate::invocation::SCHEMA,
-            "gcc": {"version": "16.2.0", "frontend": "cc1plus"},
+        test_record(serde_json::json!({
             "process": {"pid": 7, "ppid": 1, "cwd": "/b", "argv": ["cc1plus", "-O2", "/p/a.cc"]},
             "unit": {"main_input": "/p/a.cc"},
             "time": {"start_ns": 10, "end_ns": 90, "user_ns": 5, "sys_ns": 1},
@@ -600,8 +574,8 @@ mod tests {
                  "children": [{"name": "template instantiation", "elapsed": {"wall": 0.25, "ggc_mem": 4}}]},
                 {"name": "TOTAL", "elapsed": {"wall": 1.0, "ggc_mem": 20}}
             ]}},
-            "passes": [{"name": "pre", "type": "gimple", "list": "rest", "count": 3, "inclusive_ns": 9, "self_ns": 8},
-                       {"name": "ira", "type": "rtl", "list": "rest", "count": 1, "inclusive_ns": 4, "self_ns": 4}],
+            "passes": [{"name": "pre", "type": "gimple", "list": "rest", "parent": -1, "instance": 7, "gc_ns": 1, "count": 3, "inclusive_ns": 9, "self_ns": 8},
+                       {"name": "ira", "type": "rtl", "list": "rest", "parent": 0, "instance": 9, "gc_ns": 0, "count": 1, "inclusive_ns": 4, "self_ns": 4}],
             "functions": {"files": ["/p/a.h", "/p/a.cc"], "list": [
                 ["f<int>", "_Z1fIiEvv", 0, 3, 100, 1],
                 ["main", "main", 1, 9, 50, 2],
@@ -614,10 +588,7 @@ mod tests {
                          "directives": [[-1, "include", "a.h", 0, 1, 0], [0, "include", "a.h", 0, 2, -1],
                                         [0, "include", "a.h", 0, 3, -1]],
                          "directive_files": [0, -1, 2]},
-            "status": {"errors": false},
-            "diagnostics": {"markers_without_pass": 1, "stale_pass_frames": 0, "timer_owned": true, "finish_ns": 4}
-        });
-        Invocation::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap()
+        }))
     }
 
     #[test]
@@ -656,7 +627,7 @@ mod tests {
         };
         assert_eq!(named(ib), named(ia));
         assert_eq!(named(ib)[2], Some(("/p/x/../a.h".to_owned(), Some(42))));
-        assert_eq!(b.passes[0].self_ns, 8);
+        assert_eq!(format!("{:?}", b.passes), format!("{:?}", a.passes));
         assert_eq!(b.gc.events, a.gc.events);
         assert_eq!(b.own, a.own);
     }

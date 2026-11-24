@@ -277,6 +277,7 @@ fn postorder(next: &[Vec<usize>]) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::invocation::test_record;
 
     /// A unit's reach, from its files, include nodes and directives.
     fn reach(nodes: serde_json::Value, directives: serde_json::Value, named: &[i64]) -> Reach {
@@ -285,20 +286,11 @@ mod tests {
             .iter()
             .map(|f| serde_json::json!({"path": format!("/i/{f}"), "bytes": 1}))
             .collect();
-        let value = serde_json::json!({
-            "schema": crate::invocation::SCHEMA,
-            "gcc": {"version": "16.2.0"},
+        let r = test_record(serde_json::json!({
             "process": {"pid": 1, "ppid": 0, "cwd": "/p", "argv": []},
             "unit": {"main_input": "a.cc"},
-            "time": {"start_ns": 0, "end_ns": 1, "user_ns": 0, "sys_ns": 0},
-            "memory": {"peak_rss_bytes": 0},
-            "timevars": null,
-            "passes": [],
             "includes": {"files": files, "nodes": nodes, "directives": directives, "directive_files": named},
-            "status": {"errors": false},
-            "diagnostics": {"markers_without_pass": 0, "stale_pass_frames": 0, "timer_owned": false, "finish_ns": 0}
-        });
-        let r = Invocation::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap();
+        }));
         Reach::new(&r, |p| p.rsplit('/').next().unwrap().to_owned()).unwrap()
     }
 

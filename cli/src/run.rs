@@ -26,7 +26,7 @@ use crate::embedded;
 use crate::plugin_cache::{self, BuildOptions};
 use crate::{report, store, summary};
 
-pub const SESSION_SCHEMA: &str = "gnumonic.session/1";
+pub const SESSION_SCHEMA: &str = "gnumonic.session/2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum TimevarsMode {

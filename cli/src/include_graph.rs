@@ -190,6 +190,7 @@ impl ProjectGraph {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::invocation::test_record;
 
     fn record(
         files: &[&str],
@@ -200,20 +201,12 @@ mod tests {
             .iter()
             .map(|p| serde_json::json!({"path": p, "bytes": null}))
             .collect();
-        let value = serde_json::json!({
-            "schema": crate::invocation::SCHEMA,
-            "gcc": {"version": "16.2.0"},
+        let named = vec![-1; directives.as_array().unwrap().len()];
+        test_record(serde_json::json!({
             "process": {"pid": 1, "ppid": 0, "cwd": "/p", "argv": []},
             "unit": {"main_input": "src/a.cc"},
-            "time": {"start_ns": 0, "end_ns": 1, "user_ns": 0, "sys_ns": 0},
-            "memory": {"peak_rss_bytes": 0},
-            "timevars": null,
-            "passes": [],
-            "includes": {"files": files, "nodes": nodes, "directives": directives},
-            "status": {"errors": false},
-            "diagnostics": {"markers_without_pass": 0, "stale_pass_frames": 0, "timer_owned": false, "finish_ns": 0}
-        });
-        Invocation::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap()
+            "includes": {"files": files, "nodes": nodes, "directives": directives, "directive_files": named},
+        }))
     }
 
     #[test]
