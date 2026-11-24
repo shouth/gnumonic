@@ -12,6 +12,7 @@ import { highlightEdge, highlightNode, type Highlight, type IncludeMap as Graph,
 import type { Sid } from "../data/types";
 import { dur } from "../format";
 import { href } from "../route";
+import { Path } from "./ui";
 
 const ROW = 22;
 const BOX = 17;
@@ -22,7 +23,14 @@ const isEdge = (t: Target): t is MapEdge => "id" in t;
 
 const units = (n: number) => `${n} unit${n === 1 ? "" : "s"}`;
 const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
-const KINDS = { source: "units", project: "project headers", external: "headers from outside" };
+/** The pages of a file: a header's, or those of a source's units. */
+function pagesOf(m: Model, n: MapNode): { label: string; to: string }[] {
+  if (n.kind !== "source") return m.headerMap.has(n.file) ? [{ label: "Open page", to: href.header(n.file) }] : [];
+  const of = m.unitsOf(n.file);
+  return of.map((u) => ({ label: of.length === 1 ? "Open page" : m.str(m.view.units.variant[u]) || base(m.unitName(u)), to: href.unit(u) }));
+}
+
+const KINDS = { source: "Units", project: "Project headers", external: "Headers from outside" };
 
 interface Props {
   m: Model;
@@ -103,7 +111,7 @@ export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props
   const w = Math.min(150, (width / C) * 0.74);
   const x = (c: number) => (c * (width - w)) / Math.max(C - 1, 1);
   const name = (n: MapNode) => m.str(n.file);
-  const chars = Math.floor((w - 8) / 6.3);
+  const chars = Math.floor((w - 13) / 6.3);
   const short = (s: string) => (s.length > chars ? s.slice(0, chars - 1) + "…" : s);
   const point = (e: React.MouseEvent, title: string, text: string) => {
     const r = box.current!.getBoundingClientRect();
@@ -146,12 +154,19 @@ export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props
 
   return (
     <div className={"include-map" + (single || focus !== undefined ? " part" : "")}>
+      <div className="im-bar">
+        {selected && fixed ? (
+          <Selected m={m} target={selected} light={fixed} edges={graph.edges} single={single} focus={focus} onClose={() => setSelected(null)} />
+        ) : (
+          <Legend single={single} />
+        )}
+      </div>
       <div ref={box} className="im-box" onMouseLeave={leave}>
         <svg width={width} height={layout.height + HEAD + 4} role="img" aria-label="Includes of the project">
           {layout.columns.map((list, c) => {
             const kind = list[0]?.kind;
             return kind && layout.columns[c - 1]?.[0]?.kind !== kind ? (
-              <text key={c} className="im-head" x={x(c)} y={12}>
+              <text key={c} className="im-head" x={c > 0 && c === C - 1 ? width : x(c)} y={12} textAnchor={c > 0 && c === C - 1 ? "end" : "start"}>
                 {KINDS[kind]}
               </text>
             ) : null;
@@ -186,7 +201,7 @@ export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props
               >
                 <rect className="bg" width={w} height={BOX} rx={2} />
                 <rect className="fill" width={Math.max((w * n.value) / layout.max[n.kind], 1)} height={BOX} rx={2} />
-                <text x={4} y={12.5}>{short(base(name(n)))}</text>
+                <text x={7} y={12.5}>{short(base(name(n)))}</text>
               </g>
             ))}
             {[...layout.more].map(([c, list]) => {
@@ -212,7 +227,6 @@ export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props
           </div>
         )}
       </div>
-      <Detail m={m} target={selected ?? hovered} light={fixed ?? light} edges={graph.edges} single={single} />
       {listed !== null && layout.more.has(listed) && <More m={m} all={layout.more.get(listed)!} list={reached(layout.more.get(listed)!, fixed)} of={fixed !== null} />}
     </div>
   );
@@ -220,8 +234,9 @@ export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props
 
 function FileName({ m, n }: { m: Model; n: MapNode }) {
   const path = m.str(n.file);
-  return m.headerMap.has(n.file) ? (
-    <a className="mono" href={href.header(n.file)} title={path}>
+  const pages = pagesOf(m, n);
+  return pages.length === 1 ? (
+    <a className="mono" href={pages[0].to} title={path}>
       {base(path)}
     </a>
   ) : (
@@ -249,58 +264,106 @@ function More({ m, all, list, of }: { m: Model; all: MapNode[]; list: MapNode[];
   );
 }
 
-/** What is selected, in words and numbers. */
-function Detail({ m, target, light, edges, single }: { m: Model; target: Target | null; light: Highlight | null; edges: MapEdge[]; single: boolean }) {
-  if (!target || !light) {
-    return (
-      <p className="im-detail muted">
-        Boxes are filled by time: of a unit, its preprocessing; of a header, that of it and all it includes{single ? "" : ", in all units"}. Lines are includes
-        {single && ", dashed where the file was already read"}. Select a file or a line to see the paths through it.
-      </p>
-    );
-  }
-  const str = (n: MapNode) => <span className="mono">{base(m.str(n.file))}</span>;
+function Legend({ single }: { single: boolean }) {
+  return (
+    <div className="im-legend">
+      <span title="Filled by its preprocessing time">
+        <i className="im-swatch source" /> unit
+      </span>
+      <span title={"Filled by the time reading it and all it includes" + (single ? "" : ", in all units")}>
+        <i className="im-swatch project" /> project header
+      </span>
+      <span title={"Filled by the time reading it and all it includes" + (single ? "" : ", in all units")}>
+        <i className="im-swatch external" /> header from outside
+      </span>
+      <span title={single ? "An include that read the file" : "An include; wider, in more units"}>
+        <i className="im-sample" /> include
+      </span>
+      <span title={single ? "The file was already read" : "In no unit did it read the file: it was already read"}>
+        <i className="im-sample skipped" /> already read
+      </span>
+      <span className="im-hint">Filled by time. Select a file or a line to see its paths.</span>
+    </div>
+  );
+}
+
+function Fact({ value, label, title, kind }: { value: string | number; label: string; title?: string; kind?: string }) {
+  return (
+    <span className={"im-fact" + (kind ? " " + kind : "")} title={title}>
+      <b>{value}</b> {label}
+    </span>
+  );
+}
+
+/** What is selected: its name and pages, and what is known of it. */
+function Selected({ m, target, light, edges, single, focus, onClose }: { m: Model; target: Target; light: Highlight; edges: MapEdge[]; single: boolean; focus?: Sid; onClose: () => void }) {
+  const pages = (nodes: MapNode[]) =>
+    nodes
+      .filter((n) => n.file !== focus && !(single && n.kind === "source"))
+      .flatMap((n) => {
+        const of = pagesOf(m, n);
+        return of.map((p) => (
+          <a key={p.to} href={p.to} title={`Open the page of ${m.str(n.file)}`}>
+            {of.length > 1 ? p.label : nodes.length > 1 ? base(m.str(n.file)) : "Open page"}
+            <span aria-hidden="true"> →</span>
+          </a>
+        ));
+      });
+  const head = (kind: string, name: React.ReactNode, nodes: MapNode[]) => (
+    <div className="im-line">
+      <span className="im-kind">{kind}</span>
+      <span className="mono im-name">{name}</span>
+      <span className="im-open">{pages(nodes)}</span>
+      <button className="im-close" aria-label="Clear the selection" onClick={onClose}>
+        ×
+      </button>
+    </div>
+  );
   if (isEdge(target)) {
     const other = light.otherUnits?.size ?? 0;
-    const outside = target.to.kind === "external" && "; headers from outside can lead to it as well, which is not shown";
-    if (single) {
-      return (
-        <p className="im-detail">
-          {str(target.from)} includes {str(target.to)}, {target.read.size ? "which read it" : "which was already read"}.{" "}
-          {other ? "Other includes of the project lead to it too (dashed)" : "No other include of the project leads to it"}
-          {outside}.
-        </p>
-      );
-    }
+    const outside = target.to.kind === "external" ? "; headers from outside can lead to it as well, which is not shown" : "";
+    const others = "Other includes of the project lead to the file too, in these units" + outside;
+    const none = "No other include of the project leads to the file, in these units" + outside;
     return (
-      <p className="im-detail">
-        {str(target.from)} includes {str(target.to)} in <b>{units(target.units.size)}</b>; it read the file in {target.read.size}. Other includes of the project
-        lead to {str(target.to)} too in <b>{other}</b> of these units (dashed), and none does in <b>{target.units.size - other}</b>
-        {outside}.
-      </p>
+      <>
+        {head(
+          "include",
+          <>
+            {base(m.str(target.from.file))} <span className="muted">→</span> {base(m.str(target.to.file))}
+          </>,
+          [target.from, target.to],
+        )}
+        <div className="im-facts">
+          {single ? (
+            <>
+              <Fact value={target.read.size ? "read" : "already read"} label={target.read.size ? "the file" : ""} />
+              <Fact value={other ? "other" : "no other"} label="paths to it" title={other ? others : none} kind={other ? "other" : undefined} />
+            </>
+          ) : (
+            <>
+              <Fact value={target.units.size} label="units" title="Units with this include" />
+              <Fact value={target.read.size} label="read the file" title="Units in which it read the file; in the others that was already read" />
+              <Fact value={other} label="with other paths to it" title={others} kind="other" />
+              <Fact value={target.units.size - other} label="with no other path" title={none} />
+            </>
+          )}
+        </div>
+      </>
     );
   }
   const into = edges.filter((e) => e.to === target).length;
   return (
-    <p className="im-detail">
-      <span className="mono">{m.str(target.file)}</span>
-      {m.headerMap.has(target.file) && (
-        <a className="bt-link" href={href.header(target.file)} title="Open its page">
-          →
-        </a>
-      )}
-      {target.kind === "source" ? (
-        <>
-          : {!single && <>compiled in <b>{units(target.units.size)}</b>, </>}
-          {dur(target.value)} preprocessing.
-        </>
-      ) : (
-        <>
-          : {!single && <>in <b>{units(target.units.size)}</b>, </>}
-          <b>{dur(target.value)}</b> reading it and all it includes. {into} file{into === 1 ? "" : "s"} of the project
-          include{into === 1 ? "s" : ""} it directly.
-        </>
-      )}
-    </p>
+    <>
+      {head(target.kind === "source" ? "unit" : target.kind === "project" ? "project header" : "header from outside", <Path path={m.str(target.file)} />, [target])}
+      <div className="im-facts">
+        {target.kind === "source" ? (
+          <Fact value={dur(target.value)} label="preprocessing" />
+        ) : (
+          <Fact value={dur(target.value)} label="with all it includes" title={"Reading it and all it includes" + (single ? "" : ", in all units")} />
+        )}
+        {!single && <Fact value={target.units.size} label={target.units.size === 1 ? "unit" : "units"} />}
+        {target.kind !== "source" && <Fact value={into} label={into === 1 ? "file includes it" : "files include it"} title="Files of the project with an include of it" />}
+      </div>
+    </>
   );
 }
