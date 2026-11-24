@@ -63,6 +63,8 @@ export interface Build {
   exit: { code: number } | { signal: number } | null;
   project_root: string;
   ccache: boolean;
+  /** Units with timevars that gnumonic does not understand. */
+  unread_timevars: number;
   unmeasured: { version: string; target: string; reason: string }[];
   wall_ns: number;
   cpus: number;

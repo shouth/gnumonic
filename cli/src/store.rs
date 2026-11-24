@@ -22,14 +22,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::invocation::{
     Diagnostics, FunctionRow, FunctionTable, GcStats, GccInfo, IncludedFile, Includes, Invocation,
-    MemoryInfo, Own, PassStat, PhaseMarks, ProcessInfo, RawTimevars, Status, TimeInfo, Timevar,
-    UnitInfo,
+    MemoryInfo, Own, PassStat, PhaseMarks, ProcessInfo, RawTimevars, Status, TimeInfo, UnitInfo,
 };
 
 use crate::strings::{Sid, Strings};
 
-pub const STORE_SCHEMA: &str = "gnumonic.store/3";
+pub const STORE_SCHEMA: &str = "gnumonic.store/4";
 pub const STORE_FILE: &str = "data.json.gz";
+
+#[derive(Deserialize)]
+struct Schema {
+    schema: String,
+}
 
 #[derive(Serialize, Deserialize)]
 struct Store {
@@ -42,7 +46,6 @@ struct Store {
     includes: IncludeColumns,
     included_files: FileColumns,
     passes: PassColumns,
-    timevars: TimevarColumns,
     /// Records that could not be read when packing; kept in inv/.
     unreadable: Vec<String>,
 }
@@ -63,9 +66,8 @@ struct UnitRow {
     status: Status,
     diagnostics: Diagnostics,
     has_includes: bool,
-    has_timevars: bool,
-    /// GCC's report as it is, when gnumonic does not understand it.
-    unread_timevars: Option<serde_json::Value>,
+    /// GCC's report as it is.
+    timevars: Option<RawTimevars>,
 }
 
 /// Columns of equal length; `unit` is the index into `units`.
@@ -151,16 +153,6 @@ struct PassColumns {
     self_ns: Vec<u64>,
 }
 
-#[derive(Serialize, Deserialize, Default)]
-struct TimevarColumns {
-    unit: Vec<u32>,
-    name: Vec<Sid>,
-    /// Index of the parent row within the same unit, -1 for top level.
-    parent: Vec<i64>,
-    wall_ns: Vec<u64>,
-    ggc_bytes: Vec<u64>,
-}
-
 impl Store {
     fn push_functions(&mut self, u: u32, r: &Invocation, strings: &mut Strings) {
         let f = &mut self.functions;
@@ -233,26 +225,6 @@ impl Store {
             p.count.push(pass.count);
             p.inclusive_ns.push(pass.inclusive_ns);
             p.self_ns.push(pass.self_ns);
-        }
-    }
-
-    fn push_timevars(&mut self, u: u32, timevars: &[Timevar], strings: &mut Strings) {
-        let mut push_timevar = |t: &Timevar, parent: i64, rows: &mut i64| -> i64 {
-            let tv = &mut self.timevars;
-            tv.unit.push(u);
-            tv.name.push(strings.id(&t.name));
-            tv.parent.push(parent);
-            tv.wall_ns.push(t.wall_ns);
-            tv.ggc_bytes.push(t.ggc_bytes);
-            *rows += 1;
-            *rows - 1
-        };
-        let mut rows = 0i64;
-        for t in timevars {
-            let index = push_timevar(t, -1, &mut rows);
-            for c in &t.children {
-                push_timevar(c, index, &mut rows);
-            }
         }
     }
 
@@ -375,41 +347,6 @@ impl Store {
             }
         }
     }
-
-    fn read_timevars(&self, records: &mut [Invocation]) {
-        // Timevars: rows of a unit are consecutive, children after their parent.
-        let tv = &self.timevars;
-        let mut unit_rows: Vec<Vec<(i64, Timevar)>> = vec![Vec::new(); records.len()];
-        for i in 0..tv.unit.len() {
-            let u = tv.unit[i] as usize;
-            if let Some(rows) = unit_rows.get_mut(u) {
-                rows.push((
-                    tv.parent[i],
-                    Timevar {
-                        name: self.string(tv.name[i]),
-                        wall_ns: tv.wall_ns[i],
-                        ggc_bytes: tv.ggc_bytes[i],
-                        children: Vec::new(),
-                    },
-                ));
-            }
-        }
-        for (u, rows) in unit_rows.into_iter().enumerate() {
-            let mut top: Vec<Timevar> = Vec::new();
-            let mut position: HashMap<i64, usize> = HashMap::new();
-            for (index, (parent, timevar)) in rows.into_iter().enumerate() {
-                if parent < 0 {
-                    position.insert(index as i64, top.len());
-                    top.push(timevar);
-                } else if let Some(&p) = position.get(&parent) {
-                    top[p].children.push(timevar);
-                }
-            }
-            if let Some(RawTimevars::Normalized(t)) = records[u].timevars.as_mut() {
-                *t = top;
-            }
-        }
-    }
 }
 
 /// Pack records into the store file of `dir`.
@@ -425,7 +362,6 @@ pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Resu
         includes: IncludeColumns::default(),
         included_files: FileColumns::default(),
         passes: PassColumns::default(),
-        timevars: TimevarColumns::default(),
         unreadable: unreadable
             .iter()
             .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
@@ -434,11 +370,6 @@ pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Resu
 
     for (u, r) in records.iter().enumerate() {
         let u = u as u32;
-        let (timevars, unread) = match (r.timevars(), &r.timevars) {
-            (Ok(timevars), _) => (timevars, None),
-            (Err(_), Some(RawTimevars::Json(report))) => (Vec::new(), Some(report.clone())),
-            (Err(_), _) => (Vec::new(), None),
-        };
         store.units.push(UnitRow {
             gcc: r.gcc.clone(),
             pid: r.process.pid,
@@ -454,14 +385,12 @@ pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Resu
             status: r.status.clone(),
             diagnostics: r.diagnostics.clone(),
             has_includes: r.includes.is_some(),
-            has_timevars: r.timevars.is_some(),
-            unread_timevars: unread,
+            timevars: r.timevars.clone(),
         });
 
         store.push_functions(u, r, &mut strings);
         store.push_includes(u, r, &mut strings);
         store.push_passes(u, r, &mut strings);
-        store.push_timevars(u, &timevars, &mut strings);
     }
 
     store.strings = strings.table;
@@ -497,14 +426,16 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
     )
     .read_to_end(&mut data)
     .with_context(|| format!("cannot decompress {}", path.display()))?;
-    let store: Store =
-        serde_json::from_slice(&data).with_context(|| format!("invalid {}", path.display()))?;
-    if store.schema != STORE_SCHEMA {
+    let invalid = || format!("invalid {}", path.display());
+    let schema: Schema = serde_json::from_slice(&data).with_context(invalid)?;
+    if schema.schema != STORE_SCHEMA {
         bail!(
-            "unsupported store schema {:?} (expected {STORE_SCHEMA:?})",
-            store.schema
+            "{} is from another version of gnumonic (schema {:?}, expected {STORE_SCHEMA:?})",
+            path.display(),
+            schema.schema
         );
     }
+    let store: Store = serde_json::from_slice(&data).with_context(invalid)?;
     let mut records: Vec<Invocation> = store
         .units
         .iter()
@@ -522,10 +453,7 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
             gc: u.gc.clone(),
             own: u.own.clone(),
             phase_marks: u.phase_marks.clone(),
-            timevars: match &u.unread_timevars {
-                Some(report) => Some(RawTimevars::Json(report.clone())),
-                None => u.has_timevars.then(|| RawTimevars::Normalized(Vec::new())),
-            },
+            timevars: u.timevars.clone(),
             passes: Vec::new(),
             functions: FunctionTable::default(),
             includes: u.has_includes.then(|| Includes {
@@ -542,7 +470,6 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
     store.read_functions(&mut records);
     store.read_includes(&mut records);
     store.read_passes(&mut records);
-    store.read_timevars(&mut records);
 
     let unreadable = store
         .unreadable
@@ -602,19 +529,12 @@ mod tests {
         // The second has another size of the same file.
         let mut other = sample();
         other.includes.as_mut().unwrap().files[0].bytes = Some(43);
-        let records = [sample(), other, test_record(serde_json::json!({}))];
-        for (a, mut b) in records.iter().zip(packed(&records)) {
-            assert_eq!(a.timevars().unwrap(), b.timevars().unwrap());
-            b.timevars = a.timevars.clone();
+        let unknown = serde_json::json!({"format": "gcc-json", "data": {"other": 1}});
+        let unknown = test_record(serde_json::json!({"timevars": unknown}));
+        assert!(unknown.timevars().is_err());
+        let records = [sample(), other, unknown];
+        for (a, b) in records.iter().zip(packed(&records)) {
             assert_eq!(format!("{a:?}"), format!("{b:?}"));
         }
-    }
-
-    #[test]
-    fn timers_gnumonic_does_not_understand_survive_packing() {
-        let report = serde_json::json!({"format": "gcc-json", "data": {"other": 1}});
-        let record = test_record(serde_json::json!({"timevars": report}));
-        let packed = packed(&[record]);
-        assert!(packed[0].timevars().is_err());
     }
 }

@@ -199,9 +199,7 @@ impl Fixture {
         gnumonic::store::write(dir.path(), records, &[]).unwrap();
         let (packed, _) = gnumonic::store::read(dir.path()).unwrap();
         assert_eq!(packed.len(), records.len());
-        for (written, mut read) in records.iter().zip(packed) {
-            assert_eq!(written.timevars().unwrap(), read.timevars().unwrap());
-            read.timevars = written.timevars.clone();
+        for (written, read) in records.iter().zip(packed) {
             assert!(
                 format!("{written:?}") == format!("{read:?}"),
                 "GCC {}: packing changes a record",

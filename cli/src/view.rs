@@ -61,6 +61,8 @@ struct BuildView<'a> {
     exit: &'a Option<SessionExit>,
     project_root: String,
     ccache: bool,
+    /// Units with timevars that gnumonic does not understand.
+    unread_timevars: usize,
     unmeasured: &'a [UnmeasuredCompiler],
     wall_ns: u64,
     cpus: usize,
@@ -243,6 +245,7 @@ pub fn build<'a>(
             exit: &summary.exit,
             project_root: summary.project_root.display().to_string(),
             ccache: summary.ccache,
+            unread_timevars: summary.unread_timevars,
             unmeasured: &summary.unmeasured_compilers,
             wall_ns: b.wall_ns,
             cpus: b.cpus,

@@ -186,16 +186,13 @@ impl Phase {
 
 /// GCC's timevar report as emitted by the plugin: GCC's own JSON (GCC 14+) or
 /// the text of -ftime-report (earlier versions).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "format", content = "data")]
 pub enum RawTimevars {
     #[serde(rename = "gcc-json")]
     Json(serde_json::Value),
     #[serde(rename = "gcc-text")]
     Text(String),
-    /// Already normalized (records loaded from a packed session store).
-    #[serde(skip)]
-    Normalized(Vec<Timevar>),
 }
 
 /// One pass instance (a pass name can occur at several places in GCC's
@@ -548,8 +545,7 @@ impl Invocation {
         match &self.timevars {
             None => Ok(Vec::new()),
             Some(RawTimevars::Json(value)) => parse_json_timevars(value),
-            Some(RawTimevars::Text(text)) => Ok(parse_text_timevars(text)),
-            Some(RawTimevars::Normalized(timevars)) => Ok(timevars.clone()),
+            Some(RawTimevars::Text(text)) => parse_text_timevars(text),
         }
     }
 }
@@ -594,7 +590,7 @@ fn parse_json_timevars(value: &serde_json::Value) -> Result<Vec<Timevar>> {
 ///
 /// The columns present depend on the host, but wall time is always the one
 /// before the final GGC column. Precision is 10 ms.
-fn parse_text_timevars(text: &str) -> Vec<Timevar> {
+fn parse_text_timevars(text: &str) -> Result<Vec<Timevar>> {
     let mut result: Vec<Timevar> = Vec::new();
     for line in text.lines() {
         let Some((name, rest)) = line.split_once(':') else {
@@ -629,7 +625,10 @@ fn parse_text_timevars(text: &str) -> Vec<Timevar> {
             _ => result.push(timevar),
         }
     }
-    result
+    if result.is_empty() && !text.trim().is_empty() {
+        bail!("not a -ftime-report of a known format");
+    }
+    Ok(result)
 }
 
 /// GCC's SIZE_AMOUNT: a number with an optional k/M/G suffix (powers of 1024).
@@ -687,7 +686,8 @@ Time variable                                   usr           sys          wall 
 
     #[test]
     fn text_timevars() {
-        let tv = parse_text_timevars(TEXT_REPORT);
+        assert!(parse_text_timevars("something else").is_err());
+        let tv = parse_text_timevars(TEXT_REPORT).unwrap();
         let names: Vec<_> = tv.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(
             names,

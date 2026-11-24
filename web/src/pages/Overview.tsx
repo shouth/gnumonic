@@ -4,7 +4,7 @@
 // compile time with what it went to.
 
 import type { Model } from "../data/model";
-import { bytes, dur, pct } from "../format";
+import { bytes, dur, pct, plural } from "../format";
 import { UnitBars } from "../components/UnitBars";
 import { Fact, Section } from "../components/ui";
 import { TimeTree } from "../components/TimeTree";
@@ -76,9 +76,10 @@ export function Overview({ m }: { m: Model }) {
 
       <Timevars m={m} unit={null} />
 
-      {(b.ccache || b.unmeasured.length > 0) && (
+      {(b.ccache || b.unread_timevars > 0 || b.unmeasured.length > 0) && (
         <div className="notes">
           {b.ccache && <p className="note">ccache is in use: units served from its cache were not compiled and are not included.</p>}
+          {b.unread_timevars > 0 && <p className="note">GCC's timers of {plural(b.unread_timevars, "unit")} could not be read: an unknown format.</p>}
           {b.unmeasured.map((u, i) => (
             <p className="note" key={i}>
               Not measured: GCC {u.version} ({u.target}): {u.reason}

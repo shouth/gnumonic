@@ -213,6 +213,9 @@ fn phases_section(out: &mut String, summary: &Summary) {
 
 fn timevars_section(out: &mut String, summary: &Summary, top: usize) {
     let b = &summary.build;
+    if summary.timevar_units == 0 && summary.unread_timevars > 0 {
+        return;
+    }
     if summary.timevar_units == 0 {
         let _ = writeln!(
             out,
