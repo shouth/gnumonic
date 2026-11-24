@@ -258,3 +258,6 @@ details summary { cursor: pointer; }
 .im-node.dim { opacity: 0.22; }
 .im-node.sel .bg { stroke: var(--fg); stroke-width: 2; }
 .im-detail { min-height: 44px; margin: 10px 0 0; font-size: 13px; }
+.im-more { font-size: 11px; fill: var(--accent); cursor: pointer; }
+.im-more:hover, .im-more.open { text-decoration: underline; }
+.im-more.dim { fill: var(--muted); }

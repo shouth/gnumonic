@@ -9,6 +9,7 @@ import { href } from "../route";
 import { UnitBars } from "../components/UnitBars";
 import { Section } from "../components/ui";
 import { TimeTree } from "../components/TimeTree";
+import { buildIncludeMap } from "../data/includeMap";
 import { buildTree } from "../data/flame";
 import { IncludeMap } from "../components/IncludeMap";
 import { Timevars } from "../components/Timevars";
@@ -21,6 +22,7 @@ export function Overview({ m }: { m: Model }) {
   const sum = (xs: number[] | undefined) => (xs ?? []).reduce((a, x) => a + x, 0);
   const own = sum((m.view.units.own_phases ?? []).map(sum));
   const write = sum(m.view.units.write_ns);
+  const graph = useMemo(() => buildIncludeMap(m), [m]);
   const walls = useMemo(() => new Map(m.units.map((u) => [u, m.wall(u)])), [m]);
   return (
     <div className="page">
@@ -58,12 +60,12 @@ export function Overview({ m }: { m: Model }) {
         <TimeTree m={m} root={tree} />
       </Section>
 
-      {m.view.project_graph && m.view.project_graph.from.length > 0 && (
+      {graph && (
         <Section
           title="Includes of the project"
           note="The #include directives in the project's files, also those that read nothing because the file was already read. Headers from outside are shown where the project includes them."
         >
-          <IncludeMap m={m} />
+          <IncludeMap m={m} graph={graph} />
         </Section>
       )}
 
