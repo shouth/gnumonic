@@ -99,6 +99,11 @@ struct UnitColumns {
     share_ns: Vec<u64>,
     errors: Vec<bool>,
     argv: Vec<Vec<Sid>>,
+    /// The unit's compiler and options (index into option_sets); units of the
+    /// same source and options are compiled the same.
+    options: Vec<u32>,
+    /// Options that describe the compile (see summary::compile_options).
+    option_sets: Vec<Vec<Sid>>,
     /// phases[p][u]: time of phase p in unit u.
     phases: Vec<Vec<u64>>,
     /// gc_phases[p][u]: garbage collection that started in phase p.
@@ -210,8 +215,21 @@ pub fn build<'a>(
             *slot = Some(u);
         }
     }
+    let mut option_index: HashMap<(String, Vec<Sid>), u32> = HashMap::new();
     for (i, r) in records.iter().enumerate() {
         let stats = by_index[i];
+        let options: Vec<Sid> = crate::summary::compile_options(r, root)
+            .iter()
+            .map(|o| strings.id(o))
+            .collect();
+        let compiler = r.process.argv.first().cloned().unwrap_or_default();
+        let set = *option_index
+            .entry((compiler, options))
+            .or_insert_with_key(|(_, options)| {
+                units.option_sets.push(options.clone());
+                units.option_sets.len() as u32 - 1
+            });
+        units.options.push(set);
         units
             .source
             .push(strings.id(stats.map_or("?", |s| s.source.as_str())));

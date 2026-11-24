@@ -2,13 +2,14 @@
 //
 // Units on the build's timeline, and each unit's part of a total as bars,
 // sharing one selection: selecting a unit in either shows it in both, and
-// hovering one shows it in both. Selecting it again clears the selection.
+// hovering one shows it in both; a row of several units shows them all.
+// Selecting it again clears the selection.
 
 import { useMemo, useState } from "react";
 import { unitsTree, type FlameNode } from "../data/flame";
 import type { Model } from "../data/model";
 import { href } from "../route";
-import { BarTree, STEP, type TreeState } from "./BarTree";
+import { BarTree, STEP, orderedChildren, type TreeState } from "./BarTree";
 import { Timeline } from "./Timeline";
 
 interface Props {
@@ -23,27 +24,45 @@ interface Props {
   /** Whether the parts add up to the total (false for overlapping wall times). */
   partition: boolean;
   lane?: number;
+  /** The rows, when they are not one per unit. */
+  rows?: FlameNode;
 }
 
-export function UnitBars({ m, values, label, total, measure, partition, lane }: Props) {
-  const root = useMemo(() => unitsTree(m, values, label, total), [m, values, label, total]);
-  const byUnit = useMemo(() => new Map(root.children.map((n) => [n.ref as number, n])), [root]);
-  const [selected, setSelected] = useState<number | null>(null);
-  const [hovered, setHovered] = useState<number | null>(null);
+const NONE: ReadonlySet<number> = new Set();
+
+/** The units of a row. */
+function unitsIn(n: FlameNode): Set<number> {
+  return n.kind === "unit" ? new Set([n.ref as number]) : new Set(n.children.flatMap((c) => [...unitsIn(c)]));
+}
+
+function leaves(n: FlameNode): FlameNode[] {
+  return n.kind === "unit" ? [n] : n.children.flatMap(leaves);
+}
+
+export function UnitBars({ m, values, label, total, measure, partition, lane, rows }: Props) {
+  const root = useMemo(() => rows ?? unitsTree(m, values, label, total), [m, values, label, total, rows]);
+  const byUnit = useMemo(() => new Map(leaves(root).map((n) => [n.ref as number, n])), [root]);
+  const [selected, setSelected] = useState<FlameNode | null>(null);
+  const [hovered, setHovered] = useState<FlameNode | null>(null);
   const [reveal, setReveal] = useState<FlameNode | null>(null);
   const [state, setState] = useState<TreeState>({ open: new Set([root]), shown: new Map() });
 
-  const unitOf = (n: FlameNode | null) => (n && n.kind === "unit" ? (n.ref as number) : null);
-  const select = (u: number | null, from: "chart" | "bars") => {
-    if (u === null || u === selected || !byUnit.has(u)) {
+  const select = (n: FlameNode | null | undefined, from: "chart" | "bars") => {
+    if (!n || n === root || n === selected) {
       setSelected(null);
       return;
     }
-    setSelected(u);
+    setSelected(n);
     if (from === "bars") return;
-    const n = byUnit.get(u)!;
-    const index = root.children.indexOf(n);
-    if (index >= (state.shown.get(root) ?? STEP)) setState({ ...state, shown: new Map(state.shown).set(root, index + 1) });
+    // Open the bars down to it, listing enough siblings to include it.
+    const open = new Set(state.open);
+    const shown = new Map(state.shown);
+    for (let c = n, p = n.parent; p; c = p, p = p.parent) {
+      open.add(p);
+      const index = orderedChildren(p).kids.indexOf(c);
+      if (index >= (shown.get(p) ?? STEP)) shown.set(p, index + 1);
+    }
+    setState({ open, shown });
     setReveal(n);
   };
 
@@ -53,19 +72,19 @@ export function UnitBars({ m, values, label, total, measure, partition, lane }: 
         m={m}
         lane={lane}
         highlight={values.size < m.nUnits ? { units: values, label: measure } : undefined}
-        selected={selected}
-        onSelect={(u) => select(u, "chart")}
-        hovered={hovered}
-        onHover={(u) => setHovered(u !== null && byUnit.has(u) ? u : null)}
+        selected={selected && unitsIn(selected)}
+        onSelect={(u) => select(byUnit.get(u), "chart")}
+        hovered={hovered && hovered !== root ? unitsIn(hovered) : NONE}
+        onHover={(u) => setHovered(u !== null ? byUnit.get(u) ?? null : null)}
       />
       <BarTree
         root={root}
         state={state}
         onState={setState}
-        selected={selected === null ? root : byUnit.get(selected)!}
-        onSelect={(n) => select(unitOf(n), "bars")}
-        hovered={hovered === null ? null : byUnit.get(hovered) ?? null}
-        onHover={(n) => setHovered(unitOf(n))}
+        selected={selected ?? root}
+        onSelect={(n) => select(n, "bars")}
+        hovered={hovered}
+        onHover={setHovered}
         reveal={reveal}
         linkOf={(n) => (n.kind === "unit" ? href.unit(n.ref as number) : undefined)}
         partition={partition}

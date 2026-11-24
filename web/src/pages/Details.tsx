@@ -38,10 +38,16 @@ export function UnitPage({ m, u }: { m: Model; u: number }) {
   const V = m.view;
   const U = V.units;
   const wall = m.wall(u);
+  const compiles = m.unitsOf(U.source[u]).length;
   const self = new Map([[u, wall]]);
   return (
     <div className="page">
-      <PageHead kind="unit" title={m.unitName(u)} mono sub={U.errors[u] ? <span className="err">The compiler reported errors.</span> : undefined} />
+      <PageHead kind="unit" title={m.unitName(u)} mono sub={
+        <>
+          {compiles > 1 && <>One of {compiles} compiles of {m.str(U.source[u])}. </>}
+          {U.errors[u] && <span className="err">The compiler reported errors.</span>}
+        </>
+      } />
       <Section
         title="Wall"
         aside={<span className="head-value" title="From the start to the end of the compiler run">{dur(wall)}</span>}

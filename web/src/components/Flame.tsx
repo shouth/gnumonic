@@ -144,6 +144,7 @@ export function colorClass(n: FlameNode): string {
     case "header": return "fl-h" + (hash(n.label) % 3);
     case "group":
     case "fn": return "fl-c" + (hash(n.label) % 3);
+    case "source":
     case "unit": return "fl-unit";
     case "pass": return "fl-p" + (hash(n.label) % 3);
     case "omitted": return "fl-omit";

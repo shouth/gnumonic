@@ -129,6 +129,7 @@ export function BarTree(p: Props) {
               "bt-row " +
               colorClass(n) +
               (n.kind === "rest" ? " rest" : n.kind === "omitted" || n.kind === "gc" ? " omitted" : "") +
+              (n.summed ? " summed" : "") +
               (r.depth === 0 || n.kind === "phase" ? " top" : "") +
               (n === p.selected && n !== root ? " selected" : "") +
               (n === p.hovered ? " hovered" : "")
@@ -150,7 +151,7 @@ export function BarTree(p: Props) {
                   {has ? (open ? "▾" : "▸") : ""}
                 </button>
               )}
-              <span className={"bt-label" + (n.kind === "header" || n.kind === "group" || n.kind === "fn" || n.kind === "pass" || n.kind === "unit" ? " mono" : "")}>{n.kind === "header" ? <Path path={n.label} /> : n.label}</span>
+              <span className={"bt-label" + (n.kind === "header" || n.kind === "group" || n.kind === "fn" || n.kind === "pass" || n.kind === "unit" || n.kind === "source" ? " mono" : "")}>{n.kind === "header" ? <Path path={n.label} /> : n.label}</span>
               {link && (
                 <a className="bt-link" href={link} onClick={(e) => e.stopPropagation()} title="Open its page">
                   →
@@ -161,7 +162,7 @@ export function BarTree(p: Props) {
               <span className="bt-bar" style={{ width: `calc((100% - 130px) * ${share(n.value)})` }} />
               <span className="bt-value">
                 {dur(n.value)}
-                <span className="muted">{pct(n.value, root.value)}</span>
+                {n.summed ? <span className="muted">in all</span> : <span className="muted">{pct(n.value, root.value)}</span>}
               </span>
             </span>
           </div>

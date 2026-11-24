@@ -5,10 +5,11 @@
 // not attribute to children is left as a "not attributed" node, so that the
 // chart never suggests more is known than was measured.
 
-import { BACKEND, limitNote, rowsOf, type BodyNode, type FnEntry, type FnPasses, type GroupEntry, type Model } from "./model";
+import { BACKEND, limitNote, repeated, rowsOf, type BodyNode, type FnEntry, type FnPasses, type GroupEntry, type Model } from "./model";
+import type { Sid } from "./types";
 import { PHASE_DESC } from "../components/ui";
 
-export type FlameKind = "root" | "phase" | "part" | "header" | "group" | "fn" | "pass" | "unit" | "rest" | "omitted" | "gc";
+export type FlameKind = "root" | "phase" | "part" | "source" | "header" | "group" | "fn" | "pass" | "unit" | "rest" | "omitted" | "gc";
 
 export interface FlameNode {
   label: string;
@@ -22,6 +23,8 @@ export interface FlameNode {
   units?: Set<number>;
   /** What the block is, shown on hover. */
   title?: string;
+  /** The value is a sum of times that can overlap. */
+  summed?: boolean;
   /** Filled by layout: offset from the root's start, width, depth. */
   x: number;
   w: number;
@@ -412,4 +415,80 @@ function layout(root: FlameNode): FlameNode {
   };
   visit(root, 0, root.value, 0);
   return root;
+}
+
+/**
+ * The compiler runs of the build by wall time. The runs of a source compiled
+ * several times are together, those with the same options too, under the sum
+ * of their wall times; options are named by what the runs of the source do not
+ * share.
+ */
+export function runsTree(m: Model): FlameNode {
+  const U = m.view.units;
+  const run = (u: number) => node(m.unitName(u), "unit", m.wall(u), u);
+  const together = (label: string, kind: FlameKind, children: FlameNode[], title: string) => {
+    const n = node(label, kind, children.reduce((a, c) => a + c.value, 0), undefined, children.sort(byValue));
+    n.summed = true;
+    n.title = title;
+    return n;
+  };
+  const rows: FlameNode[] = [];
+  for (const source of new Set(U.source)) {
+    const all = m.unitsOf(source);
+    if (all.length < 2) {
+      rows.push(run(all[0]));
+      continue;
+    }
+    const sets = new Map<number, number[]>();
+    for (const u of all) {
+      const set = U.options?.[u] ?? -1;
+      const list = sets.get(set);
+      if (list) list.push(u);
+      else sets.set(set, [u]);
+    }
+    const options = [...sets.keys()].map((s) => U.option_sets?.[s] ?? []);
+    const named = options.some((of) => of.some((o) => !options.every((x) => x.includes(o))));
+    const children =
+      sets.size === 1
+        ? all.map(run)
+        : [...sets.values()].map((list, i) => {
+            const own = options[i].filter((o) => !options.every((x) => x.includes(o))).map(m.str);
+            const label = own.join(" ") || (named ? "without these options" : "another compiler or order of options");
+            return together(`${label} (${plural(list.length, "run")})`, "part", list.map(run), "Runs with the same compiler and options, named by the options not all runs of the source have; the sum of their wall times");
+          });
+    const same = sets.size === 1 && U.options ? " with the same options" : "";
+    rows.push(together(`${m.str(source)} (${plural(all.length, "run")}${same})`, "source", children, "A source compiled several times; the sum of the wall times of its runs"));
+  }
+  rows.sort(byValue);
+  return withParents(node("build", "root", m.view.build.wall_ns, undefined, rows));
+}
+
+function withParents(n: FlameNode): FlameNode {
+  for (const c of n.children) {
+    c.parent = n;
+    withParents(c);
+  }
+  return n;
+}
+
+/** Compiles of a source with options it was already compiled with, and the wall time beyond compiling each once. */
+export function repeatedCompiles(m: Model): { compiles: number; wall: number; sources: number } {
+  const U = m.view.units;
+  const groups = new Map<string, number[]>();
+  for (const u of U.options ? m.units : []) {
+    const k = U.source[u] + ":" + U.options![u];
+    const list = groups.get(k);
+    if (list) list.push(u);
+    else groups.set(k, [u]);
+  }
+  const out = { compiles: 0, wall: 0, sources: 0 };
+  const sources = new Set<Sid>();
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    out.compiles += list.length - 1;
+    out.wall += repeated(list.reduce((a, u) => a + m.wall(u), 0), list.length);
+    sources.add(U.source[list[0]]);
+  }
+  out.sources = sources.size;
+  return out;
 }

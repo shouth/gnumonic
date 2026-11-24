@@ -81,6 +81,10 @@ export interface Units {
   share_ns: number[];
   errors: boolean[];
   argv: Sid[][];
+  /** The unit's compiler and options (index into option_sets); absent in older reports. */
+  options?: number[];
+  /** Options that describe the compile, without outputs and the like. */
+  option_sets?: Sid[][];
   /** phases[p][u] */
   phases: number[][];
   /** gc_phases[p][u]: garbage collection that started in phase p; absent in older reports. */

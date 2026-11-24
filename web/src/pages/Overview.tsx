@@ -10,7 +10,7 @@ import { UnitBars } from "../components/UnitBars";
 import { Section } from "../components/ui";
 import { TimeTree } from "../components/TimeTree";
 import { buildIncludeMap } from "../data/includeMap";
-import { buildTree } from "../data/flame";
+import { buildTree, repeatedCompiles, runsTree } from "../data/flame";
 import { IncludeMap } from "../components/IncludeMap";
 import { Timevars } from "../components/Timevars";
 import { useMemo } from "react";
@@ -23,6 +23,8 @@ export function Overview({ m }: { m: Model }) {
   const own = sum((m.view.units.own_phases ?? []).map(sum));
   const write = sum(m.view.units.write_ns);
   const graph = useMemo(() => buildIncludeMap(m), [m]);
+  const runs = useMemo(() => runsTree(m), [m]);
+  const again = useMemo(() => repeatedCompiles(m), [m]);
   const walls = useMemo(() => new Map(m.units.map((u) => [u, m.wall(u)])), [m]);
   return (
     <div className="page">
@@ -35,11 +37,24 @@ export function Overview({ m }: { m: Model }) {
               Wall time of the build command. Each bar is one of its {b.compiler_runs} compiler runs, on {b.cpus} CPUs. The longest,{" "}
               <a href={href.unit(longest)} className="mono">{basename(m.unitName(longest))}</a>, took {dur(m.wall(longest))} (
               {pct(m.wall(longest), b.wall_ns)} of the build).
+              {m.units.some((u) => m.unitsOf(m.view.units.source[u]).length > 1) && (
+                <>
+                  {" "}
+                  The runs of a source compiled several times are together, under the sum of their times (lighter).
+                  {again.compiles > 0 && (
+                    <>
+                      {" "}
+                      {again.compiles} runs repeat another one's source and options: {dur(again.wall)}, {pct(again.wall, b.compiler_wall_ns)} of compile time, beyond
+                      compiling each once.
+                    </>
+                  )}
+                </>
+              )}
             </>
           )
         }
       >
-        <UnitBars m={m} values={walls} label="build" total={b.wall_ns} measure="wall" partition={false} />
+        <UnitBars m={m} values={walls} label="build" total={b.wall_ns} measure="wall" partition={false} rows={runs} />
       </Section>
 
       <Section

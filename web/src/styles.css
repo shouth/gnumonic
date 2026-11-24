@@ -266,3 +266,4 @@ details summary { cursor: pointer; }
 .include-map.part .im-edge.other { opacity: 0.9; }
 .include-map.part .im-edge.dim { opacity: 0.06; }
 .im-node.focus .bg { stroke: var(--accent); stroke-width: 2; }
+.bt-row.summed .bt-bar { opacity: 0.45; }

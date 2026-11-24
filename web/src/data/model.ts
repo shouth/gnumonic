@@ -109,6 +109,8 @@ export interface Model {
   backend(u: number): number;
   /** Units in record order. */
   units: number[];
+  /** The units of a source. */
+  unitsOf(source: Sid): number[];
   fns: FnEntry[];
   fnMap: Map<Sid, FnEntry>;
   groups: GroupEntry[];
@@ -345,6 +347,15 @@ export function buildModel(view: View): Model {
   return {
     view, nUnits, str, unitName, wall, phase, backend,
     units: [...Array(nUnits).keys()],
+    unitsOf: (() => {
+      const index = new Map<Sid, number[]>();
+      U.source.forEach((s, u) => {
+        const list = index.get(s);
+        if (list) list.push(u);
+        else index.set(s, [u]);
+      });
+      return (source: Sid) => index.get(source) ?? [];
+    })(),
     fns: [...fnMap.values()].sort((a, b) => b.total - a.total),
     fnMap,
     fnByName: new Map([...fnMap.values()].map((f) => [f.name, f])),

@@ -431,7 +431,7 @@ fn dump_dir(r: &Invocation) -> Vec<String> {
 /// per-file paths (outputs, dump and dependency files, plugins). Options
 /// whose value is a separate argument are joined with it, and paths are
 /// shown relative to the project root.
-fn compile_options(r: &Invocation, root: &Path) -> Vec<String> {
+pub fn compile_options(r: &Invocation, root: &Path) -> Vec<String> {
     const SKIP_WITH_VALUE: &[&str] = &[
         "-o",
         "-MD",
@@ -445,7 +445,7 @@ fn compile_options(r: &Invocation, root: &Path) -> Vec<String> {
         "-auxbase",
         "-auxbase-strip",
     ];
-    const WITH_VALUE: &[&str] = &["-D", "-U", "-x", "-imultiarch", "-imultilib"];
+    const WITH_VALUE: &[&str] = &["-D", "-U", "-x", "-imultiarch", "-imultilib", "--param"];
     const WITH_PATH: &[&str] = &[
         "-isystem",
         "-iquote",

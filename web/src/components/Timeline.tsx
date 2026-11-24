@@ -3,7 +3,7 @@
 // Compiler processes over the build's wall time, one bar per process from its
 // start to its end. Given a set of units, those are drawn in the accent color
 // and the rest faintly. Clicking a bar opens the unit, or, given onSelect,
-// selects it: the selected unit stands out and the rest fade.
+// selects it: the selected units stand out and the rest fade.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Model, PerUnit } from "../data/model";
@@ -15,9 +15,9 @@ interface Props {
   /** Units to draw in the accent color, with a value shown on hover. */
   highlight?: { units: PerUnit; label: string };
   lane?: number;
-  selected?: number | null;
+  selected?: ReadonlySet<number> | null;
   onSelect?: (u: number) => void;
-  hovered?: number | null;
+  hovered?: ReadonlySet<number> | null;
   onHover?: (u: number | null) => void;
 }
 
@@ -61,7 +61,7 @@ export function Timeline({ m, highlight, lane = 12, selected = null, onSelect, h
   for (let t = 0; t <= span; t += step) ticks.push(t);
 
   // Highlighted, selected and hovered bars on top.
-  const rank = (u: number) => (u === hovered ? 3 : u === selected ? 2 : highlight?.units.has(u) ? 1 : 0);
+  const rank = (u: number) => (hovered?.has(u) ? 3 : selected?.has(u) ? 2 : highlight?.units.has(u) ? 1 : 0);
   const order = [...m.units].sort((a, b) => rank(a) - rank(b));
 
   return (
@@ -83,7 +83,7 @@ export function Timeline({ m, highlight, lane = 12, selected = null, onSelect, h
           </g>
         ))}
         {order.map((u) => {
-          const on = selected !== null ? u === selected : !highlight || highlight.units.has(u);
+          const on = selected ? selected.has(u) : !highlight || highlight.units.has(u);
           return (
             <rect
               key={u}
@@ -92,7 +92,7 @@ export function Timeline({ m, highlight, lane = 12, selected = null, onSelect, h
               width={Math.max(x(U.end_ns[u]) - x(U.start_ns[u]) - 1, 1)}
               height={lane - 2}
               rx={1.5}
-              className={"bar" + (on ? "" : " off") + (U.errors[u] ? " error" : "") + (u === selected ? " sel" : "") + (u === hovered ? " hov" : "")}
+              className={"bar" + (on ? "" : " off") + (U.errors[u] ? " error" : "") + (selected?.has(u) ? " sel" : "") + (hovered?.has(u) ? " hov" : "")}
               onClick={() => (onSelect ? onSelect(u) : (location.hash = href.unit(u)))}
               onMouseEnter={() => onHover?.(u)}
               onMouseMove={(e) => {
