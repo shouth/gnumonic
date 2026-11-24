@@ -261,3 +261,8 @@ details summary { cursor: pointer; }
 .im-more { font-size: 11px; fill: var(--accent); cursor: pointer; }
 .im-more:hover, .im-more.open { text-decoration: underline; }
 .im-more.dim { fill: var(--muted); }
+.include-map.part .im-edge { opacity: 0.4; }
+.include-map.part .im-edge.on { opacity: 0.8; }
+.include-map.part .im-edge.other { opacity: 0.9; }
+.include-map.part .im-edge.dim { opacity: 0.06; }
+.im-node.focus .bg { stroke: var(--accent); stroke-width: 2; }

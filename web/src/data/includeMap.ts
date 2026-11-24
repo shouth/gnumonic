@@ -180,3 +180,53 @@ export function highlightEdge(map: IncludeMap, edge: MapEdge): Highlight {
   }
   return h;
 }
+
+/** A part of a graph: edges with the units they are in there, and the nodes at their ends. Columns that get empty are left out. */
+function part(nodes: Iterable<MapNode>, edges: { edge: MapEdge; units: Set<number> }[], value: (n: MapNode) => number): IncludeMap {
+  const list = [...nodes];
+  const used = [...new Set(list.map((n) => n.column))].sort((a, b) => a - b);
+  const copy = new Map<MapNode, MapNode>(list.map((n) => [n, { ...n, column: used.indexOf(n.column), value: value(n), units: new Set<number>() }]));
+  const byUnit = new Map<number, MapEdge[]>();
+  const out = edges.map(({ edge, units }) => {
+    const e: MapEdge = { id: edge.id, from: copy.get(edge.from)!, to: copy.get(edge.to)!, units, read: new Set([...units].filter((u) => edge.read.has(u))) };
+    for (const u of units) {
+      e.from.units.add(u);
+      e.to.units.add(u);
+      const of = byUnit.get(u);
+      if (of) of.push(e);
+      else byUnit.set(u, [e]);
+    }
+    return e;
+  });
+  return { nodes: new Map([...copy.values()].map((n) => [n.file, n])), edges: out, columns: used.length, byUnit };
+}
+
+/** The paths that lead to a file and those it leads to; null when it is not in the graph. */
+export function mapAround(map: IncludeMap, file: Sid): IncludeMap | null {
+  const n = map.nodes.get(file);
+  if (!n) return null;
+  const h = highlightNode(map, n);
+  return part(
+    [...map.nodes.values()].filter((x) => h.nodes.has(x.file)),
+    map.edges.filter((e) => h.edges.has(e.id)).map((edge) => ({ edge, units: h.edges.get(edge.id)! })),
+    (x) => x.value,
+  );
+}
+
+/** The includes of one unit, with the times in it; null when it has none. */
+export function mapOfUnit(m: Model, map: IncludeMap, u: number): IncludeMap | null {
+  const edges = map.byUnit.get(u);
+  if (!edges) return null;
+  const below = new Map<Sid, number>();
+  const F = m.view.project_graph?.files;
+  if (F) for (let i = 0; i < F.unit.length; i++) if (F.unit[i] === u) below.set(F.file[i], F.below_ns[i]);
+  const I = m.view.includes;
+  let own = 0;
+  for (const i of rowsOf(m.includeRows, u)) if (I.parent[i] < 0) own += I.preprocess_ns[i];
+  const source = m.view.units.source[u];
+  return part(
+    new Set(edges.flatMap((e) => [e.from, e.to])),
+    edges.map((edge) => ({ edge, units: new Set([u]) })),
+    (n) => (n.file === source ? own : below.get(n.file) ?? 0),
+  );
+}

@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Model } from "../data/model";
 import { highlightEdge, highlightNode, type Highlight, type IncludeMap as Graph, type MapEdge, type MapNode } from "../data/includeMap";
+import type { Sid } from "../data/types";
 import { dur } from "../format";
 import { href } from "../route";
 
@@ -23,8 +24,18 @@ const units = (n: number) => `${n} unit${n === 1 ? "" : "s"}`;
 const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 const KINDS = { source: "units", project: "project headers", external: "headers from outside" };
 
-/** `keep`: the files a column shows. */
-export function IncludeMap({ m, graph, keep = 28 }: { m: Model; graph: Graph; keep?: number }) {
+interface Props {
+  m: Model;
+  graph: Graph;
+  /** The files a column shows. */
+  keep?: number;
+  /** The file the graph is about. */
+  focus?: Sid;
+  /** It is of one unit. */
+  single?: boolean;
+}
+
+export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(1150);
   const [hovered, setHovered] = useState<Target | null>(null);
@@ -53,9 +64,8 @@ export function IncludeMap({ m, graph, keep = 28 }: { m: Model; graph: Graph; ke
     const rows = Math.max(...columns.map((l, c) => l.length + (more.has(c) ? 1 : 0)));
     const y = new Map<MapNode, number>();
     const put = () =>
-      columns.forEach((list) => {
-        const ends = list[0]?.kind !== "project";
-        const first = ends ? 0 : ((rows - list.length) / 2) * ROW;
+      columns.forEach((list, c) => {
+        const first = more.has(c) ? 0 : ((rows - list.length) / 2) * ROW;
         list.forEach((n, i) => y.set(n, first + i * ROW));
       });
     put();
@@ -106,9 +116,10 @@ export function IncludeMap({ m, graph, keep = 28 }: { m: Model; graph: Graph; ke
   const click = (t: Target) => setSelected(selected === t ? null : t);
   const what = (n: MapNode) =>
     n.kind === "source"
-      ? `${dur(n.value)} preprocessing in ${units(n.units.size)}`
-      : `${dur(n.value)} below it (reading it and all it includes), in ${units(n.units.size)}`;
-  const about = (e: MapEdge) => `in ${units(e.units.size)}; it read the file in ${e.read.size}, in the others that was already read`;
+      ? `${dur(n.value)} preprocessing` + (single ? "" : ` in ${units(n.units.size)}`)
+      : `${dur(n.value)} below it (reading it and all it includes)` + (single ? "" : `, in ${units(n.units.size)}`);
+  const about = (e: MapEdge) =>
+    single ? (e.read.size ? "It read the file" : "The file was already read") : `in ${units(e.units.size)}; it read the file in ${e.read.size}, in the others that was already read`;
 
   const path = (e: MapEdge) => {
     const x0 = x(e.from.column) + w;
@@ -128,13 +139,13 @@ export function IncludeMap({ m, graph, keep = 28 }: { m: Model; graph: Graph; ke
   };
   const edgeWidth = (e: MapEdge) => {
     const n = light ? (light.edges.get(e.id) ?? light.other?.get(e.id))?.size ?? 0 : e.units.size;
-    return 0.8 + (3.2 * n) / m.nUnits;
+    return single ? 1.4 : 0.8 + (3.2 * n) / m.nUnits;
   };
   const drawn = light ? [...layout.edges].sort((a, b) => Number(light.edges.has(a.id)) - Number(light.edges.has(b.id))) : layout.edges;
   const reached = (list: MapNode[], h: Highlight | null) => (h ? list.filter((n) => h.nodes.has(n.file)) : list);
 
   return (
-    <div className="include-map">
+    <div className={"include-map" + (single || focus !== undefined ? " part" : "")}>
       <div ref={box} className="im-box" onMouseLeave={leave}>
         <svg width={width} height={layout.height + HEAD + 4} role="img" aria-label="Includes of the project">
           {layout.columns.map((list, c) => {
@@ -167,7 +178,7 @@ export function IncludeMap({ m, graph, keep = 28 }: { m: Model; graph: Graph; ke
               <g
                 key={n.file}
                 transform={`translate(${x(n.column)} ${layout.y.get(n)})`}
-                className={"im-node " + n.kind + (!light || light.nodes.has(n.file) ? "" : " dim") + (active === n ? " sel" : "")}
+                className={"im-node " + n.kind + (!light || light.nodes.has(n.file) ? "" : " dim") + (active === n ? " sel" : "") + (n.file === focus ? " focus" : "")}
                 onMouseEnter={() => setHovered(n)}
                 onMouseLeave={leave}
                 onMouseMove={(ev) => point(ev, name(n), what(n))}
@@ -201,7 +212,7 @@ export function IncludeMap({ m, graph, keep = 28 }: { m: Model; graph: Graph; ke
           </div>
         )}
       </div>
-      <Detail m={m} target={selected ?? hovered} light={fixed ?? light} edges={graph.edges} />
+      <Detail m={m} target={selected ?? hovered} light={fixed ?? light} edges={graph.edges} single={single} />
       {listed !== null && layout.more.has(listed) && <More m={m} all={layout.more.get(listed)!} list={reached(layout.more.get(listed)!, fixed)} of={fixed !== null} />}
     </div>
   );
@@ -239,23 +250,33 @@ function More({ m, all, list, of }: { m: Model; all: MapNode[]; list: MapNode[];
 }
 
 /** What is selected, in words and numbers. */
-function Detail({ m, target, light, edges }: { m: Model; target: Target | null; light: Highlight | null; edges: MapEdge[] }) {
+function Detail({ m, target, light, edges, single }: { m: Model; target: Target | null; light: Highlight | null; edges: MapEdge[]; single: boolean }) {
   if (!target || !light) {
     return (
       <p className="im-detail muted">
-        Boxes are filled by time: of a unit, its preprocessing; of a header, that of it and all it includes, in all units. Lines are includes. Select a file
-        or a line to see the paths through it.
+        Boxes are filled by time: of a unit, its preprocessing; of a header, that of it and all it includes{single ? "" : ", in all units"}. Lines are includes
+        {single && ", dashed where the file was already read"}. Select a file or a line to see the paths through it.
       </p>
     );
   }
   const str = (n: MapNode) => <span className="mono">{base(m.str(n.file))}</span>;
   if (isEdge(target)) {
     const other = light.otherUnits?.size ?? 0;
+    const outside = target.to.kind === "external" && "; headers from outside can lead to it as well, which is not shown";
+    if (single) {
+      return (
+        <p className="im-detail">
+          {str(target.from)} includes {str(target.to)}, {target.read.size ? "which read it" : "which was already read"}.{" "}
+          {other ? "Other includes of the project lead to it too (dashed)" : "No other include of the project leads to it"}
+          {outside}.
+        </p>
+      );
+    }
     return (
       <p className="im-detail">
         {str(target.from)} includes {str(target.to)} in <b>{units(target.units.size)}</b>; it read the file in {target.read.size}. Other includes of the project
         lead to {str(target.to)} too in <b>{other}</b> of these units (dashed), and none does in <b>{target.units.size - other}</b>
-        {target.to.kind === "external" && "; headers from outside can lead to it as well, which is not shown"}.
+        {outside}.
       </p>
     );
   }
@@ -270,11 +291,13 @@ function Detail({ m, target, light, edges }: { m: Model; target: Target | null; 
       )}
       {target.kind === "source" ? (
         <>
-          : compiled in <b>{units(target.units.size)}</b>, {dur(target.value)} preprocessing.
+          : {!single && <>compiled in <b>{units(target.units.size)}</b>, </>}
+          {dur(target.value)} preprocessing.
         </>
       ) : (
         <>
-          : in <b>{units(target.units.size)}</b>, <b>{dur(target.value)}</b> reading it and all it includes. {into} file{into === 1 ? "" : "s"} of the project
+          : {!single && <>in <b>{units(target.units.size)}</b>, </>}
+          <b>{dur(target.value)}</b> reading it and all it includes. {into} file{into === 1 ? "" : "s"} of the project
           include{into === 1 ? "s" : ""} it directly.
         </>
       )}

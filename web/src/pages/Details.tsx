@@ -7,6 +7,8 @@ import { rowsOf, type Model, type PerUnit } from "../data/model";
 import { abbreviate, bytes, dur, pct, size } from "../format";
 import { href } from "../route";
 import { Table } from "../components/Table";
+import { IncludeMap } from "../components/IncludeMap";
+import { buildIncludeMap, mapAround, mapOfUnit } from "../data/includeMap";
 import { Timeline } from "../components/Timeline";
 import { PageHead, Section } from "../components/ui";
 import { UnitBars } from "../components/UnitBars";
@@ -28,6 +30,10 @@ function NotFound() {
 export function UnitPage({ m, u }: { m: Model; u: number }) {
   // The tree's blocks are what is open and selected: keep them across renders.
   const tree = useMemo(() => (u < m.nUnits ? unitTree(m, u) : null), [m, u]);
+  const graph = useMemo(() => {
+    const map = buildIncludeMap(m);
+    return map && mapOfUnit(m, map, u);
+  }, [m, u]);
   if (!tree) return <NotFound />;
   const V = m.view;
   const U = V.units;
@@ -61,6 +67,14 @@ export function UnitPage({ m, u }: { m: Model; u: number }) {
       <Section title="Inside this unit" note="Measured time, each part under the one it belongs to: the phases in the order GCC runs them, then headers and functions.">
         <TimeTree key={u} m={m} root={tree} unit={u} />
       </Section>
+      {graph && (
+        <Section
+          title="Includes"
+          note="The #include directives in the project's files, also those that read nothing because the file was already read. Headers from outside are shown where the project includes them."
+        >
+          <IncludeMap key={"includes" + u} m={m} graph={graph} single />
+        </Section>
+      )}
       <Timevars m={m} unit={u} />
       <Section title="Compiler command">
         <details>
@@ -186,6 +200,10 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
     return [...c.entries()].map(([f, us]) => ({ f, n: us.size }));
   }, [m, file]);
   const functions = useMemo(() => fileTree(m, file), [m, file]);
+  const around = useMemo(() => {
+    const map = buildIncludeMap(m);
+    return map && mapAround(map, file);
+  }, [m, file]);
   if (!h) return <NotFound />;
   const inC = [...h.units.keys()].some((u) => m.str(m.view.units.frontend[u]) === "cc1");
   return (
@@ -209,6 +227,14 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
           )}
         </p>
       </Section>
+      {around ? (
+        <Section
+          title="Includes around it"
+          note="The includes of the project's files that lead to it and those it leads to, also those that read nothing because the file was already read."
+        >
+          <IncludeMap key={file} m={m} graph={around} focus={file} keep={40} />
+        </Section>
+      ) : (
       <Section title="Included from" note="Files that include it directly">
         <Table<{ f: number; n: number }>
           rows={includers}
@@ -223,6 +249,7 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
           ]}
         />
       </Section>
+      )}
       {functions && (
         <Section
           title="Functions defined here"

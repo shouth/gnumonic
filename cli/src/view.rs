@@ -365,10 +365,25 @@ pub fn build<'a>(
             }
         }
 
-        project_graph.add(unit, r, display, |path| strings.id(path));
-        if let Some(reach) = Reach::new(r, display) {
+        let reach = Reach::new(r, display);
+        let reach_index: HashMap<&str, usize> = reach
+            .iter()
+            .flat_map(|r| r.files.iter().enumerate())
+            .map(|(i, f)| (f.as_str(), i))
+            .collect();
+        project_graph.add(
+            unit,
+            r,
+            display,
+            |path| strings.id(path),
+            |path| match (&reach, reach_index.get(path)) {
+                (Some(reach), Some(&f)) => reach.below(f).map(|b| reach.below_ns(f, b)).sum(),
+                _ => 0,
+            },
+        );
+        if let Some(reach) = &reach {
             let main = r.unit.main_input.as_deref().map(display);
-            build_reach.add(&reach, |path| {
+            build_reach.add(reach, |path| {
                 let pseudo = path.rsplit('/').next().is_some_and(|n| n.starts_with('<'));
                 (!pseudo && main.as_deref() != Some(path)).then(|| strings.id(path))
             });

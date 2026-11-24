@@ -144,20 +144,32 @@ pub struct ProjectGraphColumns {
     unit: Vec<u32>,
     edge: Vec<u32>,
     read: Vec<bool>,
+    files: GraphFileColumns,
+}
+
+/// Each unit's files in the graph but its source: the time preprocessing what
+/// is below the file in that unit (see include_reach).
+#[derive(Serialize, Default)]
+struct GraphFileColumns {
+    unit: Vec<u32>,
+    file: Vec<i64>,
+    below_ns: Vec<u64>,
 }
 
 impl ProjectGraph {
     /// Adds a unit. `display` gives the path to show, relative for files of
-    /// the project; `sid` interns it.
+    /// the project; `sid` interns it; `below_ns` tells the time below one.
     pub fn add(
         &mut self,
         unit: u32,
         r: &Invocation,
         display: impl Fn(&str) -> String,
         mut sid: impl FnMut(&str) -> i64,
+        below_ns: impl Fn(&str) -> u64,
     ) {
         let project = |path: &str| !Path::new(path).is_absolute();
         let mut here: BTreeMap<u32, bool> = BTreeMap::new();
+        let mut files: BTreeMap<i64, u64> = BTreeMap::new();
         for e in edges(r) {
             let Some(to) = &e.to else { continue };
             let from = display(&e.from.display().to_string());
@@ -174,6 +186,13 @@ impl ProjectGraph {
                 c.from.len() as u32 - 1
             });
             *here.entry(id).or_default() |= e.read;
+            files.entry(key.1).or_insert_with(|| below_ns(&to));
+        }
+        for (file, ns) in files {
+            let f = &mut self.columns.files;
+            f.unit.push(unit);
+            f.file.push(file);
+            f.below_ns.push(ns);
         }
         for (edge, read) in here {
             self.columns.unit.push(unit);
@@ -284,12 +303,13 @@ mod tests {
         let mut names = Vec::new();
         let mut g = ProjectGraph::default();
         for unit in 0..2 {
-            g.add(unit, &r, display, |s| {
+            let sid = |s: &str| {
                 names.iter().position(|n| n == s).unwrap_or_else(|| {
                     names.push(s.to_owned());
                     names.len() - 1
                 }) as i64
-            });
+            };
+            g.add(unit, &r, display, sid, |p| p.len() as u64);
         }
         let c = g.columns();
         let edges: Vec<_> = (0..c.from.len())
@@ -312,6 +332,15 @@ mod tests {
         assert_eq!(c.unit, [0, 0, 0, 1, 1, 1]);
         assert_eq!(c.edge, [0, 1, 2, 0, 1, 2]);
         assert_eq!(c.read, [true, true, false, true, true, false]);
+        assert_eq!(c.files.unit, [0, 0, 1, 1]);
+        let files: Vec<_> = c
+            .files
+            .file
+            .iter()
+            .map(|&f| names[f as usize].as_str())
+            .collect();
+        assert_eq!(files[..2], ["src/x.h", "/usr/include/v"]);
+        assert_eq!(c.files.below_ns[..2], [7, 14]);
     }
 
     #[test]
