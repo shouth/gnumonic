@@ -17,6 +17,7 @@ use crate::body_tree::{Bodies, BodyLimits, BodyTrees};
 use crate::causes::display_path;
 use crate::functions::{group_key, identity};
 use crate::include_cost::Measurement;
+use crate::include_graph::{ProjectGraph, ProjectGraphColumns};
 use crate::include_reach::{BuildReach, Reach, ReachColumns};
 use crate::invocation::{BodyKind, Invocation, Phase};
 use crate::limits::{Limit, Limits};
@@ -59,6 +60,8 @@ pub struct View<'a> {
     limits: Vec<(&'static str, Limit)>,
     passes: PassColumns,
     includes: IncludeColumns,
+    /// The includes the project's files have.
+    project_graph: ProjectGraphColumns,
     /// What is below each included file, along all #include directives.
     include_reach: ReachColumns,
     /// Size of included files, by display path.
@@ -258,6 +261,7 @@ pub fn build<'a>(
     let mut passes = PassColumns::default();
     let mut includes = IncludeColumns::default();
     let mut build_reach = BuildReach::default();
+    let mut project_graph = ProjectGraph::default();
     let mut header_bytes: HashMap<Sid, u64> = HashMap::new();
     let mut timevars = TimevarColumns::default();
     for (u, r) in records.iter().enumerate() {
@@ -361,6 +365,7 @@ pub fn build<'a>(
             }
         }
 
+        project_graph.add(unit, r, display, |path| strings.id(path));
         if let Some(reach) = Reach::new(r, display) {
             let main = r.unit.main_input.as_deref().map(display);
             build_reach.add(&reach, |path| {
@@ -439,6 +444,7 @@ pub fn build<'a>(
         limits: limits.resolved(),
         passes,
         includes,
+        project_graph: project_graph.columns(),
         include_reach: build_reach.columns(limits.get("header-files")),
         header_bytes,
         timevars,

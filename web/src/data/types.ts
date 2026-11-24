@@ -37,6 +37,10 @@ export interface View {
   limits?: [string, number | null][];
   passes: Passes;
   includes: Includes;
+  /** The includes the project's files have: edges, and each unit's edges; absent in older reports. */
+  project_graph?: { from: Sid[]; to: Sid[]; to_project: boolean[]; unit: number[]; edge: number[]; read: boolean[] };
+  /** What is below each included file, along all #include directives; absent in older reports. */
+  include_reach?: IncludeReach;
   /** [display path, size in bytes] */
   header_bytes: [Sid, number][];
   timevars: Timevars;
@@ -159,6 +163,28 @@ export interface Includes {
   /** Inside another read of the same file, whose time its own is part of; absent in older reports. */
   inside_itself?: boolean[];
   from_project: boolean[];
+}
+
+/** Rows per file; times are summed over units. */
+export interface IncludeReach {
+  file: Sid[];
+  /** Preprocessing the file itself. */
+  own_ns: number[];
+  /** With the files below it. */
+  below_ns: number[];
+  below_files: number[];
+  /** Units whose includes lead to it. */
+  units: number[];
+  /** Of these, those where not all that is below it is known. */
+  unknown_units: number[];
+  below: {
+    /** Row of the file these are below of. */
+    of: number[];
+    file: Sid[];
+    ns: number[];
+    units: number[];
+    omitted: { of: number[]; count: number[]; ns: number[] };
+  };
 }
 
 export interface Timevars {

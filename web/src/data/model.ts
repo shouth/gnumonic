@@ -61,6 +61,17 @@ export interface HeaderEntry {
   cost: IncludeCost | undefined;
 }
 
+/** What is below a header, along all #include directives (see IncludeReach). */
+export interface BelowEntry {
+  own: number;
+  total: number;
+  count: number;
+  units: number;
+  unknownUnits: number;
+  files: { file: Sid; ns: number; units: number }[];
+  omitted?: { count: number; ns: number };
+}
+
 export interface PhaseEntry {
   id: number;
   name: string;
@@ -108,6 +119,8 @@ export interface Model {
   timevarMap: Map<string, TimevarEntry>;
   timevarUnits: number;
   headers: HeaderEntry[];
+  /** What is below a file; undefined when the report does not have it. */
+  below(file: Sid): BelowEntry | undefined;
   headerMap: Map<Sid, HeaderEntry>;
   phases: PhaseEntry[];
   repeatedTotal: number;
@@ -361,6 +374,25 @@ export function buildModel(view: View): Model {
     timevarUnits: timevarUnitSet.size,
     headers: [...headerMap.values()].filter((h) => h.fromProject).sort((a, b) => b.preprocess - a.preprocess),
     headerMap,
+    below: (() => {
+      let index: Map<Sid, BelowEntry> | null = null;
+      return (file: Sid) => {
+        const R = view.include_reach;
+        if (!R) return undefined;
+        if (!index) {
+          const rows: BelowEntry[] = R.file.map((_, i) => ({
+            own: R.own_ns[i], total: R.below_ns[i], count: R.below_files[i],
+            units: R.units[i], unknownUnits: R.unknown_units[i], files: [],
+          }));
+          const B = R.below;
+          for (let i = 0; i < B.of.length; i++) rows[B.of[i]].files.push({ file: B.file[i], ns: B.ns[i], units: B.units[i] });
+          const O = B.omitted;
+          for (let i = 0; i < O.of.length; i++) rows[O.of[i]].omitted = { count: O.count[i], ns: O.ns[i] };
+          index = new Map(R.file.map((f, i) => [f, rows[i]]));
+        }
+        return index.get(file);
+      };
+    })(),
     phases: view.phases.map((name, id) => ({ id, name, total: U.phases[id].reduce((a, b) => a + b, 0) })),
     repeatedTotal,
     fnRows: ranges(F.unit, nUnits),

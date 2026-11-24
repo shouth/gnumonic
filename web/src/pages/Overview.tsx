@@ -10,6 +10,7 @@ import { UnitBars } from "../components/UnitBars";
 import { Section } from "../components/ui";
 import { TimeTree } from "../components/TimeTree";
 import { buildTree } from "../data/flame";
+import { IncludeMap } from "../components/IncludeMap";
 import { Timevars } from "../components/Timevars";
 import { useMemo } from "react";
 
@@ -56,6 +57,15 @@ export function Overview({ m }: { m: Model }) {
       >
         <TimeTree m={m} root={tree} />
       </Section>
+
+      {m.view.project_graph && m.view.project_graph.from.length > 0 && (
+        <Section
+          title="Includes of the project"
+          note="The #include directives in the project's files, also those that read nothing because the file was already read. Headers from outside are shown where the project includes them."
+        >
+          <IncludeMap m={m} />
+        </Section>
+      )}
 
       <Timevars m={m} unit={null} />
 
