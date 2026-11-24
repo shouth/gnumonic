@@ -242,6 +242,7 @@ fn verify(install: &GccInstall, plugin: &Path, work: &Path) -> Result<()> {
         .or_else(|| install.drivers.first().cloned())
         .context("no driver to verify the plugin with")?;
     let out = work.join("verify");
+    let records = || fs::read_dir(out.join("inv")).map_or(0, |d| d.count());
     for (lang, prog) in [("c", &install.cc1), ("c++", &install.cc1plus)] {
         if prog.is_none() {
             continue;
@@ -251,13 +252,11 @@ fn verify(install: &GccInstall, plugin: &Path, work: &Path) -> Result<()> {
             .arg(format!("-fplugin-arg-gnumonic-out={}", out.display()))
             .args(["-fsyntax-only", "-x", lang, "-"])
             .stdin(Stdio::null());
+        let before = records();
         run_checked(&mut cmd, &format!("verifying the plugin with {lang}"))?;
-    }
-    let produced = fs::read_dir(out.join("inv"))
-        .map(|d| d.count())
-        .unwrap_or(0);
-    if produced == 0 {
-        bail!("the plugin loaded but produced no measurement data");
+        if records() == before {
+            bail!("the plugin loaded for {lang} but produced no measurement data");
+        }
     }
     fs::remove_dir_all(&out).ok();
     Ok(())

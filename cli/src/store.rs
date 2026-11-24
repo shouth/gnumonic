@@ -28,7 +28,7 @@ use crate::invocation::{
 
 use crate::strings::{Sid, Strings};
 
-pub const STORE_SCHEMA: &str = "gnumonic.store/2";
+pub const STORE_SCHEMA: &str = "gnumonic.store/3";
 pub const STORE_FILE: &str = "data.json.gz";
 
 #[derive(Serialize, Deserialize)]
@@ -40,8 +40,7 @@ struct Store {
     function_passes: FunctionPassColumns,
     bodies: BodyColumns,
     includes: IncludeColumns,
-    /// Size of each included file, by path.
-    include_bytes: Vec<(Sid, u64)>,
+    included_files: FileColumns,
     passes: PassColumns,
     timevars: TimevarColumns,
     /// Records that could not be read when packing; kept in inv/.
@@ -65,6 +64,8 @@ struct UnitRow {
     diagnostics: Diagnostics,
     has_includes: bool,
     has_timevars: bool,
+    /// GCC's report as it is, when gnumonic does not understand it.
+    unread_timevars: Option<serde_json::Value>,
 }
 
 /// Columns of equal length; `unit` is the index into `units`.
@@ -99,10 +100,20 @@ struct FunctionPassColumns {
     self_ns: Vec<u64>,
 }
 
+/// The files a unit includes or names in directives. Their size can differ
+/// between units: a build can write a file again.
+#[derive(Serialize, Deserialize, Default)]
+struct FileColumns {
+    unit: Vec<u32>,
+    path: Vec<Sid>,
+    bytes: Vec<Option<u64>>,
+}
+
 #[derive(Serialize, Deserialize, Default)]
 struct IncludeColumns {
     unit: Vec<u32>,
-    file: Vec<Sid>,
+    /// Index among the unit's files.
+    file: Vec<u32>,
     /// Index of the parent node within the same unit, -1 for the main file.
     parent: Vec<i64>,
     preprocess_ns: Vec<u64>,
@@ -121,8 +132,8 @@ struct DirectiveColumns {
     angle: Vec<u8>,
     line: Vec<i64>,
     target: Vec<i64>,
-    /// The file it names, -1 if not known.
-    file: Vec<Sid>,
+    /// The file it names (index among the unit's), -1 if not known.
+    file: Vec<i64>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -181,47 +192,31 @@ impl Store {
         }
     }
 
-    fn push_includes(
-        &mut self,
-        u: u32,
-        r: &Invocation,
-        strings: &mut Strings,
-        include_bytes: &mut HashMap<Sid, u64>,
-    ) {
-        if let Some(inc) = &r.includes {
-            for &(file, parent, ns) in &inc.nodes {
-                let Some(f) = inc.files.get(file) else {
-                    continue;
-                };
-                let sid = strings.id(&f.path);
-                if let Some(b) = f.bytes {
-                    include_bytes.insert(sid, b);
-                }
-                self.includes.unit.push(u);
-                self.includes.file.push(sid);
-                self.includes.parent.push(parent);
-                self.includes.preprocess_ns.push(ns);
-            }
-            let d = &mut self.includes.directives;
-            for (i, (includer, directive, name, angle, line, target)) in
-                inc.directives.iter().enumerate()
-            {
-                d.unit.push(u);
-                d.includer.push(*includer);
-                d.directive.push(strings.id(directive));
-                d.name.push(strings.id(name));
-                d.angle.push(*angle);
-                d.line.push(*line);
-                d.target.push(*target);
-                let file = usize::try_from(inc.directive_files[i])
-                    .ok()
-                    .and_then(|f| inc.files.get(f));
-                let sid = strings.opt(file.map(|f| f.path.as_str()));
-                if let Some(bytes) = file.and_then(|f| f.bytes) {
-                    include_bytes.insert(sid, bytes);
-                }
-                d.file.push(sid);
-            }
+    fn push_includes(&mut self, u: u32, r: &Invocation, strings: &mut Strings) {
+        let Some(inc) = &r.includes else { return };
+        for f in &inc.files {
+            self.included_files.unit.push(u);
+            self.included_files.path.push(strings.id(&f.path));
+            self.included_files.bytes.push(f.bytes);
+        }
+        for &(file, parent, ns) in &inc.nodes {
+            self.includes.unit.push(u);
+            self.includes.file.push(file as u32);
+            self.includes.parent.push(parent);
+            self.includes.preprocess_ns.push(ns);
+        }
+        let d = &mut self.includes.directives;
+        for ((includer, directive, name, angle, line, target), file) in
+            inc.directives.iter().zip(&inc.directive_files)
+        {
+            d.unit.push(u);
+            d.includer.push(*includer);
+            d.directive.push(strings.id(directive));
+            d.name.push(strings.id(name));
+            d.angle.push(*angle);
+            d.line.push(*line);
+            d.target.push(*target);
+            d.file.push(*file);
         }
     }
 
@@ -327,34 +322,28 @@ impl Store {
     }
 
     fn read_includes(&self, records: &mut [Invocation]) {
-        let bytes: HashMap<Sid, u64> = self.include_bytes.iter().copied().collect();
-        let inc = &self.includes;
-        let mut include_index: Vec<HashMap<Sid, usize>> = vec![HashMap::new(); records.len()];
-        let mut include_file = |u: usize, includes: &mut Includes, sid: Sid| -> usize {
-            *include_index[u].entry(sid).or_insert_with(|| {
-                includes.files.push(IncludedFile {
-                    path: self.string(sid),
-                    bytes: bytes.get(&sid).copied(),
-                });
-                includes.files.len() - 1
-            })
-        };
-        for i in 0..inc.unit.len() {
-            let u = inc.unit[i] as usize;
-            let Some(includes) = records.get_mut(u).and_then(|r| r.includes.as_mut()) else {
-                continue;
-            };
-            let file = include_file(u, includes, inc.file[i]);
-            includes
-                .nodes
-                .push((file, inc.parent[i], inc.preprocess_ns[i]));
+        fn of(records: &mut [Invocation], unit: u32) -> Option<&mut Includes> {
+            records.get_mut(unit as usize)?.includes.as_mut()
         }
-        let d = &inc.directives;
+        let f = &self.included_files;
+        for i in 0..f.unit.len() {
+            if let Some(includes) = of(records, f.unit[i]) {
+                includes.files.push(IncludedFile {
+                    path: self.string(f.path[i]),
+                    bytes: f.bytes[i],
+                });
+            }
+        }
+        let n = &self.includes;
+        for i in 0..n.unit.len() {
+            if let Some(includes) = of(records, n.unit[i]) {
+                let node = (n.file[i] as usize, n.parent[i], n.preprocess_ns[i]);
+                includes.nodes.push(node);
+            }
+        }
+        let d = &n.directives;
         for i in 0..d.unit.len() {
-            if let Some(includes) = records
-                .get_mut(d.unit[i] as usize)
-                .and_then(|r| r.includes.as_mut())
-            {
+            if let Some(includes) = of(records, d.unit[i]) {
                 includes.directives.push((
                     d.includer[i],
                     self.string(d.directive[i]),
@@ -363,12 +352,7 @@ impl Store {
                     d.line[i],
                     d.target[i],
                 ));
-                let file = if d.file[i] >= 0 {
-                    include_file(d.unit[i] as usize, includes, d.file[i]) as i64
-                } else {
-                    -1
-                };
-                includes.directive_files.push(file);
+                includes.directive_files.push(d.file[i]);
             }
         }
     }
@@ -439,7 +423,7 @@ pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Resu
         function_passes: FunctionPassColumns::default(),
         bodies: BodyColumns::default(),
         includes: IncludeColumns::default(),
-        include_bytes: Vec::new(),
+        included_files: FileColumns::default(),
         passes: PassColumns::default(),
         timevars: TimevarColumns::default(),
         unreadable: unreadable
@@ -447,11 +431,14 @@ pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Resu
             .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
             .collect(),
     };
-    let mut include_bytes: HashMap<Sid, u64> = HashMap::new();
 
     for (u, r) in records.iter().enumerate() {
         let u = u as u32;
-        let timevars = r.timevars().unwrap_or_default();
+        let (timevars, unread) = match (r.timevars(), &r.timevars) {
+            (Ok(timevars), _) => (timevars, None),
+            (Err(_), Some(RawTimevars::Json(report))) => (Vec::new(), Some(report.clone())),
+            (Err(_), _) => (Vec::new(), None),
+        };
         store.units.push(UnitRow {
             gcc: r.gcc.clone(),
             pid: r.process.pid,
@@ -468,17 +455,15 @@ pub fn write(dir: &Path, records: &[Invocation], unreadable: &[PathBuf]) -> Resu
             diagnostics: r.diagnostics.clone(),
             has_includes: r.includes.is_some(),
             has_timevars: r.timevars.is_some(),
+            unread_timevars: unread,
         });
 
         store.push_functions(u, r, &mut strings);
-        store.push_includes(u, r, &mut strings, &mut include_bytes);
+        store.push_includes(u, r, &mut strings);
         store.push_passes(u, r, &mut strings);
         store.push_timevars(u, &timevars, &mut strings);
     }
 
-    let mut bytes: Vec<(Sid, u64)> = include_bytes.into_iter().collect();
-    bytes.sort();
-    store.include_bytes = bytes;
     store.strings = strings.table;
 
     let path = dir.join(STORE_FILE);
@@ -537,7 +522,10 @@ pub fn read(dir: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
             gc: u.gc.clone(),
             own: u.own.clone(),
             phase_marks: u.phase_marks.clone(),
-            timevars: u.has_timevars.then(|| RawTimevars::Normalized(Vec::new())),
+            timevars: match &u.unread_timevars {
+                Some(report) => Some(RawTimevars::Json(report.clone())),
+                None => u.has_timevars.then(|| RawTimevars::Normalized(Vec::new())),
+            },
             passes: Vec::new(),
             functions: FunctionTable::default(),
             includes: u.has_includes.then(|| Includes {
@@ -600,44 +588,33 @@ mod tests {
         }))
     }
 
+    /// Packs and reads back.
+    fn packed(records: &[Invocation]) -> Vec<Invocation> {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), records, &[PathBuf::from("inv/bad.json")]).unwrap();
+        let (packed, unreadable) = read(dir.path()).unwrap();
+        assert_eq!(unreadable, [dir.path().join("inv/bad.json")]);
+        packed
+    }
+
     #[test]
     fn records_survive_packing() {
-        let dir = tempfile::tempdir().unwrap();
-        let original = vec![sample(), sample()];
-        write(dir.path(), &original, &[PathBuf::from("inv/bad.json")]).unwrap();
-        let (records, unreadable) = read(dir.path()).unwrap();
-        assert_eq!(records.len(), 2);
-        assert_eq!(unreadable, [dir.path().join("inv/bad.json")]);
-        let (a, b) = (&original[1], &records[1]);
-        assert_eq!(b.process.argv, a.process.argv);
-        assert_eq!(b.process.cwd, a.process.cwd);
-        assert_eq!(b.time.wall_ns(), a.time.wall_ns());
-        assert_eq!(b.phases(), a.phases());
-        assert_eq!(b.timevars().unwrap(), a.timevars().unwrap());
-        let fa: Vec<_> = a.functions.iter().map(|f| format!("{f:?}")).collect();
-        let fb: Vec<_> = b.functions.iter().map(|f| format!("{f:?}")).collect();
-        assert_eq!(fa, fb);
-        assert_eq!(
-            b.functions.iter().next().unwrap().pass_times,
-            [(0, 60), (1, 40)]
-        );
-        let (ia, ib) = (a.includes.as_ref().unwrap(), b.includes.as_ref().unwrap());
-        assert_eq!(ib.nodes.len(), ia.nodes.len());
-        assert_eq!(ib.files[0].path, "/p/a.h");
-        assert_eq!(ib.files[0].bytes, Some(42));
-        assert_eq!(ib.directives, ia.directives);
-        // Also files only directives name, with their sizes.
-        let named = |i: &Includes| -> Vec<Option<(String, Option<u64>)>> {
-            let file = |f: &i64| {
-                let f = &i.files[usize::try_from(*f).ok()?];
-                Some((f.path.clone(), f.bytes))
-            };
-            i.directive_files.iter().map(file).collect()
-        };
-        assert_eq!(named(ib), named(ia));
-        assert_eq!(named(ib)[2], Some(("/p/x/../a.h".to_owned(), Some(42))));
-        assert_eq!(format!("{:?}", b.passes), format!("{:?}", a.passes));
-        assert_eq!(b.gc.events, a.gc.events);
-        assert_eq!(b.own, a.own);
+        // The second has another size of the same file.
+        let mut other = sample();
+        other.includes.as_mut().unwrap().files[0].bytes = Some(43);
+        let records = [sample(), other, test_record(serde_json::json!({}))];
+        for (a, mut b) in records.iter().zip(packed(&records)) {
+            assert_eq!(a.timevars().unwrap(), b.timevars().unwrap());
+            b.timevars = a.timevars.clone();
+            assert_eq!(format!("{a:?}"), format!("{b:?}"));
+        }
+    }
+
+    #[test]
+    fn timers_gnumonic_does_not_understand_survive_packing() {
+        let report = serde_json::json!({"format": "gcc-json", "data": {"other": 1}});
+        let record = test_record(serde_json::json!({"timevars": report}));
+        let packed = packed(&[record]);
+        assert!(packed[0].timevars().is_err());
     }
 }

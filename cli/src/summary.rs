@@ -64,6 +64,8 @@ pub struct Summary {
     /// overlap (e.g. name lookup happens during template instantiation).
     pub timevars: Vec<TimevarTotal>,
     pub timevar_units: usize,
+    /// Units with timevars that gnumonic does not understand.
+    pub unread_timevars: usize,
     pub functions: Functions,
     pub headers: Vec<HeaderTotal>,
     pub unmeasured_compilers: Vec<UnmeasuredCompiler>,
@@ -189,6 +191,7 @@ pub fn summarize(
     let mut passes: HashMap<&str, PassTotal> = HashMap::new();
     let mut timevars: HashMap<String, TimevarTotal> = HashMap::new();
     let mut timevar_units = 0;
+    let mut unread_timevars = 0;
     for (index, r) in records.iter().enumerate() {
         let of_unit = r.phases();
         for (total, (_, ns)) in phases.iter_mut().zip(of_unit) {
@@ -209,7 +212,9 @@ pub fn summarize(
             total.self_ns += ns;
             total.units += 1;
         }
-        let reported = r.timevars().unwrap_or_default();
+        let reported = r.timevars();
+        unread_timevars += usize::from(reported.is_err());
+        let reported = reported.unwrap_or_default();
         timevar_units += usize::from(!reported.is_empty());
         for t in Timevar::listed(reported) {
             timevars.entry(t.name).or_default().wall_ns += t.wall_ns;
@@ -271,6 +276,7 @@ pub fn summarize(
         passes,
         timevars,
         timevar_units,
+        unread_timevars,
         functions: functions::analyze(records, root),
         headers: headers::analyze(records, root),
         project_root,

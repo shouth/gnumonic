@@ -189,7 +189,25 @@ impl Fixture {
             records.push(Invocation::read(&path).unwrap());
             fs::remove_file(&path).unwrap();
         }
+        self.check_packing(&records);
         records
+    }
+
+    /// What is read from a session's store is what the plugin wrote.
+    fn check_packing(&self, records: &[Invocation]) {
+        let dir = tempfile::tempdir().unwrap();
+        gnumonic::store::write(dir.path(), records, &[]).unwrap();
+        let (packed, _) = gnumonic::store::read(dir.path()).unwrap();
+        assert_eq!(packed.len(), records.len());
+        for (written, mut read) in records.iter().zip(packed) {
+            assert_eq!(written.timevars().unwrap(), read.timevars().unwrap());
+            read.timevars = written.timevars.clone();
+            assert!(
+                format!("{written:?}") == format!("{read:?}"),
+                "GCC {}: packing changes a record",
+                self.version
+            );
+        }
     }
 
     fn major(&self) -> u32 {
@@ -323,6 +341,22 @@ fn check_compiler(cxx: &Path) {
     let records = f.take_records();
     assert_eq!(records.len(), 1);
     assert!(records[0].status.errors);
+
+    // A record that cannot be written is told, and changes nothing else.
+    let without = f.compile("sample.cc", "r1.o", None, &[]);
+    let nowhere = format!("out={}", f.path("sample.c").display());
+    let with = f.compile("sample.cc", "r2.o", Some(&[&nowhere]), &[]);
+    assert_eq!(with.status.code(), without.status.code());
+    let stderr = String::from_utf8_lossy(&with.stderr);
+    assert_eq!(stderr.lines().count(), 1, "{tag}: {stderr}");
+    assert!(
+        stderr.starts_with("gnumonic: cannot write ") && stderr.ends_with(": Not a directory\n"),
+        "{tag}: {stderr}"
+    );
+    assert_eq!(
+        fs::read(f.path("r2.o")).unwrap(),
+        fs::read(f.path("r1.o")).unwrap()
+    );
 
     check_bodies(&f, &tag);
     check_includes(&f, &tag);

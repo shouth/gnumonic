@@ -1145,6 +1145,7 @@ void make_dirs(const std::string &path)
   }
 }
 
+// errno tells why it failed.
 bool write_file_atomically(const std::string &path, const std::string &contents)
 {
   std::string tmp = path + ".tmp";
@@ -1160,15 +1161,19 @@ bool write_file_atomically(const std::string &path, const std::string &contents)
       if (errno == EINTR) {
         continue;
       }
+      int why = errno;
       close(fd);
       unlink(tmp.c_str());
+      errno = why;
       return false;
     }
     p += n;
     left -= static_cast<std::size_t>(n);
   }
   if (close(fd) != 0 || rename(tmp.c_str(), path.c_str()) != 0) {
+    int why = errno;
     unlink(tmp.c_str());
+    errno = why;
     return false;
   }
   return true;
@@ -1179,12 +1184,18 @@ bool write_file_atomically(const std::string &path, const std::string &contents)
 // passes_ns, flags] with flags 1 = comdat, 2 = public, 4 = declared inline.
 void write_functions(JsonWriter &w)
 {
+  // The three lists are parallel.
+  std::vector<const FunctionStat *> functions;
+  functions.reserve(function_stats.size());
+  for (const auto &entry : function_stats) {
+    functions.push_back(&entry.second);
+  }
   std::vector<std::string> files;
   std::unordered_map<std::string, std::size_t> file_index;
   w.key("functions").begin_object();
   w.key("list").begin_array();
-  for (const auto &entry : function_stats) {
-    const FunctionStat &f = entry.second;
+  for (const FunctionStat *stat : functions) {
+    const FunctionStat &f = *stat;
     w.begin_array();
     w.value(f.name);
     if (f.asm_name.empty()) {
@@ -1216,9 +1227,9 @@ void write_functions(JsonWriter &w)
   // Parallel to "list": each function's [pass index, self ns] for every pass
   // run on it, the index into the record's "passes".
   w.key("passes").begin_array();
-  for (const auto &entry : function_stats) {
+  for (const FunctionStat *stat : functions) {
     w.begin_array();
-    for (const auto &e : entry.second.by_pass) {
+    for (const auto &e : stat->by_pass) {
       w.begin_array().value(static_cast<std::uint64_t>(e.first)).value(e.second).end_array();
     }
     w.end_array();
@@ -1227,8 +1238,8 @@ void write_functions(JsonWriter &w)
   // Parallel to "list": the front end's time in the function's body as [kind
   // (a BodyKind), 1 for a clone, inclusive ns, self ns], null without one.
   w.key("bodies").begin_array();
-  for (const auto &entry : function_stats) {
-    const FunctionStat &f = entry.second;
+  for (const FunctionStat *stat : functions) {
+    const FunctionStat &f = *stat;
     if (!f.has_body) {
       w.null();
       continue;
@@ -1428,7 +1439,10 @@ void on_finish(void *, void *)
   std::string dir = config.out_dir + "/inv";
   make_dirs(dir);
   std::string path = dir + "/" + std::to_string(getpid()) + "-" + std::to_string(init_ns) + ".json";
-  write_file_atomically(path, w.str());
+  if (!write_file_atomically(path, w.str())) {
+    // Not GCC's diagnostics: the compilation is not affected.
+    std::fprintf(stderr, "gnumonic: cannot write %s: %s\n", path.c_str(), xstrerror(errno));
+  }
 }
 
 // ---------------------------------------------------------------------------

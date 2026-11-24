@@ -376,6 +376,14 @@ fn notes(out: &mut String, summary: &Summary) {
             u.version, u.target, u.reason
         );
     }
+    if summary.unread_timevars > 0 {
+        let _ = writeln!(
+            out,
+            "\nGCC timevars of {} unit{} could not be read: an unknown format",
+            summary.unread_timevars,
+            plural(summary.unread_timevars)
+        );
+    }
     if !summary.unreadable_records.is_empty() {
         let _ = writeln!(
             out,
