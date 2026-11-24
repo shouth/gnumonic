@@ -61,7 +61,7 @@ async function checkTrees(server, m, wrong) {
   }
   for (const g of m.groups.slice(0, 300)) {
     const t = F.groupTree(m, g);
-    total(`group ${m.str(g.group)}`, t, g.total + (g.bodies?.ns ?? 0));
+    total(`group ${m.str(g.group)}`, t, g.total + (g.frontEnd));
     walk(`group ${m.str(g.group)}`, t);
   }
   for (const g of m.groups.filter((x) => x.total === 0).slice(0, 100)) walk(`group ${m.str(g.group)}`, F.groupTree(m, g));

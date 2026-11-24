@@ -442,6 +442,14 @@ impl Invocation {
         out
     }
 
+    /// The timevars the reports list: without the total and the phases, which
+    /// are told from the milestones.
+    pub fn listed_timevars(&self) -> Vec<Timevar> {
+        let mut timevars = self.timevars().unwrap_or_default();
+        timevars.retain(|t| t.name != "TOTAL" && !t.name.starts_with("phase "));
+        timevars
+    }
+
     pub fn from_slice(data: &[u8]) -> Result<Self> {
         let value: serde_json::Value = serde_json::from_slice(data)?;
         match value.get("schema").and_then(|s| s.as_str()) {

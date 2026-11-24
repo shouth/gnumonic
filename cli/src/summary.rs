@@ -278,15 +278,9 @@ pub fn summarize(
     let mut timevars: HashMap<String, TimevarTotal> = HashMap::new();
     let mut timevar_units = 0;
     for r in records {
-        let Ok(tv) = r.timevars() else { continue };
-        if tv.is_empty() {
-            continue;
-        }
-        timevar_units += 1;
-        for t in tv {
-            if t.name == "TOTAL" || t.name.starts_with("phase ") {
-                continue;
-            }
+        let listed = r.listed_timevars();
+        timevar_units += usize::from(!listed.is_empty());
+        for t in listed {
             let entry = timevars
                 .entry(t.name.clone())
                 .or_insert_with(|| TimevarTotal {

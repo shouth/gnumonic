@@ -10,22 +10,11 @@ import { Table } from "../components/Table";
 import { IncludeMap } from "../components/IncludeMap";
 import { buildIncludeMap, mapAround, mapOfUnit } from "../data/includeMap";
 import { Timeline } from "../components/Timeline";
-import { Fact, FoldedSection, PageHead, Section } from "../components/ui";
+import { Fact, FoldedSection, NotFound, PageHead, Section } from "../components/ui";
 import { UnitBars } from "../components/UnitBars";
 import { TimeTree } from "../components/TimeTree";
 import { fileTree, functionTree, groupTree, unitTree, type FlameNode } from "../data/flame";
 import { Timevars } from "../components/Timevars";
-
-function NotFound() {
-  return (
-    <div className="page">
-      <PageHead title="Not found" />
-      <p>
-        <a href={href.overview}>Back to the overview</a>
-      </p>
-    </div>
-  );
-}
 
 export function UnitPage({ m, u }: { m: Model; u: number }) {
   // The tree's blocks are what is open and selected: keep them across renders.
@@ -84,13 +73,12 @@ export function UnitPage({ m, u }: { m: Model; u: number }) {
 
 /** Whether functions are declared inline, in the line under a title. */
 function Inline({ m, keys }: { m: Model; keys: number[] }) {
-  const of = keys.map((k) => m.fnMap.get(k)!).filter((f) => f.inline !== undefined);
-  if (of.length === 0) return null;
-  const n = of.filter((f) => f.inline).length;
+  if (keys.length === 0) return null;
+  const n = keys.filter((k) => m.fnMap.get(k)!.inline).length;
   return (
     <span title="Declared inline, also by being defined in a class or constexpr">
       {" · "}
-      {n === of.length ? "inline" : n === 0 ? "not inline" : `${n} inline`}
+      {n === keys.length ? "inline" : n === 0 ? "not inline" : `${n} inline`}
     </span>
   );
 }
@@ -232,7 +220,7 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
               <Fact value={`${by.total.size} of ${m.nUnits}`} label="units" title="Units whose includes lead to it" />
               <Fact value={dur(own)} label="itself" title="Reading the file, without what it includes" />
               <Fact value={dur(below - own)} label="included" title="Reading the files it includes; other headers may include them, too" />
-              <Fact value={m.below(file)?.count ?? 0} label="files" title="Files its includes lead to, in any unit" />
+              <Fact value={m.below(file).count} label="files" title="Files its includes lead to, in any unit" />
               <Fact value={h.bytes != null ? size(h.bytes) : "unknown"} label="size" title="Size of the file" />
             </>
           }

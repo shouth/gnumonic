@@ -13,12 +13,19 @@ export interface View {
   phases: string[];
   units: Units;
   functions: Functions;
-  /** GCC's pass pipeline, one node per pass instance; absent in older reports. */
-  pass_tree?: PassTree;
+  /** GCC's pass pipeline, one node per pass instance. */
+  pass_tree: PassTree;
   /** Each unit's passes on the tree: self time and runs of each node. */
-  unit_passes?: { unit: number[]; node: number[]; self_ns: number[]; /** On the unit as a whole, not on a function; absent in older reports. */ whole_ns?: number[]; gc_ns?: number[]; count: number[] };
+  unit_passes: {
+    unit: number[];
+    node: number[];
+    self_ns: number[];
+    /** The part of it on the unit as a whole, not on a function. */
+    whole_ns: number[];
+    count: number[];
+  };
   /** For each pass node, the functions with the most time in it (inclusive), per unit and over all units (unit -1). */
-  pass_functions?: {
+  pass_functions: {
     unit: number[];
     node: number[];
     key: Sid[];
@@ -26,23 +33,22 @@ export interface View {
     omitted: { unit: number[]; node: number[]; count: number[]; ns: number[] };
   };
   /** Pass times of each function (by key) in each unit, as many as the report keeps. */
-  function_passes?: FunctionPasses;
-  /** The front end's time in function bodies; absent in older reports. */
-  body_tree?: BodyTrees | null;
-  /** The front end's time in the bodies of a function's or template's instances (not its definition) over all units, of all of them, also those no unit optimizes. */
-  group_bodies?: GroupBodies;
-  /** The front end's time in the bodies of optimized functions, over all units; functions that cannot be told apart are not here. Absent in older reports. */
-  /** Keys of optimized functions declared inline, also by being defined in a class or constexpr; absent in older reports. */
-  inline_functions?: Sid[];
-  function_bodies?: { key: Sid[]; ns: number[]; units: number[] };
+  function_passes: FunctionPasses;
+  /** The front end's time in function bodies. */
+  body_tree: BodyTrees;
+  /** Every function and template, with the front end's time in the bodies of its instances (not its definition) over all units. */
+  group_bodies: GroupBodies;
+  /** The front end's time in the bodies of optimized functions, over all units; functions that cannot be told apart are not here. */
+  function_bodies: { key: Sid[]; ns: number[]; units: number[] };
+  /** Keys of optimized functions declared inline, also by being defined in a class or constexpr. */
+  inline_functions: Sid[];
   /** The limits the report was made with, by list (null: all). */
-  limits?: [string, number | null][];
-  passes: Passes;
+  limits: [string, number | null][];
   includes: Includes;
-  /** The includes the project's files have: edges, and each unit's edges; absent in older reports. */
-  project_graph?: { from: Sid[]; to: Sid[]; to_project: boolean[]; unit: number[]; edge: number[]; read: boolean[]; };
-  /** What is below each included file, along all #include directives; absent in older reports. */
-  include_reach?: IncludeReach;
+  /** The includes the project's files have: edges, and each unit's edges. */
+  project_graph: { from: Sid[]; to: Sid[]; to_project: boolean[]; unit: number[]; edge: number[]; read: boolean[] };
+  /** What is below each included file, along all #include directives. */
+  include_reach: IncludeReach;
   /** [display path, size in bytes] */
   header_bytes: [Sid, number][];
   timevars: Timevars;
@@ -53,47 +59,41 @@ export interface Build {
   exit: { code: number } | { signal: number } | null;
   project_root: string;
   ccache: boolean;
-  timevar_units: number;
   unmeasured: { version: string; target: string; reason: string }[];
   wall_ns: number;
   cpus: number;
   compiler_runs: number;
-  failed_runs: number;
   compiler_wall_ns: number;
   compiler_cpu_ns: number;
-  gc_ns: number;
   compiler_busy_ns: number;
   average_parallelism: number;
   max_parallelism: number;
-  max_peak_rss_bytes: number;
   max_concurrent_rss_bytes: number;
 }
 
 export interface Units {
   source: Sid[];
   variant: Sid[];
-  frontend: Sid[];
   /** Relative to the start of the build. */
   start_ns: number[];
   end_ns: number[];
   cpu_ns: number[];
   peak_rss_bytes: number[];
-  gc_ns: number[];
   share_ns: number[];
   errors: boolean[];
   argv: Sid[][];
-  /** The unit's compiler and options (index into option_sets); absent in older reports. */
-  options?: number[];
+  /** The unit's compiler and options (index into option_sets). */
+  options: number[];
   /** Options that describe the compile, without outputs and the like. */
-  option_sets?: Sid[][];
+  option_sets: Sid[][];
   /** phases[p][u] */
   phases: number[][];
-  /** gc_phases[p][u]: garbage collection that started in phase p; absent in older reports. */
-  gc_phases?: number[][];
-  /** own_phases[p][u]: gnumonic's own time in phase p; absent in older reports. */
-  own_phases?: number[][];
-  /** Writing gnumonic's record, after the unit's end; absent in older reports. */
-  write_ns?: number[];
+  /** gc_phases[p][u]: garbage collection that started in phase p. */
+  gc_phases: number[][];
+  /** own_phases[p][u]: gnumonic's own time in phase p. */
+  own_phases: number[][];
+  /** Writing gnumonic's record, after the unit's end. */
+  write_ns: number[];
 }
 
 export interface Functions {
@@ -107,8 +107,8 @@ export interface Functions {
   passes_ns: number[];
   /** The part of it in GCC's list all_passes. */
   main_ns: number[];
-  /** The front end's time in its body in this unit; absent in older reports. */
-  body_ns?: number[];
+  /** The front end's time in its body in this unit. */
+  body_ns: number[];
 }
 
 export interface GroupBodies {
@@ -116,7 +116,6 @@ export interface GroupBodies {
   is_template: boolean[];
   file: Sid[];
   ns: number[];
-  bodies: number[];
   /** Units with a body of it or optimizing it. */
   units: number[];
   /** The part of the front end's and optimization time in functions that several units process. */
@@ -167,14 +166,6 @@ export interface FunctionPasses {
   omitted: { unit: number[]; key: Sid[]; parent: number[]; count: number[]; inclusive_ns: number[] };
 }
 
-export interface Passes {
-  unit: number[];
-  name: Sid[];
-  kind: Sid[];
-  count: number[];
-  self_ns: number[];
-}
-
 export interface Includes {
   unit: number[];
   file: Sid[];
@@ -198,10 +189,9 @@ export interface IncludeReach {
   by_unit: { unit: number[]; file: Sid[]; own_ns: number[]; below_ns: number[] };
 }
 
+/** The timevars the reports list. */
 export interface Timevars {
   unit: number[];
   name: Sid[];
-  /** Sid of the parent's name, -1 at the top level. */
-  parent: Sid[];
   wall_ns: number[];
 }

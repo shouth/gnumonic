@@ -113,6 +113,10 @@ pub fn analyze(records: &[Invocation], root: &Path) -> Vec<GroupTotal> {
                 units: HashSet::new(),
             };
             if f.passes_ns > 0 {
+                // Where it is defined, of one that is declared elsewhere first.
+                if let Some((path, _)) = file.filter(|_| g.passes_ns == 0) {
+                    g.file.clone_from(path);
+                }
                 g.passes_ns += f.passes_ns;
                 let key = identity(&f, file.map(|(path, _)| path.as_str()));
                 // Clones of a function (".isra", ".part", ...) add up.

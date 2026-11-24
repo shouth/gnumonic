@@ -11,11 +11,9 @@ import { FoldedSection } from "./ui";
 
 export function Timevars({ m, unit }: { m: Model; unit: number | null }) {
   const rows = useMemo(() => {
-    if (unit === null) return m.timevars.map((t) => ({ name: t.name, wall: t.wall, units: t.units.size }));
+    if (unit === null) return m.timevars.map((t) => ({ ...t, name: m.str(t.name) }));
     const T = m.view.timevars;
-    return rowsOf(m.timevarRows, unit)
-      .filter((i) => T.parent[i] < 0 && m.timevarMap.has(m.str(T.name[i])))
-      .map((i) => ({ name: m.str(T.name[i]), wall: T.wall_ns[i], units: 1 }));
+    return rowsOf(m.timevarRows, unit).map((i) => ({ name: m.str(T.name[i]), wall: T.wall_ns[i], units: 1 }));
   }, [m, unit]);
   if (rows.length === 0) return null;
   const total = unit === null ? m.view.build.compiler_wall_ns : m.wall(unit);

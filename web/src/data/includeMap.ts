@@ -52,7 +52,7 @@ export interface Highlight {
 
 export function buildIncludeMap(m: Model): IncludeMap | null {
   const G = m.view.project_graph;
-  if (!G || G.from.length === 0) return null;
+  if (G.from.length === 0) return null;
   const sources = new Set(m.view.units.source);
   const nodes = new Map<Sid, MapNode>();
   const node = (file: Sid, project: boolean) => {
@@ -105,9 +105,9 @@ export function buildIncludeMap(m: Model): IncludeMap | null {
   for (const n of nodes.values()) {
     if (n.kind === "external") n.column = deepest + 1;
     if (n.kind === "source") n.column = 0;
-    const below = n.kind === "source" ? undefined : m.below(n.file);
-    n.value = below?.total ?? 0;
-    n.own = below?.own ?? 0;
+    if (n.kind === "source") continue;
+    n.value = m.below(n.file).total;
+    n.own = m.below(n.file).own;
   }
   const I = m.view.includes;
   for (const u of m.units) {

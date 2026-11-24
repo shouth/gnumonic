@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import type { NameParts } from "../format";
+import { href } from "../route";
 
 export function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
   return (
@@ -75,16 +76,16 @@ export function PageHead({ title, kind, mono, sub }: { title: ReactNode; kind?: 
   );
 }
 
-export const PHASE_DESC: Record<string, string> = {
-  setup: "compiler start-up",
-  frontend: "preprocessing, parsing, template instantiation",
-  lowering: "gimplification and lowering",
-  ipa: "early optimizations, interprocedural analysis",
-  late_ipa: "late interprocedural passes",
-  optimize_codegen: "optimization and code generation per function",
-  output: "assembly and debug info output",
-  finish: "shutdown",
-};
+export function NotFound() {
+  return (
+    <div className="page">
+      <PageHead title="Not found" />
+      <p>
+        <a href={href.overview}>Back to the overview</a>
+      </p>
+    </div>
+  );
+}
 
 /** A name that gives up what is around it first when there is no room. */
 export function Name({ parts }: { parts: NameParts }) {

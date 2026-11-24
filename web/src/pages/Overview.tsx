@@ -20,7 +20,7 @@ export function Overview({ m }: { m: Model }) {
   const graph = useMemo(() => buildIncludeMap(m), [m]);
   const runs = useMemo(() => runsTree(m), [m]);
   const again = useMemo(() => repeatedRuns(m), [m]);
-  const write = (m.view.units.write_ns ?? []).reduce((a, x) => a + x, 0);
+  const write = m.view.units.write_ns.reduce((a, x) => a + x, 0);
   const walls = useMemo(() => new Map(m.units.map((u) => [u, m.wall(u)])), [m]);
   return (
     <div className="page">

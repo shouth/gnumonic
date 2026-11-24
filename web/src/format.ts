@@ -22,11 +22,6 @@ export function pct(part: number, whole: number): string {
   return whole ? ((part * 100) / whole).toFixed(1) + "%" : "-";
 }
 
-export function basename(p: string): string {
-  return p.split("/").pop() ?? p;
-}
-
-/** Collapse template argument lists of long names, as the text report does. */
 /** A name in three: what comes before what tells it apart, that, and the rest. */
 export type NameParts = [string, string, string];
 
@@ -60,6 +55,7 @@ export function pathParts(path: string): NameParts {
   return [file.slice(0, cut), file.slice(cut), at < 0 ? "" : path.slice(at)];
 }
 
+/** Collapses template argument lists of long names, as the text report does. */
 export function abbreviate(name: string, max = 90): string {
   if (name.length <= max) return name;
   let out = "";

@@ -5,9 +5,8 @@
 // not attribute to children is left as a "not attributed" node, so that the
 // chart never suggests more is known than was measured.
 
-import { BACKEND, limitNote, rowsOf, type BodyNode, type FnEntry, type FnPasses, type GroupEntry, type Model } from "./model";
+import { at, BACKEND, limitNote, rowsOf, type BodyNode, type FnEntry, type FnPasses, type GroupEntry, type Model, type PerUnit } from "./model";
 import type { Sid } from "./types";
-import { PHASE_DESC } from "../components/ui";
 
 export type FlameKind = "root" | "phase" | "part" | "source" | "header" | "group" | "fn" | "pass" | "unit" | "rest" | "omitted" | "gc";
 
@@ -59,28 +58,27 @@ function withRest(n: FlameNode, what: string, title?: string): FlameNode {
 
 const byValue = (a: FlameNode, b: FlameNode) => b.value - a.value;
 
-/** The part of a table by phase and unit in the given phases, in some units (all when null). */
-function inPhases(m: Model, table: number[][] | undefined, units: number[] | null, phases: string[]): number {
-  if (!table) return 0;
+/** The part of a table by phase and unit in the given phases, in a unit or all (null). */
+function inPhases(m: Model, table: number[][], unit: number | null, phases: string[]): number {
   let ns = 0;
   for (const p of phases) {
-    const row = table[m.view.phases.indexOf(p)] ?? [];
-    for (const u of units ?? m.units) ns += row[u] ?? 0;
+    const row = table[m.view.phases.indexOf(p)];
+    for (const u of unit === null ? m.units : [unit]) ns += row[u];
   }
   return ns;
 }
 
 /** Blocks for what is no one pass's, function's or header's in the phases: garbage collection and gnumonic. */
-function apart(m: Model, units: number[] | null, phases: string[]): FlameNode[] {
-  const gc = node("garbage collection", "gc", inPhases(m, m.view.units.gc_phases, units, phases));
+function apart(m: Model, unit: number | null, phases: string[]): FlameNode[] {
+  const gc = node("garbage collection", "gc", inPhases(m, m.view.units.gc_phases, unit, phases));
   gc.title = "GCC's garbage collection while in this phase; it belongs to no pass, function or header";
-  const own = node("gnumonic", "gc", inPhases(m, m.view.units.own_phases, units, phases));
+  const own = node("gnumonic", "gc", inPhases(m, m.view.units.own_phases, unit, phases));
   own.title = "gnumonic's own work while measuring; it is in no other block. What it slows down otherwise is not known";
   return [gc, own].filter((n) => n.value > 0);
 }
 
-function withUnits(n: FlameNode, units: Map<number, number> | Set<number> | null | undefined): FlameNode {
-  if (units) n.units = new Set(units.keys());
+function withUnits(n: FlameNode, units: Map<number, number>): FlameNode {
+  n.units = new Set(units.keys());
   return n;
 }
 
@@ -99,10 +97,8 @@ const PASS_GLOSS: Record<string, string> = {
 
 /** A block for a node of the pass tree. */
 function passBlock(m: Model, n: number): FlameNode {
-  const tree = m.view.pass_tree!;
-  const name = m.str(tree.name[n]);
-  const f = node(name + (tree.occurrence[n] > 1 ? ` #${tree.occurrence[n]}` : ""), "pass", 0, n);
-  f.gloss = PASS_GLOSS[name];
+  const f = node(m.passName(n), "pass", 0, n);
+  f.gloss = PASS_GLOSS[m.str(m.view.pass_tree.name[n])];
   return f;
 }
 
@@ -111,9 +107,9 @@ function passBlock(m: Model, n: number): FlameNode {
  * holds its nested passes, its own time as "itself", and what the report
  * left out under it. Values are inclusive, built from these parts.
  */
-function passNodes(m: Model, p: FnPasses | undefined, counted = true): FlameNode[] {
+function passNodes(m: Model, p: FnPasses | undefined): FlameNode[] {
   const tree = m.view.pass_tree;
-  if (!p || !tree) return [];
+  if (!p) return [];
   const byNode = new Map<number, FlameNode>();
   const self = new Map<number, number>();
   for (const [n, ns] of p.nodes) {
@@ -124,8 +120,7 @@ function passNodes(m: Model, p: FnPasses | undefined, counted = true): FlameNode
   const under = (parent: number) => (parent >= 0 ? byNode.get(parent)?.children : undefined) ?? top;
   for (const [n, f] of byNode) under(tree.parent[n]).push(f);
   for (const [parent, count, ns] of p.omitted) {
-    const label = counted ? `${count} other pass${count === 1 ? "" : "es"}` : "other passes";
-    const o = node(label, "omitted", ns);
+    const o = node(`${count} other pass${count === 1 ? "" : "es"}`, "omitted", ns);
     o.title = limitNote(m.view, "function-passes", "passes under each function or pass, the largest first");
     under(parent).push(o);
   }
@@ -198,7 +193,7 @@ function bodiesByUnit(m: Model, rows: Iterable<number>): Map<Sid, Map<number, nu
   const F = m.view.functions;
   const byKey = new Map<Sid, Map<number, number>>();
   for (const i of rows) {
-    const ns = F.body_ns?.[i] ?? 0;
+    const ns = F.body_ns[i];
     if (ns === 0) continue;
     let units = byKey.get(F.key[i]);
     if (!units) byKey.set(F.key[i], (units = new Map()));
@@ -232,7 +227,7 @@ export function groupTree(m: Model, g: GroupEntry): FlameNode {
   const bodies = fns.map((f) => bodyOf(m, f, byUnit.get(f.key) ?? new Map()));
   const known = bodies.reduce((a, b) => a + b.value, 0);
   const several = g.isTemplate || g.keys.length > 1;
-  const front = node("front end", "phase", Math.max(g.bodies?.ns ?? 0, known), "frontend");
+  const front = node("front end", "phase", Math.max(g.frontEnd, known), "frontend");
   if (known > 0) {
     if (several) {
       front.children = fns
@@ -264,7 +259,7 @@ export function groupTree(m: Model, g: GroupEntry): FlameNode {
  * by instance, then, in one unit, by pass. Over all units (null) it ends at the
  * functions: each unit's passes are on their pages.
  */
-function optimized(m: Model, rows: Iterable<number>, units: number[] | null): FlameNode[] {
+function optimized(m: Model, rows: Iterable<number>, unit: number | null): FlameNode[] {
   const F = m.view.functions;
   const groups = new Map<number, { total: number; keys: Map<number, number> }>();
   for (const i of rows) {
@@ -273,29 +268,28 @@ function optimized(m: Model, rows: Iterable<number>, units: number[] | null): Fl
     g.total += F.passes_ns[i];
     g.keys.set(F.key[i], (g.keys.get(F.key[i]) ?? 0) + F.passes_ns[i]);
   }
-  const unit = units && units.length === 1 ? units[0] : null;
   const passes = (k: number) => (unit === null ? [] : passNodes(m, m.passesOf(unit, k)));
-  const children: FlameNode[] = [];
-  for (const [g, e] of groups) {
-    const kids =
-      e.keys.size > 1 || m.groupMap.get(g)?.isTemplate
-        ? [...e.keys]
-            .map(([k, ns]) => withUnits(instanceNode(m.str(g), m.str(m.fnMap.get(k)?.name ?? -1), ns, k, passes(k)), units ? null : m.fnMap.get(k)?.units))
-            .sort(byValue)
-        : passes([...e.keys.keys()][0]);
-    children.push(withUnits(node(m.str(g), "group", e.total, g, kids), units ? null : m.groupMap.get(g)?.units));
-  }
+  const of = (n: FlameNode, units: PerUnit) => (unit === null ? withUnits(n, units) : n);
+  const instance = (g: GroupEntry, k: number, ns: number) => {
+    const f = m.fnMap.get(k)!;
+    return of(instanceNode(m.str(g.group), m.str(f.name), ns, k, passes(k)), f.units);
+  };
+  const children = [...groups].map(([id, e]) => {
+    const g = m.groupMap.get(id)!;
+    const kids = e.keys.size > 1 || g.isTemplate ? [...e.keys].map(([k, ns]) => instance(g, k, ns)).sort(byValue) : passes([...e.keys.keys()][0]);
+    return of(node(m.str(id), "group", e.total, id, kids), g.units);
+  });
   return children.sort(byValue);
 }
 
-/** Optimization of one unit, or all. */
-function optimization(m: Model, value: number, units: number[] | null): FlameNode {
-  const rows = units ? units.flatMap((u) => rowsOf(m.fnRows, u)) : m.view.functions.unit.keys();
-  const children = optimized(m, rows, units);
-  const whole = wholeUnitPasses(m, units && units.length === 1 ? units[0] : null);
+/** Optimization of one unit, or all (null). */
+function optimization(m: Model, value: number, unit: number | null): FlameNode {
+  const rows = unit === null ? m.view.functions.unit.keys() : rowsOf(m.fnRows, unit);
+  const children = optimized(m, rows, unit);
+  const whole = wholeUnitPasses(m, unit);
   if (whole) children.push(whole);
-  children.push(...apart(m, units, BACKEND));
-  return withRest(node("optimization and code generation", "phase", value, "backend", children), whole ? "outside any pass" : "not attributed to functions", whole ? "Time in these phases that no pass accounts for" : undefined);
+  children.push(...apart(m, unit, BACKEND));
+  return withRest(node("optimization and code generation", "phase", value, "backend", children), "outside any pass", "Time in these phases that no pass accounts for");
 }
 
 /** What the kinds of function bodies are called, and what they are. */
@@ -314,11 +308,6 @@ const BODY_LISTS: Record<number, [string, string, string]> = {
   2: ["function or template", "body-functions", "functions and templates under each kind of body, the largest first"],
   3: ["function", "body-instances", "functions under each template, the largest first"],
 };
-
-/** The front end's time in function bodies: by kind, then function or template, then function. */
-function bodies(m: Model, unit: number | null): FlameNode[] {
-  return m.bodiesOf(unit).map((b) => bodyNode(m, unit, b));
-}
 
 /**
  * The time of the functions defined in a file, summed over units: the front
@@ -341,7 +330,7 @@ function bodyNode(m: Model, unit: number | null, top: BodyNode): FlameNode {
     let n: FlameNode;
     switch (b.level) {
       case 0: {
-        const kind = m.view.body_tree?.kinds[b.name] ?? "";
+        const kind = m.view.body_tree.kinds[b.name];
         const [label, title] = BODY_KINDS[kind] ?? [kind, undefined];
         n = node(label, "part", b.ns, undefined, children);
         n.title = title;
@@ -374,16 +363,14 @@ function bodyNode(m: Model, unit: number | null, top: BodyNode): FlameNode {
  * where they are from.
  */
 function frontEnd(m: Model, unit: number | null, value: number): FlameNode {
-  const inBodies = bodies(m, unit);
   const front = node("front end", "phase", value, "frontend");
   const pre = node("preprocessing", "part", preprocessing(m, unit), "preprocessing");
   pre.title = "Reading the included files: preprocessing and lexing (in C, also parsing them)";
   pre.children = unit !== null ? includes(m, unit) : origins(m);
-  if (pre.value > 0) front.children.push(...(inBodies.length > 0 || unit === null ? [pre] : pre.children));
-  front.children.push(...inBodies, ...apart(m, unit === null ? null : [unit], ["frontend"]));
-  return inBodies.length > 0
-    ? withRest(front, "everything else", "What is left of the front end: declarations, classes, variables, and what comes before and after a function body" + (m.view.units.own_phases ? "" : ", and gnumonic's own work"))
-    : withRest(front, "parsing and template instantiation");
+  if (pre.value > 0) front.children.push(pre);
+  // By kind, then function or template, then function.
+  front.children.push(...m.bodiesOf(unit).map((b) => bodyNode(m, unit, b)), ...apart(m, unit, ["frontend"]));
+  return withRest(front, "everything else", "What is left of the front end: declarations, classes, variables, and what comes before and after a function body");
 }
 
 /** The time of reading the files a unit includes, or all units (null). */
@@ -450,11 +437,19 @@ function includes(m: Model, unit: number): FlameNode[] {
   return top;
 }
 
+const PHASE_DESC: Record<string, string> = {
+  setup: "compiler start-up",
+  frontend: "preprocessing, parsing, template instantiation",
+  backend: "lowering, interprocedural analysis, optimization and code generation",
+  output: "assembly and debug info output",
+  finish: "shutdown",
+};
+
 /** The phases around the front end and optimization, with the given times. */
 function phases(front: FlameNode, back: FlameNode, time: (p: string) => number): FlameNode[] {
   const ph = (p: string) => node(p, "phase", time(p), p);
   const all = [ph("setup"), front, back, ph("output"), ph("finish")];
-  for (const n of all) n.title = n.ref === "backend" ? "lowering, interprocedural analysis, optimization and code generation" : PHASE_DESC[String(n.ref)];
+  for (const n of all) n.title = PHASE_DESC[String(n.ref)];
   return all.filter((n) => n.value > 0);
 }
 
@@ -468,7 +463,7 @@ function inPhaseOrder(label: string, value: number, kids: FlameNode[]): FlameNod
 export function unitTree(m: Model, u: number): FlameNode {
   const time = (p: string) => m.phase(p, u);
   const backend = BACKEND.reduce((a, p) => a + time(p), 0);
-  const kids = phases(frontEnd(m, u, time("frontend")), optimization(m, backend, [u]), time);
+  const kids = phases(frontEnd(m, u, time("frontend")), optimization(m, backend, u), time);
   return inPhaseOrder(m.unitName(u), m.wall(u), kids);
 }
 
@@ -492,7 +487,6 @@ export function unitsTree(m: Model, values: Map<number, number>, label: string, 
 /** Self times of pass nodes as blocks: a pass's block holds its nested passes and its own time as "itself". */
 function passBlocks(m: Model, self: Map<number, number>): FlameNode[] {
   const tree = m.view.pass_tree;
-  if (!tree) return [];
   const top: FlameNode[] = [];
   const byNode = new Map<number, FlameNode>();
   const get = (n: number): FlameNode => {
@@ -516,7 +510,7 @@ function passBlocks(m: Model, self: Map<number, number>): FlameNode[] {
   return top;
 }
 
-/** The passes of one unit, or all (null), that ran on a unit as a whole; null when there are none, or the report does not have them. */
+/** The passes of one unit, or all (null), that ran on a unit as a whole; null when there are none. */
 function wholeUnitPasses(m: Model, unit: number | null): FlameNode | null {
   const self = new Map([...m.passWhole(unit)].filter(([, ns]) => ns > 0));
   const children = passBlocks(m, self).sort(byValue);
@@ -586,12 +580,9 @@ export function runsTree(m: Model): FlameNode {
     }
     const sets = new Map<number, number[]>();
     for (const u of all) {
-      const set = U.options?.[u] ?? -1;
-      const list = sets.get(set);
-      if (list) list.push(u);
-      else sets.set(set, [u]);
+      at(sets, U.options[u], () => []).push(u);
     }
-    const options = [...sets.keys()].map((s) => U.option_sets?.[s] ?? []);
+    const options = [...sets.keys()].map((s) => U.option_sets[s]);
     const named = options.some((of) => of.some((o) => !options.every((x) => x.includes(o))));
     const children =
       sets.size === 1
@@ -601,7 +592,7 @@ export function runsTree(m: Model): FlameNode {
             const label = own.join(" ") || (named ? "without these options" : "another compiler or order of options");
             return together(`${label} · ${plural(list.length, "run")}`, "part", list.map(run), "Runs with the same compiler and options, named by the options not all runs of the source have; the sum of their wall times");
           });
-    const same = sets.size === 1 && U.options ? " with the same options" : "";
+    const same = sets.size === 1 ? " with the same options" : "";
     rows.push(together(`${m.str(source)} · ${plural(all.length, "run")}${same}`, "source", children, "A source compiled several times; the sum of the wall times of its runs"));
   }
   rows.sort(byValue);
@@ -620,6 +611,6 @@ function withParents(n: FlameNode): FlameNode {
 export function repeatedRuns(m: Model): number {
   const U = m.view.units;
   const seen = new Set<string>();
-  for (const u of U.options ? m.units : []) seen.add(U.source[u] + ":" + U.options![u]);
-  return U.options ? m.nUnits - seen.size : 0;
+  for (const u of m.units) seen.add(U.source[u] + ":" + U.options[u]);
+  return m.nUnits - seen.size;
 }

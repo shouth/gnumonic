@@ -69,7 +69,7 @@ export function FunctionsPage({ m }: { m: Model }) {
             id: "time", label: "Time", num: true, bar: true,
             title: "The front end's time in its body (blue) and optimization (orange), summed over units; of a template, of its instances",
             value: timeOf,
-            parts: (g) => [{ value: g.bodies?.ns ?? 0, tone: "front" }, { value: g.total, tone: "back" }],
+            parts: (g) => [{ value: g.frontEnd, tone: "front" }, { value: g.total, tone: "back" }],
             render: (g) => dur(timeOf(g)),
           },
           { id: "units", label: "Units", num: true, title: "Units with it", value: (g) => g.allUnits },
@@ -93,9 +93,9 @@ export function HeadersPage({ m }: { m: Model }) {
         search={(h) => m.str(h.file)}
         columns={[
           { id: "name", label: "Header", value: (h) => m.str(h.file), render: (h) => <span className="mono" title={m.str(h.file)}><Name parts={pathParts(m.str(h.file))} /></span> },
-          { id: "below", label: "With includes", num: true, bar: true, title: "Preprocessing the header and all it includes, also what was already read, summed over units; headers include the same files", value: (h) => m.below(h.file)?.total ?? 0, overlaps: true, render: (h) => dur(m.below(h.file)?.total ?? 0) },
-          { id: "units", label: "Units", num: true, title: "Units whose includes lead to it", value: (h) => m.below(h.file)?.units ?? h.units.size },
-          { id: "own", label: "Itself", num: true, title: "Preprocessing the header, without what it includes, summed over units", value: (h) => m.below(h.file)?.own ?? 0, render: (h) => dur(m.below(h.file)?.own ?? 0) },
+          { id: "below", label: "With includes", num: true, bar: true, title: "Preprocessing the header and all it includes, also what was already read, summed over units; headers include the same files", value: (h) => m.below(h.file).total, overlaps: true, render: (h) => dur(m.below(h.file).total) },
+          { id: "units", label: "Units", num: true, title: "Units whose includes lead to it", value: (h) => m.below(h.file).units },
+          { id: "own", label: "Itself", num: true, title: "Preprocessing the header, without what it includes, summed over units", value: (h) => m.below(h.file).own, render: (h) => dur(m.below(h.file).own) },
         ]}
       />
     </div>
@@ -115,20 +115,18 @@ interface PassRow {
 export function PassesPage({ m }: { m: Model }) {
   const rows = useMemo(() => {
     const tree = m.view.pass_tree;
-    if (!tree) return [];
     const self = m.passSelf(null);
     const runs = m.passRuns();
-    const name = (n: number) => m.str(tree.name[n]) + (tree.occurrence[n] > 1 ? ` #${tree.occurrence[n]}` : "");
     const out: PassRow[] = [];
     for (let n = 0; n < tree.parent.length; n++) {
       if (tree.parent[n] < 0) continue; // the pass lists themselves
       const byUnit = m.passByUnit(n);
       if (byUnit.size === 0 && !runs.get(n)) continue;
       const within: string[] = [];
-      for (let at = tree.parent[n]; at >= 0; at = tree.parent[at]) within.unshift(name(at));
+      for (let at = tree.parent[n]; at >= 0; at = tree.parent[at]) within.unshift(m.passName(at));
       out.push({
         node: n,
-        name: name(n),
+        name: m.passName(n),
         parent: within[within.length - 1],
         within: within.join(" / "),
         self: self.get(n) ?? 0,
@@ -141,9 +139,6 @@ export function PassesPage({ m }: { m: Model }) {
   return (
     <div className="page">
       <PageHead title="Passes" />
-      {rows.length === 0 ? (
-        <p>Not recorded in this session.</p>
-      ) : (
         <Table<PassRow>
           rows={rows}
           rowKey={(r) => r.node}
@@ -158,7 +153,6 @@ export function PassesPage({ m }: { m: Model }) {
             { id: "runs", label: "Runs", num: true, title: "Times it ran, over all units (once per function for most passes)", value: (r) => r.runs },
           ]}
         />
-      )}
     </div>
   );
 }

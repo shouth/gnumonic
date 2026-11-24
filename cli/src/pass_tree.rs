@@ -166,28 +166,24 @@ pub fn push_all(out: &mut FunctionPasses, tree: &PassTree, unit: i64, map: &ByKe
     }
 }
 
-/// Each unit's passes on the tree: the self time, garbage collection (while
-/// the node was the innermost pass) and runs of each node.
+/// Each unit's passes on the tree: the self time and runs of each node.
 #[derive(Serialize, Default)]
 pub struct UnitPasses {
     pub unit: Vec<u32>,
     pub node: Vec<i64>,
     pub self_ns: Vec<u64>,
-    /// The part of `self_ns` on the unit as a whole, not on a function (0 for
-    /// units without functions' pass times).
+    /// The part of `self_ns` on the unit as a whole, not on a function.
     pub whole_ns: Vec<u64>,
-    pub gc_ns: Vec<u64>,
     pub count: Vec<u64>,
 }
 
 impl UnitPasses {
     pub fn push(&mut self, unit: u32, r: &Invocation, nodes: &[usize]) {
-        let mut by_node: HashMap<usize, (u64, u64, u64)> = HashMap::new();
+        let mut by_node: HashMap<usize, (u64, u64)> = HashMap::new();
         for (p, &n) in r.passes.iter().zip(nodes) {
             let e = by_node.entry(n).or_default();
             e.0 += p.self_ns;
-            e.1 += p.gc_ns;
-            e.2 += p.count;
+            e.1 += p.count;
         }
         let mut on_functions: HashMap<usize, u64> = HashMap::new();
         for f in r.functions.iter() {
@@ -199,16 +195,15 @@ impl UnitPasses {
         }
         let mut rows: Vec<_> = by_node
             .into_iter()
-            .filter(|(_, (ns, gc, c))| *ns > 0 || *gc > 0 || *c > 0)
+            .filter(|(_, (ns, count))| *ns > 0 || *count > 0)
             .collect();
         rows.sort();
-        for (n, (ns, gc, count)) in rows {
+        for (n, (ns, count)) in rows {
             self.unit.push(unit);
             self.node.push(n as i64);
             self.self_ns.push(ns);
             let functions = on_functions.get(&n).copied().unwrap_or(0);
             self.whole_ns.push(ns.saturating_sub(functions));
-            self.gc_ns.push(gc);
             self.count.push(count);
         }
     }

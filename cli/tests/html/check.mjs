@@ -22,10 +22,12 @@ const check = (what, a, b) => {
 };
 const R = JSON.parse(fs.readFileSync(summaryPath, "utf8"));
 const S = D.strings;
-check("groups", M.groups.slice(0, 40).map((g) => [S[g.group], g.total, g.bodies?.ns ?? 0, g.inSeveral, g.allUnits, g.keys.length]),
+check("groups", M.groups.slice(0, 40).map((g) => [S[g.group], g.total, g.frontEnd, g.inSeveral, g.allUnits, g.keys.length]),
       R.groups.slice(0, 40).map((g) => [g.name, g.passes_ns, g.front_end_ns, g.in_several_ns, g.units, g.instances]));
 check("all groups", [M.groups.length, M.groups.reduce((a, g) => a + g.inSeveral, 0)], [R.groups.length, R.groups.reduce((a, g) => a + g.in_several_ns, 0)]);
-check("passes", M.passes.slice(0, 15).map((p) => [S[p.name], p.self, p.units.size]), R.passes.slice(0, 15).map((p) => [p.name, p.self_ns, p.units]));
+const perPass = new Map();
+for (const [n, ns] of M.passSelf(null)) perPass.set(S[D.pass_tree.name[n]], (perPass.get(S[D.pass_tree.name[n]]) ?? 0) + ns);
+check("passes", R.passes.slice(0, 15).map((p) => [p.name, perPass.get(p.name)]), R.passes.slice(0, 15).map((p) => [p.name, p.self_ns]));
 check("phases", M.phases.map((p) => p.total), R.phases.map((p) => p.ns));
 const byPath = (rows) => rows.sort(([a], [b]) => (a < b ? -1 : 1));
 check("headers", byPath(M.headers.map((h) => [S[h.file], h.units.size, M.below(h.file).total, M.below(h.file).own])),
@@ -38,6 +40,6 @@ for (const h of M.headers) {
   check("below " + S[h.file], [below.total, below.own, below.units], [sum((t) => t.total), sum((t) => t.own), units.length]);
   check("units of " + S[h.file], [...h.units].filter((u) => !M.belowByUnit(h.file).has(u)), []);
 }
-check("timevars", M.timevars.slice(0, 10).map((t) => [t.name, t.wall]), R.timevars.slice(0, 10).map((t) => [t.name, t.wall_ns]));
+check("timevars", M.timevars.slice(0, 10).map((t) => [S[t.name], t.wall]), R.timevars.slice(0, 10).map((t) => [t.name, t.wall_ns]));
 console.log(failures ? `${failures} problem(s)` : "all checks passed", `(units ${D.units.source.length}, function rows ${D.functions.unit.length})`);
 process.exit(failures ? 1 : 0);

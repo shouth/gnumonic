@@ -50,7 +50,6 @@ pub struct View<'a> {
     function_passes: FunctionPasses,
     /// The front end's time in function bodies.
     body_tree: BodyTrees,
-    /// Of the functions and templates with optimization time.
     group_bodies: GroupBodyColumns,
     function_bodies: FunctionBodyColumns,
     /// Keys of optimized functions declared inline, also by being defined in
@@ -58,7 +57,6 @@ pub struct View<'a> {
     inline_functions: Vec<Sid>,
     /// The limits the report was made with, by list (null: all).
     limits: Vec<(&'static str, Limit)>,
-    passes: PassColumns,
     includes: IncludeColumns,
     /// The includes the project's files have.
     project_graph: ProjectGraphColumns,
@@ -75,7 +73,6 @@ struct BuildView<'a> {
     exit: &'a Option<SessionExit>,
     project_root: String,
     ccache: bool,
-    timevar_units: usize,
     unmeasured: &'a [UnmeasuredCompiler],
     #[serde(flatten)]
     stats: &'a BuildStats,
@@ -86,13 +83,11 @@ struct BuildView<'a> {
 struct UnitColumns {
     source: Vec<Sid>,
     variant: Vec<Sid>,
-    frontend: Vec<Sid>,
     /// Relative to the start of the build.
     start_ns: Vec<u64>,
     end_ns: Vec<u64>,
     cpu_ns: Vec<u64>,
     peak_rss_bytes: Vec<u64>,
-    gc_ns: Vec<u64>,
     /// Share of the build's wall time (each instant divided among the
     /// compilers running then).
     share_ns: Vec<u64>,
@@ -145,15 +140,14 @@ struct FunctionBodyColumns {
 }
 
 /// The front end's time in the bodies of a function's or template's
-/// instances over all units, of every function or template, also one that no
-/// unit optimizes.
+/// instances over all units, of every function or template that has a body or
+/// is optimized.
 #[derive(Serialize, Default)]
 struct GroupBodyColumns {
     group: Vec<Sid>,
     is_template: Vec<bool>,
     file: Vec<Sid>,
     ns: Vec<u64>,
-    bodies: Vec<u32>,
     /// Units with a body of it or optimizing it.
     units: Vec<u32>,
     /// The part of the front end's and optimization time in functions that
@@ -172,15 +166,6 @@ struct GroupUnitColumns {
 }
 
 #[derive(Serialize, Default)]
-struct PassColumns {
-    unit: Vec<u32>,
-    name: Vec<Sid>,
-    kind: Vec<Sid>,
-    count: Vec<u64>,
-    self_ns: Vec<u64>,
-}
-
-#[derive(Serialize, Default)]
 struct IncludeColumns {
     unit: Vec<u32>,
     file: Vec<Sid>,
@@ -191,12 +176,11 @@ struct IncludeColumns {
     from_project: Vec<bool>,
 }
 
-/// Top-level timevars and their children (parent = the parent's name).
+/// The timevars the reports list.
 #[derive(Serialize, Default)]
 struct TimevarColumns {
     unit: Vec<u32>,
     name: Vec<Sid>,
-    parent: Vec<Sid>,
     wall_ns: Vec<u64>,
 }
 
@@ -266,14 +250,10 @@ pub fn build<'a>(
                 .and_then(|s| s.variant.as_deref())
                 .map_or(-1, |v| strings.id(v)),
         );
-        units
-            .frontend
-            .push(strings.id(r.gcc.frontend.as_deref().unwrap_or("")));
         units.start_ns.push(r.time.start_ns.saturating_sub(origin));
         units.end_ns.push(r.time.end_ns.saturating_sub(origin));
         units.cpu_ns.push(r.time.user_ns + r.time.sys_ns);
         units.peak_rss_bytes.push(r.memory.peak_rss_bytes);
-        units.gc_ns.push(r.gc.wall_ns);
         units.share_ns.push(stats.map_or(0, |s| s.attributed_ns));
         units.errors.push(r.status.errors);
         units
@@ -315,7 +295,6 @@ pub fn build<'a>(
     let mut group_units: HashMap<&str, HashMap<u32, u64>> = HashMap::new();
     // Names of all bodies; only those the report keeps go into its strings.
     let mut body_names = Strings::default();
-    let mut passes = PassColumns::default();
     let mut includes = IncludeColumns::default();
     let mut build_reach = BuildReach::default();
     let mut project_graph = ProjectGraph::default();
@@ -410,15 +389,6 @@ pub fn build<'a>(
         });
         build_bodies.merge(&bodies);
 
-        // By name, as the reports list passes.
-        for p in &r.passes_by_name() {
-            passes.unit.push(unit);
-            passes.name.push(strings.id(&p.name));
-            passes.kind.push(strings.id(&p.kind));
-            passes.count.push(p.count);
-            passes.self_ns.push(p.self_ns);
-        }
-
         if let Some(inc) = &r.includes {
             let paths: Vec<String> = inc.files.iter().map(|f| display(&f.path)).collect();
             for (n, &(file, parent, ns)) in inc.nodes.iter().enumerate() {
@@ -449,18 +419,10 @@ pub fn build<'a>(
             });
         }
 
-        for t in r.timevars().unwrap_or_default() {
-            let parent = strings.id(&t.name);
+        for t in r.listed_timevars() {
             timevars.unit.push(unit);
-            timevars.name.push(parent);
-            timevars.parent.push(-1);
+            timevars.name.push(strings.id(&t.name));
             timevars.wall_ns.push(t.wall_ns);
-            for c in &t.children {
-                timevars.unit.push(unit);
-                timevars.name.push(strings.id(&c.name));
-                timevars.parent.push(parent);
-                timevars.wall_ns.push(c.wall_ns);
-            }
         }
     }
     let mut header_bytes: Vec<(Sid, u64)> = header_bytes.into_iter().collect();
@@ -481,7 +443,6 @@ pub fn build<'a>(
             strings.id(&g.file)
         });
         group_bodies.ns.push(g.front_end_ns);
-        group_bodies.bodies.push(g.bodies as u32);
         group_bodies.several_ns.push(g.in_several_ns);
         group_bodies.units.push(g.units as u32);
         let mut units: Vec<_> = group_units
@@ -528,7 +489,6 @@ pub fn build<'a>(
             exit: &summary.exit,
             project_root: root.display().to_string(),
             ccache: summary.ccache,
-            timevar_units: summary.timevar_units,
             unmeasured: &summary.unmeasured_compilers,
             stats: &summary.build,
         },
@@ -547,7 +507,6 @@ pub fn build<'a>(
         function_bodies,
         inline_functions: inline_functions.into_iter().collect(),
         limits: limits.resolved(),
-        passes,
         includes,
         project_graph: project_graph.columns(),
         include_reach: build_reach.columns(),
