@@ -15,6 +15,7 @@ use crate::functions::{self, Functions};
 use crate::headers::{self, HeaderTotal};
 use crate::invocation::{Invocation, Phase, Timevar};
 use crate::paths::{Project, common_dir, source_path};
+use crate::pch::{self, Pch};
 use crate::records::{self, Head};
 use crate::scope::{self, Scope};
 
@@ -23,7 +24,8 @@ use crate::scope::{self, Scope};
 pub struct Session {
     pub info: SessionInfo,
     pub scope: Scope,
-    /// Of the compiler runs the report is of.
+    /// Of the compiler runs the report is of: those in the scope, and those
+    /// that make the precompiled headers they name.
     pub records: Vec<Invocation>,
     /// The other runs, whose sources are not in the scope.
     pub others: Vec<Head>,
@@ -108,6 +110,8 @@ pub struct Summary {
     /// ccache appears to be in use: units served from its cache were not
     /// compiled and are missing.
     pub ccache: bool,
+    /// Runs in the report that make precompiled headers for those in its scope.
+    pub precompiled: usize,
     /// Runs whose sources are not in the report's scope.
     pub others: LeftOut,
     /// Configure checks that are not in the report.
@@ -181,10 +185,13 @@ pub fn load(dir: &Path, scope: Scope, configure_checks: bool) -> Result<Session>
     let info = load_info(dir)?;
     let records = records::read(dir, |heads| {
         let in_scope = |head: &Head| scope.has_source(head.source.as_deref());
-        heads
+        let mut wanted: Vec<bool> = heads
             .iter()
             .map(|head| !is_check(head) && in_scope(head))
-            .collect()
+            .collect();
+        let runs: Vec<&Pch> = heads.iter().map(|head| &head.pch).collect();
+        pch::add_used(&runs, &mut wanted);
+        wanted
     })?;
     let (checks, others) = records.heads.into_iter().partition(is_check);
     Ok(Session {
@@ -275,11 +282,22 @@ impl Session {
     fn project(&self) -> Project {
         let root = match self.scope.has_paths() {
             true => self.scope.dir(&self.sources()),
-            false => sources_dir(&self.records),
+            false => sources_dir(self.records.iter().filter(|r| !self.is_added(r))),
         };
         // Paths that share no meaningful prefix: the build's directory.
         let root = root.unwrap_or_else(|| self.info.cwd.clone().into());
-        Project::new(&root, self.scope.clone())
+        // What precompiled headers are made of is the project's.
+        let added = self.records.iter().filter(|r| self.is_added(r));
+        let files = added.flat_map(|r| {
+            let header = Pch::new(&r.process.cwd, &r.process.argv).header();
+            source(r).into_iter().chain(header)
+        });
+        Project::new(&root, self.scope.clone()).with(files)
+    }
+
+    /// Whether a run is in the report for the precompiled header it makes only.
+    fn is_added(&self, r: &Invocation) -> bool {
+        !self.scope.has_source(source(r).as_deref())
     }
 }
 
@@ -385,6 +403,7 @@ pub fn summarize(session: &Session) -> Summary {
         project,
         unmeasured_compilers: session.info.unmeasured_compilers.clone(),
         ccache: session.info.ccache,
+        precompiled: records.iter().filter(|r| session.is_added(r)).count(),
         others: LeftOut::of(&session.others),
         checks: LeftOut::of(&session.checks),
         unreadable_records: session.unreadable.clone(),
@@ -693,6 +712,7 @@ pub(crate) mod tests {
             source: Some(source.into()),
             time: record(start_ns, end_ns, 0).time,
             peak_rss_bytes: 7,
+            pch: Pch::default(),
         }
     }
 

@@ -89,6 +89,8 @@ export interface Build {
   unread_timevars: number;
   /** What the report is of, when not of the whole build. */
   scope: { paths: string[]; exclude: string[] } | null;
+  /** Runs that are in here for the precompiled headers they make. */
+  precompiled: number;
   /** Runs that are not in here: of sources not in the scope, and configure checks. */
   others: { runs: number; wall_ns: number };
   checks: { runs: number; wall_ns: number };

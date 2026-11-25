@@ -19,6 +19,7 @@ pub mod invocation;
 pub mod limits;
 pub mod pass_tree;
 pub mod paths;
+pub mod pch;
 pub mod plugin_cache;
 pub mod preload;
 pub mod records;

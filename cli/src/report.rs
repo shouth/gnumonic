@@ -62,7 +62,11 @@ fn build_section(out: &mut String, summary: &Summary) {
         None => "did not finish".to_owned(),
     };
     if let Some(scope) = &summary.scope {
-        let _ = writeln!(out, "Report of {scope}");
+        let precompiled = match summary.precompiled {
+            0 => String::new(),
+            n => format!(", and {n} precompiled header{} used there", plural(n)),
+        };
+        let _ = writeln!(out, "Report of {scope}{precompiled}");
     }
     let all_runs = b.compiler_runs + summary.others.runs;
     let _ = writeln!(

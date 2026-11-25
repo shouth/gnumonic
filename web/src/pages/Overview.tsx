@@ -80,8 +80,9 @@ export function Overview({ m }: { m: Model }) {
 
       <Timevars m={m} unit={null} />
 
-      {(b.others.runs > 0 || b.checks.runs > 0 || b.ccache || b.unread_timevars > 0 || b.unmeasured.length > 0) && (
+      {(b.precompiled > 0 || b.others.runs > 0 || b.checks.runs > 0 || b.ccache || b.unread_timevars > 0 || b.unmeasured.length > 0) && (
         <div className="notes">
+          {b.precompiled > 0 && <p className="note">With {plural(b.precompiled, "precompiled header")} from elsewhere that units of this report use.</p>}
           {b.others.runs > 0 && (
             <p className="note">
               Not in this report: {plural(b.others.runs, "compiler run")}, {dur(b.others.wall_ns)}. What runs at once is told of all of them.

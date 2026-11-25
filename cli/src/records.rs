@@ -20,6 +20,7 @@ use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 
 use crate::invocation::{self, Invocation, MemoryInfo, TimeInfo, UnitInfo};
 use crate::paths::source_path;
+use crate::pch::Pch;
 
 const PLAIN: &str = ".json";
 const COMPRESSED: &str = ".json.gz";
@@ -61,6 +62,7 @@ pub struct Head {
     pub source: Option<PathBuf>,
     pub time: TimeInfo,
     pub peak_rss_bytes: u64,
+    pub pch: Pch,
 }
 
 #[derive(Debug, Default)]
@@ -157,6 +159,7 @@ impl<'de> Visitor<'de> for HeadOf<'_> {
         #[derive(Deserialize)]
         struct Process {
             cwd: String,
+            argv: Vec<String>,
         }
         let mut schema: Option<String> = None;
         let mut process: Option<Process> = None;
@@ -178,6 +181,7 @@ impl<'de> Visitor<'de> for HeadOf<'_> {
                 (Some(schema), Some(process), Some(unit), Some(time), Some(memory)) => {
                     let head = Head {
                         source: source_path(&process.cwd, unit.main_input.as_deref()),
+                        pch: Pch::new(&process.cwd, &process.argv),
                         cwd: process.cwd,
                         time,
                         peak_rss_bytes: memory.peak_rss_bytes,

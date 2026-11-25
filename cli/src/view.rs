@@ -145,6 +145,8 @@ struct BuildView<'a> {
     unread_timevars: usize,
     /// What the report is of, when not of the whole build.
     scope: &'a Option<scope::Named>,
+    /// Runs that are in here for the precompiled headers they make.
+    precompiled: usize,
     /// Runs that are not in here: of sources not in the scope, and configure checks.
     others: LeftOut,
     checks: LeftOut,
@@ -336,6 +338,7 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
             ccache: summary.ccache,
             unread_timevars: summary.unread_timevars,
             scope: &summary.scope,
+            precompiled: summary.precompiled,
             others: summary.others,
             checks: summary.checks,
             unmeasured: &summary.unmeasured_compilers,

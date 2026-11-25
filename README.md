@@ -70,10 +70,12 @@ elsewhere. These paths are the project, then: headers that are not in them (in
 of the build's wall time) is told of all compilers. Only the units of the report are
 read as a whole, which makes it quicker and smaller.
 
-Only where the sources are counts. Sources that a build makes (generated code, unity
-sources, precompiled headers) are in the report with their directory as another path
-(`gnumonic report src/my_pkg build/my_pkg`). A build directory in the project
-(`my_pkg/build`) is left out with `--exclude my_pkg/build`. `gnumonic export` takes the same paths.
+Only where the sources are counts, with one exception: the precompiled headers that
+units of the report name with `-include` (as CMake does) are in it, too, wherever they
+are made. Sources that a build makes (generated code, unity sources) are in the
+report with their directory as another path (`gnumonic report src/my_pkg
+build/my_pkg`). A build directory in the project (`my_pkg/build`) is left out with
+`--exclude my_pkg/build`. `gnumonic export` takes the same paths.
 
 ## Installation
 

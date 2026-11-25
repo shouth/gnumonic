@@ -2,6 +2,7 @@
 //
 // How paths are shown, and what they are: of the project, or not files at all.
 
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
 use crate::scope::Scope;
@@ -44,6 +45,7 @@ pub fn source_path(compiler_cwd: &str, main_input: Option<&str>) -> Option<PathB
 pub struct Project {
     root: PathBuf,
     scope: Scope,
+    files: HashSet<PathBuf>,
 }
 
 impl Project {
@@ -51,7 +53,14 @@ impl Project {
         Project {
             root: normalize(root),
             scope,
+            files: HashSet::new(),
         }
+    }
+
+    /// With files that are the project's wherever they are.
+    pub fn with(mut self, files: impl Iterator<Item = PathBuf>) -> Self {
+        self.files.extend(files);
+        self
     }
 
     pub fn root(&self) -> &Path {
@@ -75,7 +84,9 @@ impl Project {
             return !Path::new(shown).is_absolute();
         }
         let path = self.root.join(shown);
-        self.scope.contains(&path) && (self.scope.has_paths() || path.starts_with(&self.root))
+        let in_scope =
+            self.scope.contains(&path) && (self.scope.has_paths() || path.starts_with(&self.root));
+        in_scope || self.files.contains(&path)
     }
 }
 
@@ -98,13 +109,16 @@ mod tests {
         // Below the root, but not in the paths; and the other way around.
         let paths = ["src/a".into(), "/opt/b".into()];
         let scope = Scope::new(Path::new("/p"), &paths, &["src/a/third".into()]).unwrap();
-        let project = Project::new(Path::new("/p"), scope);
+        let made = std::iter::once("/p/build/pch.h".into());
+        let project = Project::new(Path::new("/p"), scope).with(made);
         assert_eq!(project.display("/p/b", "../src/c/c.h"), "src/c/c.h");
         for (shown, inside) in [
             ("src/a/a.h", true),
             ("src/a/third/t.h", false),
             ("src/c/c.h", false),
             ("install/a/a.h", false),
+            ("build/pch.h", true),
+            ("build/x.h", false),
             ("/opt/b/b.h", true),
         ] {
             assert_eq!(project.contains(shown), inside, "{shown}");

@@ -698,6 +698,19 @@ fn check_cmake(cxx: &Path) {
     let all = format!(": {} compiler runs", runs);
     assert!(text.contains(&all), "{text}");
     assert!(!text.contains("Configure checks: "), "{text}");
+
+    // It is in a report of those that use it, wherever it is, and only once.
+    for args in [&["src"][..], &["--exclude", "build"]] {
+        let text = report(args);
+        assert!(
+            text.contains(", and 1 precompiled header used there\n"),
+            "{text}"
+        );
+        assert!(text.contains(": 2 of 2 compiler runs on"), "{text}");
+    }
+    let text = report(&["src", "build"]);
+    assert!(text.starts_with("Report of src, build\n"), "{text}");
+    assert!(text.contains(": 2 of 2 compiler runs on"), "{text}");
 }
 
 /// Through ccache: a cache miss is measured, a hit is not compiled (so not
