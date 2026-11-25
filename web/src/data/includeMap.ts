@@ -5,7 +5,7 @@
 // the project enters them. Which files lead where is told unit by unit, as
 // recorded: two includes that exist in different units make no path.
 
-import { at, type Model } from "./model";
+import { at, once, type Model } from "./model";
 import type { Sid } from "./types";
 
 export type MapKind = "source" | "project" | "external";
@@ -48,7 +48,7 @@ export interface Highlight {
   otherUnits?: number;
 }
 
-export function buildIncludeMap(m: Model): IncludeMap | null {
+export const buildIncludeMap = once((m: Model): IncludeMap | null => {
   const G = m.view.project_graph;
   if (G.from.length === 0) return null;
   const sources = new Set(m.view.units.source);
@@ -115,7 +115,7 @@ export function buildIncludeMap(m: Model): IncludeMap | null {
     n.own = n.value;
   }
   return { nodes, edges, columns: deepest + 2, byUnit };
-}
+});
 
 /** A set of units: which lead where is told for all of them at once. */
 type Bits = Uint32Array;

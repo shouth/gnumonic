@@ -4,12 +4,22 @@ import type { FunctionPart, Main, UnitDetails, View } from "./types";
 
 const SCHEMA = "gnumonic.view/5";
 
+/** What not every browser has; it takes a small part of the time. */
+const { fromBase64 } = Uint8Array as { fromBase64?: (text: string) => Uint8Array<ArrayBuffer> };
+
+function decode(base64: string): Uint8Array<ArrayBuffer> {
+  if (fromBase64) return fromBase64.call(Uint8Array, base64);
+  const text = atob(base64);
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+  return bytes;
+}
+
 /** Reads a part of the view data (gzip, base64) from the page. */
 async function part<T>(name: string): Promise<T> {
   const element = document.getElementById("gnumonic-" + name);
   if (!element) throw new Error(`the report has no data (${name})`);
-  const raw = Uint8Array.from(atob(element.textContent ?? ""), (c) => c.charCodeAt(0));
-  const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"));
+  const stream = new Blob([decode(element.textContent ?? "")]).stream().pipeThrough(new DecompressionStream("gzip"));
   const value = JSON.parse(await new Response(stream).text()) as T;
   // It is not read again.
   element.remove();

@@ -5,7 +5,7 @@
 // not attribute to children is left as a "not attributed" node, so that the
 // chart never suggests more is known than was measured.
 
-import { at, limitNote, rowsOf, type BodyNode, type FnEntry, type FnPasses, type GroupEntry, type Model, type PerUnit } from "./model";
+import { at, limitNote, once, rowsOf, type BodyNode, type FnEntry, type FnPasses, type GroupEntry, type Model, type PerUnit } from "./model";
 import type { Sid } from "./types";
 import { plural } from "../format";
 
@@ -461,9 +461,7 @@ export function unitTree(m: Model, u: number): FlameNode {
 }
 
 /** All units merged: the same work in several units adds up. */
-export function buildTree(m: Model): FlameNode {
-  return inPhaseOrder("all units", m.view.build.compiler_wall_ns, phases(m, null));
-}
+export const buildTree = once((m: Model): FlameNode => inPhaseOrder("all units", m.view.build.compiler_wall_ns, phases(m, null)));
 
 /** A total and each unit's part of it, largest first: bars only, laid out by the caller. */
 export function unitsTree(m: Model, values: Map<number, number>, label: string, total: number, overlaps = false): FlameNode {

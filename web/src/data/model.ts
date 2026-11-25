@@ -168,6 +168,16 @@ function lazy<T>(make: () => T): () => T {
   return () => (made ??= { value: make() }).value;
 }
 
+/** What is made of a model, only once as long as that is there. */
+export function once<T>(make: (m: Model) => T): (m: Model) => T {
+  const made = new WeakMap<Model, { value: T }>();
+  return (m) => {
+    let of = made.get(m);
+    if (!of) made.set(m, (of = { value: make(m) }));
+    return of.value;
+  };
+}
+
 /** Rows are emitted unit by unit; find each unit's range. */
 function ranges(unitCol: number[], nUnits: number): Ranges {
   const r = new Int32Array(nUnits * 2).fill(-1);

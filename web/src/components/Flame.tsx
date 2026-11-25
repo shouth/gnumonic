@@ -3,6 +3,7 @@
 // A flame chart: each block is a piece of measured time, under the block it
 // is part of; width is time. Clicking a block selects it.
 
+import { useMemo } from "react";
 import type { FlameNode } from "../data/flame";
 import { dur, pct, plural } from "../format";
 import { Tooltip, usePointer, useWidth } from "./hooks";
@@ -22,22 +23,24 @@ export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
   const [box, width] = useWidth(800);
   const pointer = usePointer<FlameNode>(box);
 
-  const k = width / Math.max(root.w, 1);
-
-  const blocks: { n: FlameNode; x0: number; x1: number }[] = [];
-  let maxDepth = 0;
-  const walk = (n: FlameNode) => {
-    let x0 = (n.x - root.x) * k;
-    let x1 = x0 + n.w * k;
-    if (x1 <= 0 || x0 >= width || x1 - x0 < 0.5) return;
-    x0 = Math.max(x0, 0);
-    x1 = Math.min(x1, width);
-    blocks.push({ n, x0, x1 });
-    maxDepth = Math.max(maxDepth, n.depth);
-    n.children.forEach(walk);
-  };
-  walk(root);
-  const height = (maxDepth + 1) * ROW;
+  // Most blocks are too narrow to be drawn, and there can be many of them.
+  const { wide, height } = useMemo(() => {
+    const k = width / Math.max(root.w, 1);
+    const wide: { n: FlameNode; x0: number; x1: number }[] = [];
+    let maxDepth = 0;
+    const walk = (n: FlameNode) => {
+      let x0 = (n.x - root.x) * k;
+      let x1 = x0 + n.w * k;
+      if (x1 <= 0 || x0 >= width || x1 - x0 < 0.5) return;
+      x0 = Math.max(x0, 0);
+      x1 = Math.min(x1, width);
+      wide.push({ n, x0, x1 });
+      maxDepth = Math.max(maxDepth, n.depth);
+      n.children.forEach(walk);
+    };
+    walk(root);
+    return { wide, height: (maxDepth + 1) * ROW };
+  }, [root, width]);
 
   // With a block selected, everything but it, what it is made of and what it
   // is part of fades; the selected and hovered blocks are drawn last, on top.
@@ -48,7 +51,7 @@ export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
     return false;
   };
   const rank = (n: FlameNode) => (n === hovered ? 2 : n === selected && focused ? 1 : 0);
-  blocks.sort((a, b) => rank(a.n) - rank(b.n));
+  const blocks = [...wide].sort((a, b) => rank(a.n) - rank(b.n));
 
   return (
     <div
