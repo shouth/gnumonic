@@ -4,13 +4,14 @@
 // defined as in the text reports (cli/src/summary.rs, functions.rs, headers.rs);
 // nothing here depends on GCC's details.
 
-import type { BodyRows, Sid, View } from "./types";
+import type { BodyRows, FunctionPasses, PassFunctionRows, Sid, UnitDetails, View } from "./types";
 
 /** Time per unit (unit index → ns). */
 export type PerUnit = Map<number, number>;
 
 export interface FnEntry {
-  key: Sid;
+  /** Its number, the same in all units. */
+  key: number;
   name: Sid;
   group: Sid;
   file: Sid;
@@ -35,7 +36,7 @@ export interface GroupEntry {
   /** The time of those of its functions that several units process. */
   inSeveral: number;
   units: PerUnit;
-  keys: Sid[];
+  keys: number[];
   /** The front end's time in the bodies of its instances, all of them. */
   frontEnd: number;
   /** The units with a body of it or optimizing it. */
@@ -84,7 +85,8 @@ export interface FnPasses {
 
 /** The functions with the most time in a pass, and what the report left out. */
 export interface PassFunctions {
-  rows: [Sid, number][];
+  /** [function key, ns]. */
+  rows: [number, number][];
   omitted?: { count: number; ns: number };
 }
 
@@ -106,7 +108,7 @@ export interface Model {
   /** The units of a source. */
   unitsOf(source: Sid): number[];
   fns: FnEntry[];
-  fnMap: Map<Sid, FnEntry>;
+  fnMap: Map<number, FnEntry>;
   groups: GroupEntry[];
   groupMap: Map<Sid, GroupEntry>;
   timevars: TimevarEntry[];
@@ -119,8 +121,11 @@ export interface Model {
   fnRows: Ranges;
   includeRows: Ranges;
   timevarRows: Ranges;
-  /** A function's passes in a unit; undefined when it has none there. */
-  passesOf(unit: number, key: Sid): FnPasses | undefined;
+  /** Whether the details of these units were read; what says so below needs them. */
+  hasDetails(units: number[]): boolean;
+  readDetails(units: number[]): Promise<void>;
+  /** A function's passes in a unit (details); undefined when the report does not have them. */
+  passesOf(unit: number, key: number): FnPasses | undefined;
   /** Self time of each pass node in a unit, or summed over all units (null). */
   passSelf(unit: number | null): Map<number, number>;
   /** The same for the part on units as a whole, not on a function. */
@@ -129,12 +134,13 @@ export interface Model {
   passByUnit(node: number): PerUnit;
   /** How many times each pass node ran, over all units. */
   passRuns(): Map<number, number>;
-  /** The front end's time in function bodies by kind, in a unit or over all units (null). */
+  /** The front end's time in function bodies by kind, in a unit (details) or over all units (null). */
   bodiesOf(unit: number | null): BodyNode[];
   /** The same over all units for the functions defined in a file. */
   bodiesIn(file: Sid): BodyNode[];
   /** A function by its printed name, when no other has that (names have no parameters). */
   fnByName: Map<Sid, FnEntry>;
+  /** In a unit (details) or over all units (null). */
   passFunctionsOf(unit: number | null, node: number): PassFunctions | undefined;
 }
 
@@ -192,25 +198,58 @@ function perPassNode(view: View, column: number[]) {
 }
 
 /** The nodes of body trees; `top` gets the top ones, with their row. */
-function bodyNodes(t: BodyRows, top: (n: BodyNode, row: number) => void) {
+function bodyNodes(t: BodyRows): BodyNode[] {
   const nodes: BodyNode[] = [];
-  for (let i = 0; i < t.unit.length; i++) {
+  const top: BodyNode[] = [];
+  for (let i = 0; i < t.parent.length; i++) {
     const n: BodyNode = { level: t.level[i], name: t.name[i], ns: t.ns[i], bodies: t.bodies[i], units: t.units[i], children: [] };
     nodes.push(n);
     if (t.parent[i] >= 0) nodes[t.parent[i]].children.push(n);
-    else top(n, i);
+    else top.push(n);
   }
+  return top;
 }
 
-/** Index of pass times by unit, then key. */
-function indexFunctionPasses(view: View) {
-  const index = new Map<number, Map<Sid, FnPasses>>();
-  const entry = (u: number, k: Sid) => at(at(index, u, () => new Map()), k, (): FnPasses => ({ nodes: [], omitted: [] }));
-  const t = view.function_passes;
-  for (let i = 0; i < t.key.length; i++) entry(t.unit[i], t.key[i]).nodes.push([t.node[i], t.self_ns[i]]);
+/** Pass times by function. */
+function indexFunctionPasses(t: FunctionPasses): Map<number, FnPasses> {
+  const index = new Map<number, FnPasses>();
+  const entry = (k: number) => at(index, k, (): FnPasses => ({ nodes: [], omitted: [] }));
+  t.key.forEach((k, i) => entry(k).nodes.push([t.node[i], t.self_ns[i]]));
   const o = t.omitted;
-  for (let i = 0; i < o.key.length; i++) entry(o.unit[i], o.key[i]).omitted.push([o.parent[i], o.count[i], o.inclusive_ns[i]]);
+  o.key.forEach((k, i) => entry(k).omitted.push([o.parent[i], o.count[i], o.inclusive_ns[i]]));
   return index;
+}
+
+/** Functions by pass node. */
+function indexPassFunctions(t: PassFunctionRows): Map<number, PassFunctions> {
+  const index = new Map<number, PassFunctions>();
+  const entry = (n: number) => at(index, n, (): PassFunctions => ({ rows: [] }));
+  t.node.forEach((n, i) => entry(n).rows.push([t.key[i], t.ns[i]]));
+  const o = t.omitted;
+  o.node.forEach((n, i) => (entry(n).omitted = { count: o.count[i], ns: o.ns[i] }));
+  return index;
+}
+
+/** The details of units, as they are read. */
+function unitDetails(load: (unit: number) => Promise<UnitDetails>) {
+  const index = (d: UnitDetails) => ({
+    passes: lazy(() => indexFunctionPasses(d.function_passes)),
+    functions: lazy(() => indexPassFunctions(d.pass_functions)),
+    bodies: lazy(() => bodyNodes(d.body_tree)),
+  });
+  const read = new Map<number, ReturnType<typeof index>>();
+  const reading = new Map<number, Promise<void>>();
+  return {
+    has: (units: number[]) => units.every((u) => read.has(u)),
+    read: async (units: number[]) => {
+      await Promise.all(units.map((u) => at(reading, u, async () => void read.set(u, index(await load(u))))));
+    },
+    of: (unit: number) => {
+      const d = read.get(unit);
+      if (!d) throw new Error(`the details of unit ${unit} were not read`);
+      return d;
+    },
+  };
 }
 
 /** The front end's and optimization time of a function or template. */
@@ -222,7 +261,8 @@ function onlyByName(fns: Iterable<FnEntry>): Map<Sid, FnEntry> {
   return new Map([...byName].filter((e): e is [Sid, FnEntry] => e[1] !== null));
 }
 
-export function buildModel(view: View): Model {
+export function buildModel(view: View, loadUnit: (unit: number) => Promise<UnitDetails>): Model {
+  const details = unitDetails(loadUnit);
   const S = view.strings;
   const U = view.units;
   const nUnits = U.source.length;
@@ -252,7 +292,7 @@ export function buildModel(view: View): Model {
   const FB = view.function_bodies;
   const fnBodies = new Map(FB.key.map((k, i) => [k, { ns: FB.ns[i], units: FB.units[i] }]));
   const F = view.functions;
-  const fnMap = new Map<Sid, FnEntry>();
+  const fnMap = new Map<number, FnEntry>();
   for (let i = 0; i < F.unit.length; i++) {
     const k = F.key[i];
     const g = groupMap.get(F.group[i])!;
@@ -301,15 +341,12 @@ export function buildModel(view: View): Model {
     fnMap,
     fnByName: onlyByName(fnMap.values()),
     bodiesOf: (() => {
-      const index = new Map<number, BodyNode[]>();
-      const t = view.body_tree.units;
-      bodyNodes(t, (n, row) => at(index, t.unit[row], () => []).push(n));
-      return (unit: number | null) => index.get(unit ?? -1) ?? [];
+      const all = lazy(() => bodyNodes(view.body_tree.all));
+      return (unit: number | null) => (unit === null ? all() : details.of(unit).bodies());
     })(),
     bodiesIn: (() => {
-      const index = new Map<Sid, BodyNode[]>();
-      bodyNodes(view.body_tree.files, (n) => index.set(n.name, n.children));
-      return (file: Sid) => index.get(file) ?? [];
+      const index = lazy(() => new Map(bodyNodes(view.body_tree.files).map((n) => [n.name, n.children])));
+      return (file: Sid) => index().get(file) ?? [];
     })(),
     groups,
     groupMap,
@@ -348,17 +385,11 @@ export function buildModel(view: View): Model {
       return runs;
     }),
     passFunctionsOf: (() => {
-      const index = new Map<string, PassFunctions>();
-      const t = view.pass_functions;
-      const entry = (u: number, n: number) => at(index, u + ":" + n, () => ({ rows: [] }));
-      for (let i = 0; i < t.node.length; i++) entry(t.unit[i], t.node[i]).rows.push([t.key[i], t.ns[i]]);
-      const o = t.omitted;
-      for (let i = 0; i < o.node.length; i++) entry(o.unit[i], o.node[i]).omitted = { count: o.count[i], ns: o.ns[i] };
-      return (unit: number | null, node: number) => index.get((unit ?? -1) + ":" + node);
+      const all = lazy(() => indexPassFunctions(view.pass_functions));
+      return (unit: number | null, node: number) => (unit === null ? all() : details.of(unit).functions()).get(node);
     })(),
-    passesOf: (() => {
-      const index = indexFunctionPasses(view);
-      return (unit: number, key: Sid) => index.get(unit)?.get(key);
-    })(),
+    hasDetails: details.has,
+    readDetails: details.read,
+    passesOf: (unit, key) => details.of(unit).passes().get(key),
   };
 }

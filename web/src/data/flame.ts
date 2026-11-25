@@ -103,9 +103,14 @@ function passBlock(m: Model, n: number): FlameNode {
  * holds its nested passes, its own time as "itself", and what the report
  * left out under it. Values are inclusive, built from these parts.
  */
-function passNodes(m: Model, p: FnPasses | undefined): FlameNode[] {
+function passNodes(m: Model, p: FnPasses | undefined, total: number): FlameNode[] {
   const tree = m.view.pass_tree;
-  if (!p) return [];
+  if (!p) {
+    if (total === 0) return [];
+    const o = node("passes not in this report", "omitted", total);
+    o.title = limitNote(m.view, "unit-functions", "functions of each unit with their passes, the largest first");
+    return [o];
+  }
   const byNode = new Map<number, FlameNode>();
   const self = new Map<number, number>();
   for (const [n, ns] of p.nodes) {
@@ -200,7 +205,7 @@ function bodiesByUnit(m: Model, rows: Iterable<number>): Map<Sid, Map<number, nu
 
 /** The optimization of a function in each unit, with its passes there. */
 function optimizedIn(m: Model, f: FnEntry): FlameNode[] {
-  return inUnits(m, f.units, (u) => passNodes(m, m.passesOf(u, f.key)));
+  return inUnits(m, f.units, (u) => passNodes(m, m.passesOf(u, f.key), f.units.get(u) ?? 0));
 }
 
 /** The time of a function, in each unit: the front end's in its body, and that of the passes run on it. */
@@ -264,18 +269,18 @@ function optimized(m: Model, rows: Iterable<number>, unit: number | null): Flame
     g.total += F.passes_ns[i];
     g.keys.set(F.key[i], (g.keys.get(F.key[i]) ?? 0) + F.passes_ns[i]);
   }
-  const passes = (k: number) => (unit === null ? [] : passNodes(m, m.passesOf(unit, k)));
+  const passes = (k: number, ns: number) => (unit === null ? [] : passNodes(m, m.passesOf(unit, k), ns));
   const of = (n: FlameNode, units: PerUnit) => {
     if (unit === null) n.unitCount = units.size;
     return n;
   };
   const instance = (g: GroupEntry, k: number, ns: number) => {
     const f = m.fnMap.get(k)!;
-    return of(instanceNode(m.str(g.group), m.str(f.name), ns, k, passes(k)), f.units);
+    return of(instanceNode(m.str(g.group), m.str(f.name), ns, k, passes(k, ns)), f.units);
   };
   const children = [...groups].map(([id, e]) => {
     const g = m.groupMap.get(id)!;
-    const kids = e.keys.size > 1 || g.isTemplate ? [...e.keys].map(([k, ns]) => instance(g, k, ns)).sort(byValue) : passes([...e.keys.keys()][0]);
+    const kids = e.keys.size > 1 || g.isTemplate ? [...e.keys].map(([k, ns]) => instance(g, k, ns)).sort(byValue) : passes(...[...e.keys][0]);
     return of(node(m.str(id), "group", e.total, id, kids), g.units);
   });
   return children.sort(byValue);

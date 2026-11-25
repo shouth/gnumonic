@@ -1,20 +1,52 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The embedded view data (gnumonic.view/3), as built by cli/src/view.rs.
+// The embedded view data (gnumonic.view/4), as built by cli/src/view.rs.
 // Columns are parallel arrays; strings are indices into `strings` (-1: none).
 
 export type Sid = number;
 
-export interface View {
-  schema: "gnumonic.view/3";
+/** What every page needs, read at first. */
+export interface View extends Main, FunctionPart {
   strings: string[];
+}
+
+/** The functions that some unit optimizes, by number (`key`). */
+export interface FunctionPart {
+  functions: Functions;
+  /** The front end's time in their bodies, over all units; functions that cannot be told apart are not here. */
+  function_bodies: { key: number[]; ns: number[]; units: number[] };
+  /** Those declared inline, also by being defined in a class or constexpr. */
+  inline_functions: number[];
+}
+
+/** What only the pages of a unit and of its functions show, read when they do. */
+export interface UnitDetails {
+  /** Pass times of functions, of as many functions and passes as the report keeps. */
+  function_passes: FunctionPasses;
+  /** For each pass node, the functions with the most time in it (inclusive). */
+  pass_functions: PassFunctionRows;
+  /** The front end's time in function bodies, from kinds down. */
+  body_tree: BodyRows;
+}
+
+/** For each pass node, the functions with the most time in it (inclusive). */
+export interface PassFunctionRows {
+  node: number[];
+  key: number[];
+  ns: number[];
+  omitted: { node: number[]; count: number[]; ns: number[] };
+}
+
+export interface Main {
+  schema: string;
+  /** How many parts the strings are in. */
+  string_parts: number;
   build: Build;
   /** In the order of `units.phases` rows. */
   phases: Phase[];
   units: Units;
   /** Every function and template. */
   groups: Groups;
-  functions: Functions;
   /** GCC's pass pipeline, one node per pass instance. */
   pass_tree: PassTree;
   /** Each unit's passes on the tree: self time and runs of each node. */
@@ -26,22 +58,10 @@ export interface View {
     whole_ns: number[];
     count: number[];
   };
-  /** For each pass node, the functions with the most time in it (inclusive), per unit and over all units (unit -1). */
-  pass_functions: {
-    unit: number[];
-    node: number[];
-    key: Sid[];
-    ns: number[];
-    omitted: { unit: number[]; node: number[]; count: number[]; ns: number[] };
-  };
-  /** Pass times of each function (by key) in each unit, as many as the report keeps. */
-  function_passes: FunctionPasses;
+  /** Over all units. */
+  pass_functions: PassFunctionRows;
   /** The front end's time in function bodies. */
   body_tree: BodyTrees;
-  /** The front end's time in the bodies of optimized functions, over all units; functions that cannot be told apart are not here. */
-  function_bodies: { key: Sid[]; ns: number[]; units: number[] };
-  /** Keys of optimized functions declared inline, also by being defined in a class or constexpr. */
-  inline_functions: Sid[];
   /** The limits the report was made with, by list (null: all). */
   limits: [string, number | null][];
   includes: Includes;
@@ -105,7 +125,8 @@ export interface Units {
 export interface Functions {
   unit: number[];
   name: Sid[];
-  key: Sid[];
+  /** The same function across units. */
+  key: number[];
   group: Sid[];
   file: Sid[];
   line: number[];
@@ -134,15 +155,14 @@ export interface Groups {
 export interface BodyTrees {
   /** Names of the kinds of bodies. */
   kinds: string[];
-  /** One tree per unit and over all units (unit -1), from kinds down. */
-  units: BodyRows;
+  /** Over all units, from kinds down. */
+  all: BodyRows;
   /** One tree per file, over all units, from the file down. */
   files: BodyRows;
 }
 
 /** Nodes of trees, parents before their children. */
 export interface BodyRows {
-  unit: number[];
   /** Row of the parent, -1 at the top. */
   parent: number[];
   /** 0 kind, 1 file, 2 function or template, 3 function, 4 what the limits left out. */
@@ -164,12 +184,11 @@ export interface PassTree {
 }
 
 export interface FunctionPasses {
-  unit: number[];
-  key: Sid[];
+  key: number[];
   node: number[];
   self_ns: number[];
   /** What the report's limit left out under a node (-1: under the function): how many, and their inclusive time. */
-  omitted: { unit: number[]; key: Sid[]; parent: number[]; count: number[]; inclusive_ns: number[] };
+  omitted: { key: number[]; parent: number[]; count: number[]; inclusive_ns: number[] };
 }
 
 export interface Includes {

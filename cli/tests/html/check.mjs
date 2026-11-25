@@ -4,15 +4,13 @@
 // summary's.
 // Usage: node check.mjs report.html summary.json
 import fs from "node:fs";
-import { gunzipSync } from "node:zlib";
 // The page's own code; it needs a Node that runs TypeScript (22.18 or later).
 import { buildModel } from "../../../web/src/data/model.ts";
+import { readReport } from "../../../web/scripts/data.mjs";
 
 const [htmlPath, summaryPath] = process.argv.slice(2);
-const html = fs.readFileSync(htmlPath, "utf8");
-const data = html.match(/<script id="gnumonic-data" type="application\/octet-stream">([^<]*)<\/script>/)[1];
-const D = JSON.parse(gunzipSync(Buffer.from(data, "base64")).toString("utf8"));
-const M = buildModel(D);
+const { view: D, loadUnit } = readReport(htmlPath);
+const M = buildModel(D, loadUnit);
 
 let failures = 0;
 const check = (what, a, b) => {

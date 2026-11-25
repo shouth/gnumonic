@@ -42,6 +42,11 @@ pub struct List {
 
 pub const LISTS: &[List] = &[
     List {
+        name: "unit-functions",
+        what: "functions of a unit that have their passes under them",
+        default: Limit::Count(200),
+    },
+    List {
         name: "function-passes",
         what: "passes under a function or a pass, at every level of nesting",
         default: Limit::Count(3),

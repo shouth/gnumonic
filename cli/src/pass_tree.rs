@@ -77,90 +77,105 @@ fn list_name(list: &str) -> &str {
     }
 }
 
-/// Self time by node.
-pub type Times = HashMap<usize, u64>;
+/// The time of a function in the nodes of the tree, added up node by node.
+/// Made once and used for one function after another.
+pub struct Times<'a> {
+    tree: &'a PassTree,
+    self_ns: Vec<u64>,
+    /// With the nested passes.
+    inclusive: Vec<u64>,
+    seen: Vec<bool>,
+    /// The nodes with any time, also those that only have nested ones.
+    nodes: Vec<usize>,
+}
 
-/// Pass times of functions by (unit, function key).
+impl<'a> Times<'a> {
+    pub fn new(tree: &'a PassTree) -> Self {
+        let n = tree.parent.len();
+        Times {
+            tree,
+            self_ns: vec![0; n],
+            inclusive: vec![0; n],
+            seen: vec![false; n],
+            nodes: Vec::new(),
+        }
+    }
+
+    pub fn add(&mut self, times: impl Iterator<Item = (usize, u64)>) {
+        for (node, ns) in times {
+            self.self_ns[node] += ns;
+            let mut at = node as i64;
+            while let Ok(n) = usize::try_from(at) {
+                self.inclusive[n] += ns;
+                if !std::mem::replace(&mut self.seen[n], true) {
+                    self.nodes.push(n);
+                }
+                at = self.tree.parent[n];
+            }
+        }
+    }
+
+    pub fn clear(&mut self) {
+        for n in self.nodes.drain(..) {
+            self.self_ns[n] = 0;
+            self.inclusive[n] = 0;
+            self.seen[n] = false;
+        }
+    }
+}
+
+/// The self time of passes on functions (by identity key) in a unit: the
+/// passes of a function that the limit keeps, at every level of nesting.
 #[derive(Serialize, Default)]
 pub struct FunctionPasses {
-    pub unit: Vec<i64>,
     pub key: Vec<Sid>,
     pub node: Vec<i64>,
     pub self_ns: Vec<u64>,
-    /// What the limit left out under a node (-1: at the top, under the
-    /// function): how many nodes, and their total inclusive time.
+    /// What the limit left out.
     pub omitted: Omitted,
 }
 
 #[derive(Serialize, Default)]
 pub struct Omitted {
-    pub unit: Vec<i64>,
     pub key: Vec<Sid>,
+    /// The node they are under, -1 for the function itself.
     pub parent: Vec<i64>,
     pub count: Vec<u32>,
     pub inclusive_ns: Vec<u64>,
 }
 
 impl FunctionPasses {
-    /// Adds a function's pass times, keeping at every level as many children
-    /// as the limit allows, the largest inclusive time first.
-    pub fn push(&mut self, tree: &PassTree, unit: i64, key: Sid, times: &Times, limit: Limit) {
-        // The nodes with time and their ancestors, with inclusive times.
-        let mut inclusive: HashMap<usize, u64> = HashMap::new();
-        for (&n, &ns) in times {
-            let mut at = n as i64;
-            while at >= 0 {
-                *inclusive.entry(at as usize).or_default() += ns;
-                at = tree.parent[at as usize];
-            }
-        }
+    /// Adds a function's passes: under each parent the largest by inclusive
+    /// time. A node that is left out is so with all below it.
+    pub fn push(&mut self, key: Sid, times: &Times, limit: Limit) {
+        let inclusive = &times.inclusive;
         let mut children: HashMap<i64, Vec<usize>> = HashMap::new();
-        for &n in inclusive.keys() {
-            children.entry(tree.parent[n]).or_default().push(n);
+        for &n in &times.nodes {
+            children.entry(times.tree.parent[n]).or_default().push(n);
         }
         let mut stack = vec![-1i64];
         while let Some(parent) = stack.pop() {
             let Some(mut kids) = children.remove(&parent) else {
                 continue;
             };
-            kids.sort_by(|&a, &b| inclusive[&b].cmp(&inclusive[&a]).then(a.cmp(&b)));
+            // Largest first, equal times in pipeline order.
+            kids.sort_by(|&a, &b| inclusive[b].cmp(&inclusive[a]).then(a.cmp(&b)));
             let keep = limit.keep(kids.len());
             for &n in &kids[..keep] {
-                self.unit.push(unit);
                 self.key.push(key);
                 self.node.push(n as i64);
-                self.self_ns.push(times.get(&n).copied().unwrap_or(0));
+                self.self_ns.push(times.self_ns[n]);
                 stack.push(n as i64);
             }
             if keep < kids.len() {
                 let o = &mut self.omitted;
-                o.unit.push(unit);
                 o.key.push(key);
                 o.parent.push(parent);
                 o.count.push((kids.len() - keep) as u32);
                 o.inclusive_ns
-                    .push(kids[keep..].iter().map(|n| inclusive[n]).sum());
+                    .push(kids[keep..].iter().map(|&n| inclusive[n]).sum());
             }
         }
-    }
-}
-
-/// Pass times summed by function key, then by node.
-pub type ByKey = HashMap<Sid, Times>;
-
-pub fn add_times(map: &mut ByKey, key: Sid, times: impl Iterator<Item = (usize, u64)>) {
-    let by_node = map.entry(key).or_default();
-    for (node, ns) in times {
-        *by_node.entry(node).or_default() += ns;
-    }
-}
-
-/// Adds every function of `map`, in key order.
-pub fn push_all(out: &mut FunctionPasses, tree: &PassTree, unit: i64, map: &ByKey, limit: Limit) {
-    let mut keys: Vec<&Sid> = map.keys().collect();
-    keys.sort();
-    for key in keys {
-        out.push(tree, unit, *key, &map[key], limit);
     }
 }
 
@@ -207,12 +222,10 @@ impl UnitPasses {
     }
 }
 
-/// For each pass node, the functions with the most time in it (inclusive of
-/// nested passes), as many as the pass-functions limit keeps; unit -1 for
-/// all units. What the limit leaves out of a node is a count and a total.
+/// For each pass node, the functions with the most time in it (inclusive), as
+/// many as the limit keeps.
 #[derive(Serialize, Default)]
 pub struct PassFunctions {
-    pub unit: Vec<i64>,
     pub node: Vec<i64>,
     pub key: Vec<Sid>,
     pub ns: Vec<u64>,
@@ -221,48 +234,85 @@ pub struct PassFunctions {
 
 #[derive(Serialize, Default)]
 pub struct PassOmitted {
-    pub unit: Vec<i64>,
     pub node: Vec<i64>,
     pub count: Vec<u32>,
     pub ns: Vec<u64>,
 }
 
-impl PassFunctions {
-    /// Adds the functions of `map` (one unit, or all) under each node.
-    pub fn push_all(&mut self, tree: &PassTree, unit: i64, map: &ByKey, limit: Limit) {
-        let mut by_node: HashMap<usize, Vec<(Sid, u64)>> = HashMap::new();
-        for (&key, times) in map {
-            let mut inclusive: HashMap<usize, u64> = HashMap::new();
-            for (&n, &ns) in times {
-                let mut at = n as i64;
-                while at >= 0 {
-                    *inclusive.entry(at as usize).or_default() += ns;
-                    at = tree.parent[at as usize];
-                }
-            }
-            for (n, ns) in inclusive {
-                by_node.entry(n).or_default().push((key, ns));
+/// The functions with the most time in each node, of those seen so far.
+pub struct Largest {
+    limit: Limit,
+    nodes: Vec<LargestIn>,
+}
+
+#[derive(Default, Clone)]
+struct LargestIn {
+    functions: Vec<(Sid, u64)>,
+    count: usize,
+    ns: u64,
+}
+
+impl Largest {
+    pub fn new(tree: &PassTree, limit: Limit) -> Self {
+        Largest {
+            limit,
+            nodes: vec![LargestIn::default(); tree.parent.len()],
+        }
+    }
+
+    pub fn add(&mut self, key: Sid, times: &Times) {
+        for &n in &times.nodes {
+            let ns = times.inclusive[n];
+            let node = &mut self.nodes[n];
+            node.functions.push((key, ns));
+            node.count += 1;
+            node.ns += ns;
+            // Now and then, so that it costs little and little is kept.
+            if let Limit::Count(keep) = self.limit
+                && node.functions.len() >= 2 * keep + 64
+            {
+                node.trim(self.limit);
             }
         }
-        let mut nodes: Vec<_> = by_node.into_iter().collect();
-        nodes.sort_by_key(|(n, _)| *n);
-        for (n, mut fns) in nodes {
-            fns.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-            let keep = limit.keep(fns.len());
-            for &(key, ns) in &fns[..keep] {
-                self.unit.push(unit);
-                self.node.push(n as i64);
-                self.key.push(key);
-                self.ns.push(ns);
+    }
+
+    /// Adds those of other functions.
+    pub fn merge(&mut self, other: Largest) {
+        for (node, other) in self.nodes.iter_mut().zip(other.nodes) {
+            node.functions.extend(other.functions);
+            node.count += other.count;
+            node.ns += other.ns;
+            node.trim(self.limit);
+        }
+    }
+
+    pub fn finish(self) -> PassFunctions {
+        let mut out = PassFunctions::default();
+        for (n, mut node) in self.nodes.into_iter().enumerate() {
+            node.trim(self.limit);
+            for &(key, ns) in &node.functions {
+                out.node.push(n as i64);
+                out.key.push(key);
+                out.ns.push(ns);
             }
-            if keep < fns.len() {
-                let o = &mut self.omitted;
-                o.unit.push(unit);
-                o.node.push(n as i64);
-                o.count.push((fns.len() - keep) as u32);
-                o.ns.push(fns[keep..].iter().map(|f| f.1).sum());
+            let left = node.count - node.functions.len();
+            if left > 0 {
+                let kept: u64 = node.functions.iter().map(|f| f.1).sum();
+                out.omitted.node.push(n as i64);
+                out.omitted.count.push(left as u32);
+                out.omitted.ns.push(node.ns - kept);
             }
         }
+        out
+    }
+}
+
+impl LargestIn {
+    /// Largest first, equal times by key to be reproducible.
+    fn trim(&mut self, limit: Limit) {
+        self.functions
+            .sort_unstable_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        self.functions.truncate(limit.keep(self.functions.len()));
     }
 }
 
@@ -346,10 +396,10 @@ mod tests {
         let a = tree.node(opt as i64, 102, 1);
         let b = tree.node(opt as i64, 103, 1);
         let c = tree.node(opt as i64, 104, 1);
-        let times: Times = [(opt, 1), (a, 50), (b, 30), (c, 5)].into();
+        let mut times = Times::new(&tree);
+        times.add([(opt, 1), (a, 50), (b, 30), (c, 5)].into_iter());
         let mut out = FunctionPasses::default();
-        out.push(&tree, 0, 7, &times, Limit::Count(1));
-        // The list and opt are kept (one child each); under opt, a only.
+        out.push(7, &times, Limit::Count(1));
         assert_eq!(out.node, [list as i64, opt as i64, a as i64]);
         assert_eq!(out.self_ns, [0, 1, 50]);
         assert_eq!(out.omitted.parent, [opt as i64]);
@@ -367,12 +417,18 @@ mod tests {
         let list = tree.node(-1, 100, 1);
         let opt = tree.node(list as i64, 101, 1);
         let a = tree.node(opt as i64, 102, 1);
-        let mut map = ByKey::new();
-        add_times(&mut map, 7, [(a, 50), (opt, 1)].into_iter());
-        add_times(&mut map, 8, [(a, 30)].into_iter());
-        let mut out = PassFunctions::default();
-        out.push_all(&tree, -1, &map, Limit::Count(1));
-        // Under opt: f with 51 (its own 1 and a's 50); g left out with 30.
+        let function = |key: Sid, ns: &[(usize, u64)]| {
+            let mut times = Times::new(&tree);
+            times.add(ns.iter().copied());
+            let mut of_one = Largest::new(&tree, Limit::Count(1));
+            of_one.add(key, &times);
+            times.clear();
+            assert!(times.inclusive.iter().all(|&ns| ns == 0));
+            of_one
+        };
+        let mut largest = function(8, &[(a, 30)]);
+        largest.merge(function(7, &[(a, 50), (opt, 1)]));
+        let out = largest.finish();
         let at = |n: usize| out.node.iter().position(|&x| x == n as i64).unwrap();
         assert_eq!((out.key[at(opt)], out.ns[at(opt)]), (7, 51));
         let o = out

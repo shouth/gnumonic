@@ -4,13 +4,12 @@
 // checks that what the trees of time are made of adds up.
 // Usage: node scripts/render.mjs report.html
 
-import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { gunzipSync } from "node:zlib";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { createServer } from "vite";
+import { readReport } from "./data.mjs";
 
 /** Every tree: parts are no more than the whole, and where they should be all of it they are. */
 async function checkTrees(server, m, wrong) {
@@ -89,9 +88,7 @@ async function checkRoutes(server, wrong) {
     if (parse(hash).page !== page) wrong(`${hash} leads to ${parse(hash).page} instead of ${page}`);
 }
 
-const html = readFileSync(process.argv[2], "utf8");
-const data = html.match(/<script id="gnumonic-data"[^>]*>([^<]*)<\/script>/)[1];
-const view = JSON.parse(gunzipSync(Buffer.from(data, "base64")).toString("utf8"));
+const { view, loadUnit } = readReport(process.argv[2]);
 
 const server = await createServer({
   root: dirname(dirname(fileURLToPath(import.meta.url))),
@@ -105,9 +102,12 @@ let pages = 0;
 try {
   const { buildModel } = await server.ssrLoadModule("/src/data/model.ts");
   const { Report } = await server.ssrLoadModule("/src/App.tsx");
-  const m = buildModel(view);
-  const render = (hash, found = true) => {
+  const m = buildModel(view, loadUnit);
+  const { detailsOf } = await server.ssrLoadModule("/src/App.tsx");
+  const { parse } = await server.ssrLoadModule("/src/route.ts");
+  const render = async (hash, found = true) => {
     globalThis.location = { hash };
+    await m.readDetails(detailsOf(m, parse(hash)));
     pages++;
     try {
       const out = renderToString(createElement(Report, { m }));
@@ -117,18 +117,19 @@ try {
       console.log("RENDER ERROR", hash, String(e.stack).split("\n").slice(0, 4).join(" | "));
     }
   };
-  for (const tab of ["", "units", "functions", "headers", "passes"]) render("#/" + tab);
-  for (const u of m.units) render(`#/units/${u}`);
+  for (const tab of ["", "units", "functions", "headers", "passes"]) await render("#/" + tab);
+  for (const u of m.units) await render(`#/units/${u}`);
   for (const g of m.groups.slice(0, 20)) {
-    render(`#/functions/${g.group}`);
-    for (const k of g.keys.slice(0, 2)) render(`#/functions/${g.group}/${k}`);
+    await render(`#/functions/${g.group}`);
+    for (const k of g.keys.slice(0, 2)) await render(`#/functions/${g.group}/${k}`);
   }
-  for (const f of [...m.headerMap.keys()].slice(0, 40)) render(`#/headers/${f}`);
+  for (const f of [...m.headerMap.keys()].slice(0, 40)) await render(`#/headers/${f}`);
   for (const n of [...m.passSelf(null).keys()].slice(0, 20)) {
-    render(`#/passes/${n}`);
-    render(`#/passes/${n}/units/0`);
+    await render(`#/passes/${n}`);
+    await render(`#/passes/${n}/units/0`);
   }
-  for (const page of ["units", "functions", "headers", "passes"]) render(`#/${page}/999999999`, false);
+  for (const page of ["units", "functions", "headers", "passes"]) await render(`#/${page}/999999999`, false);
+  await m.readDetails(m.units);
   await checkTrees(server, m, (what) => {
     failures++;
     console.log("WRONG", what);

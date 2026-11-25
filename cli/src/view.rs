@@ -7,41 +7,98 @@
 // shares, unit labels. Those results become columns next to the raw rows.
 // The page itself only groups and sums rows by these keys, sorts and filters,
 // so that its numbers are defined exactly as in the text reports.
+//
+// It comes in parts, which the page reads one by one: a browser's string holds
+// half a gigabyte, and the details of a unit are only needed on its pages and
+// those of its functions.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;
 
-use crate::body_tree::{Bodies, BodyLimits, BodyTrees};
+use crate::body_tree::{self, Bodies, BodyLimits, BodyTrees};
 use crate::functions::Functions;
 use crate::headers::HeaderTotal;
 use crate::include_graph::{ProjectGraph, ProjectGraphColumns};
 use crate::invocation::{Invocation, Phase, Timevar};
 use crate::limits::{Limit, Limits};
-use crate::pass_tree::{
-    ByKey, FunctionPasses, PassFunctions, PassTree, UnitPasses, add_times, push_all,
-};
+use crate::pass_tree::{FunctionPasses, Largest, PassFunctions, PassTree, Times, UnitPasses};
 use crate::paths::{display_path, in_project};
+use crate::records::in_parallel;
 use crate::strings::{Sid, Strings};
 use crate::summary::{SessionExit, SessionInfo, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/3";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/4";
+
+/// The parts of the view.
+pub struct View<'a> {
+    main: Main<'a>,
+    functions: FunctionPart,
+    strings: Vec<String>,
+    units: Vec<UnitDetails>,
+}
+
+/// About the characters of a part of the strings.
+const STRINGS_PART: usize = 32 << 20;
+
+/// A part of the view: its name and what it is.
+pub type Part<'a> = (String, Box<dyn erased::Json + Sync + 'a>);
+
+mod erased {
+    /// What can be written as JSON, whatever its type.
+    pub trait Json {
+        fn write(&self, out: &mut dyn std::io::Write) -> serde_json::Result<()>;
+    }
+
+    impl<T: serde::Serialize> Json for T {
+        fn write(&self, out: &mut dyn std::io::Write) -> serde_json::Result<()> {
+            serde_json::to_writer(out, self)
+        }
+    }
+}
+
+impl View<'_> {
+    /// `main` has the number of parts that the strings are in; a unit's
+    /// details are `unit-<index>`.
+    pub fn parts(&self) -> Vec<Part<'_>> {
+        let mut parts: Vec<Part> = vec![
+            ("main".to_owned(), Box::new(&self.main)),
+            ("functions".to_owned(), Box::new(&self.functions)),
+        ];
+        for (i, strings) in string_parts(&self.strings).into_iter().enumerate() {
+            parts.push((format!("strings-{i}"), Box::new(strings)));
+        }
+        for (u, details) in self.units.iter().enumerate() {
+            parts.push((format!("unit-{u}"), Box::new(details)));
+        }
+        parts
+    }
+}
+
+fn string_parts(strings: &[String]) -> Vec<&[String]> {
+    let mut parts = Vec::new();
+    let (mut start, mut size) = (0, 0);
+    for (i, s) in strings.iter().enumerate() {
+        size += s.len();
+        if size >= STRINGS_PART {
+            parts.push(&strings[start..=i]);
+            (start, size) = (i + 1, 0);
+        }
+    }
+    parts.push(&strings[start..]);
+    parts
+}
 
 #[derive(Serialize)]
-pub struct View<'a> {
+struct Main<'a> {
     schema: &'static str,
-    strings: Vec<String>,
+    string_parts: usize,
     build: BuildView<'a>,
     /// In the order of `units.phases` rows.
     phases: Vec<PhaseView>,
     units: UnitColumns,
     /// Every function and template.
     groups: GroupColumns,
-    functions: FunctionColumns,
-    function_bodies: FunctionBodyColumns,
-    /// Keys of optimized functions declared inline, also by being defined in
-    /// a class or constexpr.
-    inline_functions: Vec<Sid>,
     /// The front end's time in function bodies.
     body_tree: BodyTrees,
     #[serde(flatten)]
@@ -53,6 +110,28 @@ pub struct View<'a> {
     timevars: TimevarColumns,
     /// The limits the report was made with, by list (null: all).
     limits: Vec<(&'static str, Limit)>,
+}
+
+/// The functions that some unit optimizes, by number (`key`).
+#[derive(Serialize)]
+struct FunctionPart {
+    functions: FunctionColumns,
+    function_bodies: FunctionBodyColumns,
+    /// Those declared inline, also by being defined in a class or constexpr.
+    inline_functions: Vec<Sid>,
+}
+
+/// What only the pages of a unit and of its functions show.
+#[derive(Serialize)]
+struct UnitDetails {
+    /// The self time of each pass instance on each function, of as many as the
+    /// unit-functions limit keeps, at every level by the function-passes limit.
+    function_passes: FunctionPasses,
+    /// For each pass node, the functions with the most time in it, kept by the
+    /// pass-functions limit.
+    pass_functions: PassFunctions,
+    /// The front end's time in function bodies, from kinds down.
+    body_tree: body_tree::Rows,
 }
 
 #[derive(Serialize)]
@@ -174,12 +253,9 @@ struct PassViews {
     pass_tree: PassTree,
     /// Each unit's passes on the tree: self time and runs of each node.
     unit_passes: UnitPasses,
-    /// For each pass node, the functions with the most time in it, in each
-    /// unit and over all units (unit -1), kept by the pass-functions limit.
+    /// For each pass node, the functions with the most time in it over all
+    /// units, kept by the pass-functions limit.
     pass_functions: PassFunctions,
-    /// The self time of each pass instance on each function (by identity
-    /// key) in each unit, kept at every level by the function-passes limit.
-    function_passes: FunctionPasses,
 }
 
 /// Included files, with what is below each along all #include directives.
@@ -238,7 +314,9 @@ pub fn build<'a>(
     let mut strings = Strings::default();
     let functions = &summary.functions;
     let b = &summary.build;
-    View {
+    let (body_tree, unit_bodies) = body_trees(records, functions, limits, &mut strings);
+    let (passes, unit_passes) = passes(records, functions, limits, &mut strings);
+    let mut main = Main {
         schema: VIEW_SCHEMA,
         build: BuildView {
             command: &summary.command,
@@ -266,18 +344,35 @@ pub fn build<'a>(
             })
             .collect(),
         units: units(session, records, summary, &mut strings),
+        string_parts: 0,
         groups: groups(functions, &mut strings),
-        functions: optimized_functions(records, functions, &mut strings),
-        function_bodies: function_bodies(functions, &mut strings),
-        inline_functions: inline_functions(records, functions, &mut strings),
-        body_tree: body_tree(records, functions, limits, &mut strings),
-        passes: passes(records, functions, limits, &mut strings),
+        body_tree,
+        passes,
         includes: includes(records, summary, &mut strings),
         project_graph: project_graph(records, summary, &mut strings),
         headers: headers(&summary.headers, &mut strings),
         timevars: timevars(records, &mut strings),
         limits: limits.resolved(),
+    };
+    let functions = FunctionPart {
+        functions: optimized_functions(records, functions, &mut strings),
+        function_bodies: function_bodies(functions),
+        inline_functions: inline_functions(records, functions),
+    };
+    main.string_parts = string_parts(&strings.table).len();
+    View {
+        main,
+        functions,
         strings: strings.table,
+        units: std::iter::zip(unit_passes, unit_bodies)
+            .map(
+                |((function_passes, pass_functions), body_tree)| UnitDetails {
+                    function_passes,
+                    pass_functions,
+                    body_tree,
+                },
+            )
+            .collect(),
     }
 }
 
@@ -364,7 +459,7 @@ fn optimized_functions(
             let Some(key) = row.key else { continue };
             c.unit.push(unit as u32);
             c.name.push(strings.id(&functions.names[row.name as usize]));
-            c.key.push(strings.id(&functions.keys[key as usize]));
+            c.key.push(key.into());
             c.group
                 .push(strings.id(&functions.group_names[row.group as usize]));
             let file = row.file.map(|id| functions.files[id as usize].as_str());
@@ -382,41 +477,38 @@ fn optimized_functions(
     c
 }
 
-fn function_bodies(functions: &Functions, strings: &mut Strings) -> FunctionBodyColumns {
+fn function_bodies(functions: &Functions) -> FunctionBodyColumns {
     let mut c = FunctionBodyColumns::default();
-    for (key, bodies) in functions.keys.iter().zip(&functions.bodies) {
+    for (key, bodies) in functions.bodies.iter().enumerate() {
         let Some(bodies) = bodies else { continue };
-        c.key.push(strings.id(key));
+        c.key.push(key as Sid);
         c.ns.push(bodies.ns);
         c.units.push(bodies.units);
     }
     c
 }
 
-fn inline_functions(
-    records: &[Invocation],
-    functions: &Functions,
-    strings: &mut Strings,
-) -> Vec<Sid> {
+fn inline_functions(records: &[Invocation], functions: &Functions) -> Vec<Sid> {
     let mut inline: BTreeSet<Sid> = BTreeSet::new();
     for (r, rows) in records.iter().zip(&functions.rows) {
         for (f, row) in r.functions.iter().zip(rows) {
             if let Some(key) = row.key.filter(|_| f.declared_inline) {
-                inline.insert(strings.id(&functions.keys[key as usize]));
+                inline.insert(key.into());
             }
         }
     }
     inline.into_iter().collect()
 }
 
-fn body_tree(
+/// The tree of all units, and each unit's.
+fn body_trees(
     records: &[Invocation],
     functions: &Functions,
     limits: &Limits,
     strings: &mut Strings,
-) -> BodyTrees {
+) -> (BodyTrees, Vec<body_tree::Rows>) {
     let limits = BodyLimits::new(limits);
-    let mut tree = BodyTrees::default();
+    let mut units = Vec::with_capacity(records.len());
     let mut build = Bodies::default();
     // Files, groups and names as one range of numbers; only those that are
     // kept go into the report's strings.
@@ -433,7 +525,7 @@ fn body_tree(
         }
         -1
     };
-    for (unit, (r, rows)) in records.iter().zip(&functions.rows).enumerate() {
+    for (r, rows) in records.iter().zip(&functions.rows) {
         // In C++ everything is preprocessed before anything is parsed, so the
         // time in headers and in bodies adds up. In C they alternate: a body
         // in a header is part of the time in that header, so only those in
@@ -449,46 +541,96 @@ fn body_tree(
             let (group, name) = (groups + Sid::from(row.group), names + Sid::from(row.name));
             bodies.add(&f, file, group, name);
         }
-        tree.push_unit(unit as i64, &bodies, &limits, &mut sid);
+        units.push(body_tree::of_unit(&bodies, &limits, &mut sid));
         build.merge(&bodies);
     }
-    tree.push_all(&build, &limits, &mut sid);
-    tree
+    (body_tree::of_all(&build, &limits, &mut sid), units)
 }
 
+/// The passes over all units, and those on the functions of each unit.
 fn passes(
     records: &[Invocation],
     functions: &Functions,
     limits: &Limits,
     strings: &mut Strings,
-) -> PassViews {
+) -> (PassViews, Vec<(FunctionPasses, PassFunctions)>) {
     let pass_limit = limits.get("function-passes");
     let function_limit = limits.get("pass-functions");
+    let unit_limit = limits.get("unit-functions");
     let mut c = PassViews::default();
-    let mut build = ByKey::new();
-    for (unit, (r, rows)) in records.iter().zip(&functions.rows).enumerate() {
-        let nodes = c.pass_tree.nodes_of(r, |s| strings.id(s));
-        c.unit_passes.push(unit as u32, r, &nodes);
-        let mut of_unit = ByKey::new();
-        for (f, row) in r.functions.iter().zip(rows) {
-            let Some(key) = row.key else { continue };
-            let key = strings.id(&functions.keys[key as usize]);
-            let times = || {
-                f.pass_times
-                    .iter()
-                    .filter_map(|&(p, ns)| nodes.get(p).map(|&n| (n, ns)))
-            };
-            add_times(&mut of_unit, key, times());
-            add_times(&mut build, key, times());
-        }
-        let (tree, unit) = (&c.pass_tree, unit as i64);
-        push_all(&mut c.function_passes, tree, unit, &of_unit, pass_limit);
-        c.pass_functions
-            .push_all(tree, unit, &of_unit, function_limit);
+    let mut nodes = Vec::with_capacity(records.len());
+    for (unit, r) in records.iter().enumerate() {
+        nodes.push(c.pass_tree.nodes_of(r, |s| strings.id(s)));
+        c.unit_passes.push(unit as u32, r, &nodes[unit]);
     }
-    c.pass_functions
-        .push_all(&c.pass_tree, -1, &build, function_limit);
-    c
+    let tree = &c.pass_tree;
+    let times_of = |unit: u32, f: usize| {
+        let nodes = &nodes[unit as usize];
+        let times = &records[unit as usize].functions.passes[f];
+        times
+            .iter()
+            .filter_map(|&(p, ns)| nodes.get(p).map(|&n| (n, ns)))
+    };
+
+    let units: Vec<u32> = (0..records.len() as u32).collect();
+    let units = in_parallel(&units, |&unit| {
+        // Clones of a function add up.
+        let mut by_key: BTreeMap<u32, (u64, Vec<usize>)> = BTreeMap::new();
+        let list = &records[unit as usize].functions.list;
+        for (f, row) in functions.rows[unit as usize].iter().enumerate() {
+            let Some(key) = row.key else { continue };
+            let (ns, of_key) = by_key.entry(key).or_default();
+            *ns += list[f].passes_ns;
+            of_key.push(f);
+        }
+        let mut largest: Vec<(u32, u64)> = by_key.iter().map(|(&key, e)| (key, e.0)).collect();
+        largest.sort_by_key(|&(key, ns)| (std::cmp::Reverse(ns), key));
+        largest.truncate(unit_limit.keep(largest.len()));
+        let kept: HashSet<u32> = largest.into_iter().map(|(key, _)| key).collect();
+
+        let mut passes = FunctionPasses::default();
+        let mut functions = Largest::new(tree, function_limit);
+        let mut times = Times::new(tree);
+        for (key, (_, of_key)) in by_key {
+            for f in of_key {
+                times.add(times_of(unit, f));
+            }
+            functions.add(key.into(), &times);
+            if kept.contains(&key) {
+                passes.push(key.into(), &times, pass_limit);
+            }
+            times.clear();
+        }
+        (passes, functions.finish())
+    });
+
+    // Over all units: each function's rows, some functions at a time.
+    let mut by_key: Vec<Vec<(u32, u32)>> = vec![Vec::new(); functions.keys.len()];
+    for (unit, rows) in functions.rows.iter().enumerate() {
+        for (f, row) in rows.iter().enumerate() {
+            if let Some(key) = row.key {
+                by_key[key as usize].push((unit as u32, f as u32));
+            }
+        }
+    }
+    const AT_A_TIME: usize = 20_000;
+    let chunks: Vec<_> = by_key.chunks(AT_A_TIME).enumerate().collect();
+    let parts = in_parallel(&chunks, |&(chunk, keys)| {
+        let mut functions = Largest::new(tree, function_limit);
+        let mut times = Times::new(tree);
+        for (i, rows) in keys.iter().enumerate() {
+            for &(unit, f) in rows {
+                times.add(times_of(unit, f as usize));
+            }
+            functions.add((chunk * AT_A_TIME + i) as Sid, &times);
+            times.clear();
+        }
+        functions
+    });
+    let mut all = Largest::new(tree, function_limit);
+    parts.into_iter().for_each(|part| all.merge(part));
+    c.pass_functions = all.finish();
+    (c, units)
 }
 
 fn includes(records: &[Invocation], summary: &Summary, strings: &mut Strings) -> IncludeColumns {

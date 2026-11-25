@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { buildModel, type Model } from "./data/model";
-import { loadView } from "./data/load";
+import { loadUnit, loadView } from "./data/load";
+import { WithDetails } from "./components/hooks";
 import { dur } from "./format";
 import { href, usePage, type Page } from "./route";
 import { Overview } from "./pages/Overview";
@@ -15,7 +16,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     loadView()
-      .then((v) => setM(buildModel(v)))
+      .then((v) => setM(buildModel(v, loadUnit)))
       .catch((e) => setError(String(e)));
   }, []);
   if (error) return <div className="splash err">Cannot read the report data: {error}</div>;
@@ -39,6 +40,7 @@ export function Report({ m }: { m: Model }) {
     document.title = "gnumonic: " + command;
   }, [command]);
   const status = !b.exit ? "did not finish" : "code" in b.exit ? (b.exit.code === 0 ? "succeeded" : `failed (exit ${b.exit.code})`) : `killed (signal ${b.exit.signal})`;
+  const units = useMemo(() => detailsOf(m, page), [m, page]);
   const ok = !!b.exit && "code" in b.exit && b.exit.code === 0;
 
   return (
@@ -63,7 +65,7 @@ export function Report({ m }: { m: Model }) {
         </div>
       </header>
       <main>
-        <Body m={m} page={page} />
+        <WithDetails m={m} units={units}>{() => <Body m={m} page={page} />}</WithDetails>
       </main>
     </>
   );
@@ -73,6 +75,18 @@ export function Report({ m }: { m: Model }) {
 function section(page: Page): Page["page"] {
   if (page.page === "pass") return page.unit === null ? "passes" : "units";
   return page.page;
+}
+
+/** The units whose details a page shows. */
+export function detailsOf(m: Model, page: Page): number[] {
+  const of = (units: Iterable<number> | undefined) => [...(units ?? [])];
+  switch (page.page) {
+    case "unit": return page.unit < m.nUnits ? [page.unit] : [];
+    case "pass": return page.unit !== null && page.unit < m.nUnits ? [page.unit] : [];
+    case "group": return of(m.groupMap.get(page.group)?.units.keys());
+    case "function": return of(m.fnMap.get(page.key)?.units.keys());
+    default: return [];
+  }
 }
 
 function Body({ m, page }: { m: Model; page: Page }) {

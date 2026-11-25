@@ -13,7 +13,7 @@ const web = dirname(dirname(fileURLToPath(import.meta.url)));
 const pageDir = process.env.GNUMONIC_PAGE_DIR;
 const built = pageDir ? join(pageDir, "web/index.html") : join(web, "dist/index.html");
 const target = join(pageDir ?? join(web, "dist"), "report.html");
-const PLACEHOLDER = "__GNUMONIC_DATA__";
+const PLACEHOLDER = "<!--GNUMONIC_DATA-->";
 
 /** A package and what it needs at run time, as in node_modules. */
 function packages(names, seen = new Map()) {

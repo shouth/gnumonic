@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// What the charts share: their width, and a tooltip at the pointer.
+// What the charts share: their width, and a tooltip at the pointer; and waiting
+// for what a page shows.
 
+import type { Model } from "../data/model";
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 
 /** The width of an element, as it changes. */
@@ -38,4 +40,24 @@ export function Tooltip({ at, width, title, children }: { at: { x: number; y: nu
       {children}
     </div>
   );
+}
+
+/** What shows the details of some units, once they are read. */
+export function WithDetails({ m, units, children }: { m: Model; units: number[]; children: () => ReactNode }) {
+  const [, setRead] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const ready = m.hasDetails(units);
+  useEffect(() => {
+    if (ready) return;
+    let shown = true;
+    m.readDetails(units).then(
+      () => shown && setRead((n) => n + 1),
+      (e) => shown && setError(String(e)),
+    );
+    return () => {
+      shown = false;
+    };
+  }, [m, units, ready]);
+  if (ready) return children();
+  return error ? <div className="splash err">Cannot read the report data: {error}</div> : <div className="splash loading muted">Loading…</div>;
 }

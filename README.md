@@ -113,8 +113,8 @@ scripts/package.sh                # build what a release has (musl target)
 ```
 
 The HTML report's page is in `web/`; building the CLI builds it and embeds it.
-`npm run dev` there serves it with the view data in `web/dev-data/view.json` (or
-the file in `GNUMONIC_VIEW`).
+`npm run dev` there serves it with the data of the report
+`web/dev-data/report.html` (or the file in `GNUMONIC_REPORT`).
 
 The end-to-end tests run against the C++ drivers listed in
 `GNUMONIC_TEST_COMPILERS` (':'-separated, default `g++`), and check the HTML

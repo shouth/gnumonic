@@ -158,11 +158,10 @@ fn report_command(
     let summary = summary::summarize(&info, &records, unreadable);
     if let Some(path) = html {
         let path = path.unwrap_or_else(|| dir.join("report.html"));
-        let page = gnumonic::html::render(&info, &records, &summary, &limits)?;
-        gnumonic::html::write(&path, &page)?;
+        let size = gnumonic::html::write(&path, &info, &records, &summary, &limits)?;
         eprintln!(
             "gnumonic: wrote the HTML report ({:.1} MB)",
-            page.len() as f64 / 1e6
+            size as f64 / 1e6
         );
         println!("{}", path.display());
     } else if brief {
