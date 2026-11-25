@@ -61,9 +61,7 @@ fn cache_key(install: &GccInstall, plugin_dir: &Path) -> Result<String> {
         hasher.update(data);
     };
     feed("gnumonic", env!("CARGO_PKG_VERSION").as_bytes());
-    for (name, contents) in embedded::PLUGIN_SOURCES {
-        feed(name, contents.as_bytes());
-    }
+    feed("source", embedded::PLUGIN_SOURCE.as_bytes());
     feed("version", install.version.as_bytes());
     feed("target", install.target.as_bytes());
     for prog in [&install.cc1, &install.cc1plus].into_iter().flatten() {
@@ -150,21 +148,16 @@ pub fn build(install: &GccInstall, options: &BuildOptions) -> Result<CachedPlugi
     fs::create_dir_all(&root).with_context(|| format!("cannot create {}", root.display()))?;
     let work = TempDir::new(&root)?;
 
-    let mut sources = Vec::new();
-    for (name, contents) in embedded::PLUGIN_SOURCES {
-        let path = work.path().join(name);
-        fs::write(&path, contents).with_context(|| format!("cannot write {}", path.display()))?;
-        if name.ends_with(".cc") {
-            sources.push(path);
-        }
-    }
+    let source = work.path().join("gnumonic-plugin.cc");
+    fs::write(&source, embedded::PLUGIN_SOURCE)
+        .with_context(|| format!("cannot write {}", source.display()))?;
 
     let output = work.path().join(PLUGIN_FILE);
     let mut cmd = Command::new(&cxx);
     cmd.arg(plugin_std_flag(&install.version))
         .args(["-shared", "-fPIC", "-fno-rtti", "-fno-exceptions", "-O2"])
         .arg(format!("-I{}", plugin_dir.join("include").display()))
-        .args(&sources)
+        .arg(&source)
         .arg("-o")
         .arg(&output);
     run_checked(&mut cmd, "compiling the plugin")?;
@@ -184,9 +177,7 @@ pub fn build(install: &GccInstall, options: &BuildOptions) -> Result<CachedPlugi
         work.path().join(META_FILE),
         serde_json::to_vec_pretty(&meta)?,
     )?;
-    for (name, _) in embedded::PLUGIN_SOURCES {
-        fs::remove_file(work.path().join(name)).ok();
-    }
+    fs::remove_file(&source).ok();
 
     if final_dir.exists() {
         fs::remove_dir_all(&final_dir)

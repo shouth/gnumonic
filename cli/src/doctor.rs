@@ -12,9 +12,9 @@ use crate::plugin_cache;
 pub fn run(extra_compilers: &[PathBuf]) -> anyhow::Result<()> {
     println!("gnumonic {}", env!("CARGO_PKG_VERSION"));
     println!(
-        "embedded: preload {} bytes, plugin sources {} files",
+        "embedded: preload {} bytes, plugin source {} bytes",
         embedded::PRELOAD_SO.len(),
-        embedded::PLUGIN_SOURCES.len()
+        embedded::PLUGIN_SOURCE.len()
     );
     println!();
 
