@@ -239,8 +239,6 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .im-node:hover .box { stroke: var(--fg); }
 .im-node.focus .box { stroke: var(--accent); stroke-width: 2; }
 .im-node.sel .box { stroke: var(--fg); stroke-width: 2.5; }
-/* As wide as the window. */
-.include-map.wide { width: calc(100vw - 64px); margin-left: calc(50% - 50vw + 32px); }
 .im-more { font-size: 11px; fill: var(--accent); cursor: pointer; }
 .im-more:hover, .im-more.open { text-decoration: underline; }
 .im-more.dim { fill: var(--muted); }

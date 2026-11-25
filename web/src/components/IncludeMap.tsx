@@ -19,8 +19,6 @@ import { Fact, Name, SelectionBar } from "./ui";
 const ROW = 22;
 const BOX = 17;
 const HEAD = 22;
-/** More columns than this get the width of the window. */
-const COLUMNS = 10;
 /** The least of its color a fill has, in percent. */
 const FAINT = 35;
 
@@ -30,10 +28,11 @@ const NEAR = 5;
 /** The curve of an edge: its ends and the points between that bend it. */
 type Curve = [number, number, number, number, number, number, number, number];
 
-/** How a line looks: its color (a custom property), opacity and width. */
+/** How a line looks: its color (a custom property), opacity, also around its middle, and width. */
 interface Stroke {
   color: string;
   alpha: number;
+  middle?: number;
   width: number;
 }
 
@@ -54,6 +53,16 @@ function drawLines(canvas: HTMLCanvasElement, width: number, height: number, lin
   for (const { curve, dashed, stroke } of lines) {
     g.globalAlpha = stroke.alpha;
     g.strokeStyle = color(stroke.color);
+    if (stroke.middle !== undefined) {
+      // As #rrggbbaa, like the colors are: there are many to read.
+      const faint = color(stroke.color) + Math.round((255 * stroke.middle) / stroke.alpha).toString(16).padStart(2, "0");
+      const along = g.createLinearGradient(curve[0], curve[1], curve[6], curve[7]);
+      along.addColorStop(0, color(stroke.color));
+      along.addColorStop(0.35, faint);
+      along.addColorStop(0.65, faint);
+      along.addColorStop(1, color(stroke.color));
+      g.strokeStyle = along;
+    }
     g.lineWidth = stroke.width;
     g.setLineDash(dashed ? [3, 3] : []);
     g.beginPath();
@@ -205,7 +214,8 @@ export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props
   const below = useRef<HTMLCanvasElement>(null);
   const above = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
-    const stroke = { color: "--muted", alpha: part ? 0.4 : 0.2, width: 1.2 };
+    // What they connect is told at their ends, where there is room for them.
+    const stroke = part ? { color: "--muted", alpha: 0.6, middle: 0.15, width: 1.2 } : { color: "--muted", alpha: 0.3, middle: 0.075, width: 1.2 };
     drawLines(below.current!, width, height, lines.map((l) => ({ ...l, stroke })));
   }, [lines, width, height, part, scheme]);
   // What is selected, above all lines.
@@ -263,7 +273,7 @@ export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props
     [layout, width, light, active, selected, focus, hatch],
   );
   return (
-    <div className={"include-map" + (part ? " part" : "") + (C > COLUMNS ? " wide" : "")}>
+    <div className={"include-map" + (part ? " part" : "")}>
       {selected && fixed ? (
         <Selected m={m} target={selected} light={fixed} edges={graph.edges} single={single} focus={focus} onClose={() => setSelected(null)} />
       ) : (
