@@ -32,10 +32,6 @@ struct Cli {
     #[arg(long = "compiler", value_name = "PATH")]
     compilers: Vec<PathBuf>,
 
-    /// Do not print the report after the build.
-    #[arg(long)]
-    no_report: bool,
-
     /// Build command to run under measurement, e.g. `make -j8`.
     #[arg(
         trailing_var_arg = true,
@@ -83,7 +79,7 @@ enum Cmd {
         /// Rows per section.
         #[arg(long, default_value_t = 10)]
         top: usize,
-        /// Print only the overview shown after a build.
+        /// Print only the overview: the build as a whole and what is slowest.
         #[arg(long)]
         brief: bool,
         /// Write an HTML report (default path: <session>/report.html).
@@ -134,7 +130,6 @@ fn main() -> ExitCode {
             out: cli.out,
             timevars: cli.timevars,
             compilers: cli.compilers,
-            report: !cli.no_report,
         })
         .map(|never| match never {}),
     };

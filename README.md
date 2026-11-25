@@ -11,20 +11,19 @@ gnumonic cmake --build build
 Every GCC compiler process the build starts loads a measurement plugin, which
 writes one record per process into a session directory
 (`.gnumonic/<timestamp>-<pid>/` by default). After the build the records are
-packed into `data.json.gz` (strings shared across units; for 50 C++ units that
-use templates heavily, around 20 MB). The build itself runs unchanged: same
+compressed (for 300 C++ units that use templates heavily, around 250 MB in a few
+seconds). The build itself runs unchanged: same
 output, environment, signals and exit status.
 
 Everything gnumonic writes is in `.gnumonic` in the directory it is run in: the
 sessions, and the plugins and the preload library in `cache`. Set
 `GNUMONIC_CACHE_DIR` to keep those elsewhere, to share them between directories.
 
-After the build, an overview on stderr shows the build as a whole, the slowest
-translation units (with their share of the build's wall time, accounting for
-parallel compiles) and what functions that several units process take.
-`gnumonic report` shows every section: compile time by phase, GCC's timevars
-where available, optimization passes, functions, templates and included headers
-(`--brief` for the overview).
+`gnumonic report` shows the build as a whole, the slowest translation units (with
+their share of the build's wall time, accounting for parallel compiles), compile
+time by phase, GCC's timevars where available, optimization passes, functions
+and templates (with what those that several units process take) and included
+headers. `--brief` shows an overview.
 `gnumonic export --out DIR` writes the data as CSV tables (units, functions,
 the time of each pass on each function, includes and every #include directive,
 passes, garbage collections, gnumonic's own time, timevars) for DuckDB, pandas or SQLite.
@@ -71,7 +70,6 @@ Options:
   it roughly doubles compile times
 - `--compiler PATH`: a compiler driver the build uses that is neither on `PATH`
   nor recorded in a `CMakeCache.txt`
-- `--no-report`: do not print the report after the build
 
 ## Limitations
 

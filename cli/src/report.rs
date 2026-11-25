@@ -7,8 +7,8 @@
 // rules written for the projects we imagine would mislead on others. Rows are
 // ordered by value, and every number says what was measured.
 //
-//   overview  printed after the build: the build as a whole, and the top few
-//             units and functions or templates
+//   overview  `gnumonic report --brief`: the build as a whole, and the top
+//             few units and functions or templates
 //   details   `gnumonic report`: the same sections and more, N rows each;
 //             nothing appears only in the overview
 
@@ -17,7 +17,7 @@ use std::fmt::Write;
 use crate::invocation::Phase;
 use crate::summary::{SessionExit, Summary, UnitStats};
 
-/// The overview printed after a build.
+/// The overview.
 pub fn render_overview(summary: &Summary) -> String {
     let mut out = String::new();
     build_section(&mut out, summary);

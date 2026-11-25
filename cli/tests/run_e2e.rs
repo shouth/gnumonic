@@ -326,13 +326,17 @@ fn check_capture(cxx: &Path) {
         );
     }
 
-    // The report follows the build on stderr.
+    // After the build there is no report, and the records are compressed.
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("Slowest units"), "{stderr}");
-    assert!(stderr.contains("b.cc"), "{stderr}");
-    // The records are packed into the session store.
-    assert!(dir.join("session/data.json.gz").is_file());
-    assert!(!dir.join("session/inv").exists());
+    assert!(stderr.contains("3 compiler runs recorded"), "{stderr}");
+    assert!(!stderr.contains("Slowest units"), "{stderr}");
+    let files: Vec<PathBuf> = fs::read_dir(dir.join("session/inv"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 3, "{files:?}");
+    let compressed = |p: &PathBuf| p.to_string_lossy().ends_with(".json.gz");
+    assert!(files.iter().all(compressed), "{files:?}");
     let (info, loaded, unreadable) = gnumonic::summary::load(&dir.join("session")).unwrap();
     let summary = gnumonic::summary::summarize(&info, &loaded, unreadable);
     assert_eq!(summary.build.compiler_runs, 3);
@@ -351,7 +355,7 @@ fn check_capture(cxx: &Path) {
 
     check_html(dir, &serde_json::to_vec(&summary).unwrap());
 
-    // CSV export of the packed session.
+    // CSV export of the session.
     let export = run(gnumonic(&dir.join("cache"))
         .current_dir(dir)
         .args(["export", "--out", "csv", "session"]));
@@ -516,7 +520,7 @@ fn check_recorded_options(cxx: &Path) {
             let mut cmd = match session {
                 Some(session) => {
                     let mut cmd = gnumonic(&dir.join("cache"));
-                    cmd.args(["--no-report", "--out", session, "--compiler"])
+                    cmd.args(["--out", session, "--compiler"])
                         .arg(&cxx)
                         .args(["sh", "-c", build]);
                     cmd
@@ -604,7 +608,10 @@ fn check_ccache(cxx: &Path) {
         1,
         "ccache miss not measured"
     );
-    assert!(String::from_utf8_lossy(&miss.stderr).contains("ccache is in use"));
+    let report = run(gnumonic(&dir.join("cache"))
+        .current_dir(dir)
+        .args(["report", "miss"]));
+    assert!(String::from_utf8_lossy(&report.stdout).contains("ccache is in use"));
     let measured = fs::read(dir.join("a.o")).unwrap();
     assert!(measured == plain, "ccache caches another object");
 

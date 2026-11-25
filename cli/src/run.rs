@@ -22,9 +22,9 @@ use serde::Serialize;
 use crate::compiler::{self, GccInstall};
 use crate::dirs;
 use crate::plugin_cache::{self, BuildOptions};
-use crate::{preload, report, store, summary};
+use crate::{preload, records};
 
-pub const SESSION_SCHEMA: &str = "gnumonic.session/2";
+pub const SESSION_SCHEMA: &str = "gnumonic.session/3";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum TimevarsMode {
@@ -41,8 +41,6 @@ pub struct RunArgs {
     pub out: Option<PathBuf>,
     pub timevars: TimevarsMode,
     pub compilers: Vec<PathBuf>,
-    /// Print the report after the build.
-    pub report: bool,
 }
 
 #[derive(Serialize)]
@@ -224,61 +222,34 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
         note(&format!("{err:#}"));
     }
 
-    // Pack the records, then report on stderr (keeping the build's stdout
-    // clean). Neither may change the exit status.
-    let overview = finish_session(&session_dir);
-    if args.report {
-        match overview {
-            Ok(Some(text)) => {
-                eprintln!();
-                eprint!("{text}");
+    // What comes after the build is short, and does not change the exit status.
+    let shown = display_relative(&session_dir, &cwd);
+    match records::compress(&session_dir) {
+        Ok((0, _)) if ccache => note(
+            "no compiler runs were recorded; ccache may have served every unit from its \
+             cache (CCACHE_DISABLE=1 measures every unit)",
+        ),
+        Ok((0, _)) => note(
+            "no compiler runs were recorded (nothing to compile, a GCC not found by \
+             gnumonic, or an environment that does not reach the compiler)",
+        ),
+        Ok((runs, errors)) => {
+            if let Some(err) = errors.first() {
+                note(&format!(
+                    "{} of the records could not be compressed: {err}",
+                    errors.len()
+                ));
             }
-            // Nothing compiled (e.g. up to date): a one-line hint instead.
-            Ok(None) if ccache => note(
-                "no compiler runs were recorded; ccache may have served every unit from its \
-                 cache (CCACHE_DISABLE=1 measures every unit)",
-            ),
-            Ok(None) => note(
-                "no compiler runs were recorded (nothing to compile, a GCC not found by \
-                 gnumonic, or an environment that does not reach the compiler)",
-            ),
-            Err(err) => note(&format!("cannot summarize the session: {err:#}")),
+            let plural = if runs == 1 { "" } else { "s" };
+            note(&format!("{runs} compiler run{plural} recorded"));
         }
+        Err(err) => note(&format!("{err:#}")),
     }
     note(&format!(
-        "session saved in {} (show again with `gnumonic report`)",
-        display_relative(&session_dir, &cwd)
+        "session saved in {shown} (show it with `gnumonic report`)"
     ));
 
     exit_like(status)
-}
-
-/// Pack the plugin's records into the session store, removing the packed
-/// records, and render the overview.
-fn finish_session(dir: &Path) -> Result<Option<String>> {
-    let (session, records, unreadable) = summary::load(dir)?;
-    store::write(dir, &records, &unreadable)?;
-    remove_packed_records(dir, &unreadable);
-    let summary = summary::summarize(&session, &records, unreadable);
-    if summary.build.compiler_runs == 0 && summary.unreadable_records.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(report::render_overview(&summary)))
-}
-
-/// Remove inv/ after packing, except records that could not be read.
-fn remove_packed_records(dir: &Path, unreadable: &[PathBuf]) {
-    let inv = dir.join("inv");
-    let Ok(entries) = fs::read_dir(&inv) else {
-        return;
-    };
-    for entry in entries.filter_map(|e| e.ok()) {
-        let path = entry.path();
-        if !unreadable.contains(&path) {
-            fs::remove_file(&path).ok();
-        }
-    }
-    fs::remove_dir(&inv).ok();
 }
 
 fn note(message: &str) {

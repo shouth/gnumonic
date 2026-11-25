@@ -133,8 +133,8 @@ pub struct TimevarTotal {
     pub wall_ns: u64,
 }
 
-/// Load a session: session.json and its records, from the packed store when
-/// the session has been packed, otherwise from the plugin's records in inv/.
+/// Load a session: session.json and its records, those that cannot be read by
+/// their files.
 pub fn load(dir: &Path) -> Result<(SessionInfo, Vec<Invocation>, Vec<PathBuf>)> {
     let path = dir.join("session.json");
     let session: SessionInfo = serde_json::from_slice(
@@ -149,26 +149,7 @@ pub fn load(dir: &Path) -> Result<(SessionInfo, Vec<Invocation>, Vec<PathBuf>)> 
             crate::run::SESSION_SCHEMA
         );
     }
-    if crate::store::exists(dir) {
-        let (records, unreadable) = crate::store::read(dir)?;
-        return Ok((session, records, unreadable));
-    }
-
-    let mut records = Vec::new();
-    let mut unreadable = Vec::new();
-    let inv = dir.join("inv");
-    let mut paths: Vec<PathBuf> = fs::read_dir(&inv)
-        .with_context(|| format!("cannot read {}", inv.display()))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| is_record(p))
-        .collect();
-    paths.sort();
-    for path in paths {
-        match Invocation::read(&path) {
-            Ok(record) => records.push(record),
-            Err(_) => unreadable.push(path),
-        }
-    }
+    let (records, unreadable) = crate::records::read(dir)?;
     Ok((session, records, unreadable))
 }
 
@@ -511,11 +492,6 @@ fn sweep(records: &[Invocation]) -> Sweep {
         max_parallelism,
         max_concurrent_rss,
     }
-}
-
-fn is_record(path: &Path) -> bool {
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    name.ends_with(".json")
 }
 
 /// The most recent session in `<dir>/.gnumonic`.

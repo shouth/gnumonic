@@ -32,7 +32,7 @@ pub struct Invocation {
     pub diagnostics: Diagnostics,
 }
 
-#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct GccInfo {
     pub version: String,
     pub datestamp: Option<String>,
@@ -52,7 +52,7 @@ pub struct ProcessInfo {
     pub argv: Vec<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct UnitInfo {
     pub main_input: Option<String>,
     pub dump_base: Option<String>,
@@ -61,7 +61,7 @@ pub struct UnitInfo {
 }
 
 /// Times from CLOCK_MONOTONIC, comparable across processes on one machine.
-#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct TimeInfo {
     /// When the plugin was initialised (shortly after the process started).
     pub start_ns: u64,
@@ -77,7 +77,7 @@ impl TimeInfo {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct MemoryInfo {
     /// Peak resident set size of the compiler process (getrusage ru_maxrss).
     pub peak_rss_bytes: u64,
@@ -85,7 +85,7 @@ pub struct MemoryInfo {
 
 /// Garbage collections of GCC's GC heap. Their time is excluded from pass
 /// and function times.
-#[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct GcStats {
     pub count: u64,
     pub wall_ns: u64,
@@ -95,7 +95,7 @@ pub struct GcStats {
 
 /// Timestamps (CLOCK_MONOTONIC) of compilation milestones, absent when not
 /// reached (e.g. no optimization passes run with -fsyntax-only).
-#[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct PhaseMarks {
     /// PLUGIN_START_UNIT: set-up done, parsing begins.
     pub start_unit: Option<u64>,
@@ -186,7 +186,7 @@ impl Phase {
 
 /// GCC's timevar report as emitted by the plugin: GCC's own JSON (GCC 14+) or
 /// the text of -ftime-report (earlier versions).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "format", content = "data")]
 pub enum RawTimevars {
     #[serde(rename = "gcc-json")]
@@ -383,7 +383,7 @@ pub type IncludeDirective = (i64, String, String, u8, i64, i64);
 
 /// The plugin's own time. It is in no pass's, function body's or include's
 /// time, but in the phases'. Only what it does itself, not its side effects.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Own {
     /// By phase (as Phase::ALL).
     pub phases: [u64; 8],
@@ -397,12 +397,12 @@ pub struct IncludedFile {
     pub bytes: Option<u64>,
 }
 
-#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Status {
     pub errors: bool,
 }
 
-#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Diagnostics {
     pub markers_without_pass: u64,
     pub stale_pass_frames: u64,
@@ -455,13 +455,17 @@ impl Invocation {
     }
 
     pub fn from_slice(data: &[u8]) -> Result<Self> {
-        let value: serde_json::Value = serde_json::from_slice(data)?;
-        match value.get("schema").and_then(|s| s.as_str()) {
+        #[derive(Deserialize)]
+        struct Schema {
+            schema: Option<String>,
+        }
+        let schema: Schema = serde_json::from_slice(data)?;
+        match schema.schema.as_deref() {
             Some(SCHEMA) => {}
             Some(other) => bail!("unsupported schema {other:?} (expected {SCHEMA:?})"),
             None => bail!("not a gnumonic invocation record"),
         }
-        let record: Invocation = serde_json::from_value(value)?;
+        let record: Invocation = serde_json::from_slice(data)?;
         let f = &record.functions;
         let parallel = f.passes.len() == f.list.len() && f.bodies.len() == f.list.len();
         let named = record
@@ -644,7 +648,7 @@ fn parse_size_amount(token: &str) -> Option<u64> {
 
 /// A record of a unit that did nothing, with `fields` instead of its own.
 #[cfg(test)]
-pub(crate) fn test_record(fields: serde_json::Value) -> Invocation {
+pub(crate) fn test_value(fields: serde_json::Value) -> serde_json::Value {
     let mut value = serde_json::json!({
         "schema": SCHEMA,
         "gcc": {"version": "16.2.0", "frontend": "cc1plus"},
@@ -667,7 +671,12 @@ pub(crate) fn test_record(fields: serde_json::Value) -> Invocation {
     for (name, field) in fields.as_object().unwrap() {
         value[name] = field.clone();
     }
-    Invocation::from_slice(&serde_json::to_vec(&value).unwrap()).unwrap()
+    value
+}
+
+#[cfg(test)]
+pub(crate) fn test_record(fields: serde_json::Value) -> Invocation {
+    Invocation::from_slice(&serde_json::to_vec(&test_value(fields)).unwrap()).unwrap()
 }
 
 #[cfg(test)]

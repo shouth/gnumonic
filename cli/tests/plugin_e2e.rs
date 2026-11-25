@@ -195,23 +195,7 @@ impl Fixture {
             records.push(Invocation::read(&path).unwrap());
             fs::remove_file(&path).unwrap();
         }
-        self.check_packing(&records);
         records
-    }
-
-    /// What is read from a session's store is what the plugin wrote.
-    fn check_packing(&self, records: &[Invocation]) {
-        let dir = tempfile::tempdir().unwrap();
-        gnumonic::store::write(dir.path(), records, &[]).unwrap();
-        let (packed, _) = gnumonic::store::read(dir.path()).unwrap();
-        assert_eq!(packed.len(), records.len());
-        for (written, read) in records.iter().zip(packed) {
-            assert!(
-                format!("{written:?}") == format!("{read:?}"),
-                "GCC {}: packing changes a record",
-                self.version
-            );
-        }
     }
 
     fn major(&self) -> u32 {
