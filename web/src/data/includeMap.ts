@@ -5,7 +5,7 @@
 // the project enters them. Which files lead where is told unit by unit, as
 // recorded: two includes that exist in different units make no path.
 
-import type { Model } from "./model";
+import { at, type Model } from "./model";
 import type { Sid } from "./types";
 
 export type MapKind = "source" | "project" | "external";
@@ -39,15 +39,13 @@ export interface IncludeMap {
   byUnit: Map<number, MapEdge[]>;
 }
 
-/** Edges and nodes a selection is about, and in how many units each. */
+/** Edges and nodes a selection is about. */
 export interface Highlight {
-  nodes: Map<Sid, Set<number>>;
-  edges: Map<number, Set<number>>;
-  /** Units the selection is in. */
-  units: Set<number>;
-  /** For an include: edges on other paths to the file, in those units; and the units with such. */
-  other?: Map<number, Set<number>>;
-  otherUnits?: Set<number>;
+  nodes: Set<Sid>;
+  edges: Set<number>;
+  /** For an include: edges on other paths to the file, in its units; and the units with such. */
+  other?: Set<number>;
+  otherUnits?: number;
 }
 
 export function buildIncludeMap(m: Model): IncludeMap | null {
@@ -119,77 +117,132 @@ export function buildIncludeMap(m: Model): IncludeMap | null {
   return { nodes, edges, columns: deepest + 2, byUnit };
 }
 
-const add = <K>(map: Map<K, Set<number>>, k: K, u: number) => {
-  const s = map.get(k);
-  if (s) s.add(u);
-  else map.set(k, new Set([u]));
+/** A set of units: which lead where is told for all of them at once. */
+type Bits = Uint32Array;
+
+const bitsOf = (units: Iterable<number>, size: number): Bits => {
+  const bits = new Uint32Array(Math.ceil(size / 32));
+  for (const u of units) bits[u >> 5] |= 1 << (u & 31);
+  return bits;
+};
+const unitsIn = (bits: Bits): Set<number> => {
+  const units = new Set<number>();
+  bits.forEach((word, i) => {
+    for (let b = 0; b < 32; b++) if (word & (1 << b)) units.add(i * 32 + b);
+  });
+  return units;
 };
 
-/** Edges reached from a file along the edges of a unit, in their direction or against it. */
-function follow(edges: MapEdge[], start: MapNode, backwards: boolean, without?: MapEdge): Set<MapEdge> {
-  const out = new Set<MapEdge>();
-  const seen = new Set<MapNode>([start]);
-  const todo = [start];
-  while (todo.length) {
-    const n = todo.pop()!;
-    for (const e of edges) {
-      if (e === without || (backwards ? e.to : e.from) !== n) continue;
-      out.add(e);
-      const t = backwards ? e.from : e.to;
-      if (!seen.has(t)) {
-        seen.add(t);
-        todo.push(t);
-      }
-    }
-  }
-  return out;
+/** What is looked up to follow includes. */
+interface Index {
+  units: number;
+  from: Map<MapNode, MapEdge[]>;
+  to: Map<MapNode, MapEdge[]>;
+  /** By edge. */
+  bits: Map<MapEdge, Bits>;
 }
 
-/** Everything that leads to a file, and what it leads to, in each unit. */
-export function highlightNode(map: IncludeMap, n: MapNode): Highlight {
-  const h: Highlight = { nodes: new Map(), edges: new Map(), units: new Set() };
-  for (const [u, edges] of map.byUnit) {
-    if (!n.units.has(u)) continue;
-    h.units.add(u);
-    add(h.nodes, n.file, u);
-    for (const e of [...follow(edges, n, true), ...follow(edges, n, false)]) {
-      add(h.edges, e.id, u);
-      add(h.nodes, e.from.file, u);
-      add(h.nodes, e.to.file, u);
+const indices = new WeakMap<IncludeMap, Index>();
+
+function indexOf(map: IncludeMap): Index {
+  let index = indices.get(map);
+  if (!index) {
+    const units = Math.max(0, ...map.byUnit.keys()) + 1;
+    indices.set(map, (index = { units, from: new Map(), to: new Map(), bits: new Map() }));
+    for (const e of map.edges) {
+      at(index.from, e.from, () => []).push(e);
+      at(index.to, e.to, () => []).push(e);
+      index.bits.set(e, bitsOf(e.units, units));
     }
+  }
+  return index;
+}
+
+/**
+ * The edges reached from a file in some units, along the edges each unit has
+ * or against them, with the units they are reached in.
+ */
+function follow(map: IncludeMap, start: MapNode, units: Bits, backwards: boolean, without?: MapEdge): Map<MapEdge, Bits> {
+  const index = indexOf(map);
+  const next = backwards ? index.to : index.from;
+  const reached = new Map<MapNode, Bits>([[start, units.slice()]]);
+  const edges = new Map<MapEdge, Bits>();
+  const todo = new Set([start]);
+  for (const n of todo) {
+    // It can come up again, in further units.
+    todo.delete(n);
+    const here = reached.get(n)!;
+    for (const e of next.get(n) ?? []) {
+      if (e === without) continue;
+      const has = index.bits.get(e)!;
+      const t = backwards ? e.from : e.to;
+      const there = at(reached, t, () => new Uint32Array(has.length));
+      const on = at(edges, e, () => new Uint32Array(has.length));
+      let more = false;
+      for (let i = 0; i < has.length; i++) {
+        const bits = here[i] & has[i];
+        on[i] |= bits;
+        more ||= (bits & ~there[i]) !== 0;
+        there[i] |= bits;
+      }
+      if (more) todo.add(t);
+    }
+  }
+  for (const [e, bits] of edges) if (bits.every((word) => word === 0)) edges.delete(e);
+  return edges;
+}
+
+/** The edges that lead to a file, and those it leads to. */
+function throughNode(map: IncludeMap, n: MapNode): Map<MapEdge, Bits> {
+  const units = bitsOf(n.units, indexOf(map).units);
+  const edges = follow(map, n, units, true);
+  for (const [e, bits] of follow(map, n, units, false)) {
+    const before = edges.get(e);
+    edges.set(e, before ? before.map((word, i) => word | bits[i]) : bits);
+  }
+  return edges;
+}
+
+function highlight(nodes: MapNode[], edges: Iterable<MapEdge>): Highlight {
+  const h: Highlight = { nodes: new Set(nodes.map((n) => n.file)), edges: new Set() };
+  for (const e of edges) {
+    h.edges.add(e.id);
+    h.nodes.add(e.from.file).add(e.to.file);
   }
   return h;
 }
 
+/** Everything that leads to a file, and what it leads to, in each unit. */
+export function highlightNode(map: IncludeMap, n: MapNode): Highlight {
+  return highlight([n], throughNode(map, n).keys());
+}
+
 /** The paths through an include, and the others to the file it names, in the units it is in. */
 export function highlightEdge(map: IncludeMap, edge: MapEdge): Highlight {
-  const h: Highlight = { nodes: new Map(), edges: new Map(), units: new Set(), other: new Map(), otherUnits: new Set() };
-  for (const u of edge.units) {
-    const edges = map.byUnit.get(u) ?? [];
-    h.units.add(u);
-    add(h.edges, edge.id, u);
-    for (const n of [edge.from, edge.to]) add(h.nodes, n.file, u);
-    for (const e of [...follow(edges, edge.from, true, edge), ...follow(edges, edge.to, false)]) {
-      add(h.edges, e.id, u);
-      add(h.nodes, e.from.file, u);
-      add(h.nodes, e.to.file, u);
-    }
-    // Includes that lead to the file without this one, from the source.
-    const around = follow(edges, edge.to, true, edge);
-    for (const e of around) {
-      if (e.from.kind === "source") h.otherUnits!.add(u);
-      if (!h.edges.get(e.id)?.has(u)) {
-        add(h.other!, e.id, u);
-        add(h.nodes, e.from.file, u);
-      }
+  const units = bitsOf(edge.units, indexOf(map).units);
+  const through = new Map<MapEdge, Bits[]>([[edge, [units]]]);
+  for (const part of [follow(map, edge.from, units, true, edge), follow(map, edge.to, units, false)]) {
+    for (const [e, bits] of part) at(through, e, () => []).push(bits);
+  }
+  const h = highlight([edge.from, edge.to], through.keys());
+  h.other = new Set();
+  // Includes that lead to the file without this one, from the source.
+  const otherUnits = new Uint32Array(units.length);
+  for (const [e, bits] of follow(map, edge.to, units, true, edge)) {
+    if (e.from.kind === "source") bits.forEach((word, i) => (otherUnits[i] |= word));
+    const on = through.get(e) ?? [];
+    if (bits.some((word, i) => on.reduce((left, b) => left & ~b[i], word) !== 0)) {
+      h.other.add(e.id);
+      h.nodes.add(e.from.file);
     }
   }
+  h.otherUnits = unitsIn(otherUnits).size;
   return h;
 }
 
 /** A part of a graph: edges with the units they are in there, and the nodes at their ends. Columns that get empty are left out. */
 function part(nodes: Iterable<MapNode>, edges: { edge: MapEdge; units: Set<number> }[], time: (n: MapNode) => { total: number; own: number }): IncludeMap {
-  const list = [...nodes];
+  const list = [...new Set(nodes)];
   const used = [...new Set(list.map((n) => n.column))].sort((a, b) => a - b);
   const copy = new Map<MapNode, MapNode>(
     list.map((n) => {
@@ -216,10 +269,13 @@ function part(nodes: Iterable<MapNode>, edges: { edge: MapEdge; units: Set<numbe
 export function mapAround(map: IncludeMap, file: Sid): IncludeMap | null {
   const n = map.nodes.get(file);
   if (!n) return null;
-  const h = highlightNode(map, n);
+  const edges = throughNode(map, n);
   return part(
-    [...map.nodes.values()].filter((x) => h.nodes.has(x.file)),
-    map.edges.filter((e) => h.edges.has(e.id)).map((edge) => ({ edge, units: h.edges.get(edge.id)! })),
+    [n, ...[...edges.keys()].flatMap((e) => [e.from, e.to])],
+    map.edges.flatMap((edge) => {
+      const bits = edges.get(edge);
+      return bits ? [{ edge, units: unitsIn(bits) }] : [];
+    }),
     (x) => ({ total: x.value, own: x.own }),
   );
 }

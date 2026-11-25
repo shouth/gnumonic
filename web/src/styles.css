@@ -22,6 +22,7 @@
   --fl-p0: #b7a6e3; --fl-p1: #c9bcea; --fl-p2: #a693dc;
   --fl-omit: #dfe2e6;
   --fl-gc: #d4d8dd;
+  --im-source: #7b848e; --im-project: #2b65c9; --im-external: #b8437a;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   color-scheme: light;
@@ -49,6 +50,7 @@
     --fl-p0: #6c5ba6; --fl-p1: #5e4f94; --fl-p2: #7a68b6;
     --fl-omit: #2c3238;
     --fl-gc: #353c44;
+    --im-source: #8b939c; --im-project: #6aa2f5; --im-external: #e07aa6;
     color-scheme: dark;
   }
 }
@@ -217,35 +219,33 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 
 /* Include map */
 .im-box { position: relative; }
-.im-box svg { display: block; }
+.im-box svg { display: block; position: relative; }
 .im-head { font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; fill: var(--muted); }
-.im-edge { fill: none; stroke: var(--muted); stroke-width: 1.2; opacity: 0.2; pointer-events: none; transition: opacity 0.12s; }
-.im-edge.skipped { stroke-dasharray: 3 3; }
-.im-edge.on { stroke: var(--accent); opacity: 0.7; }
-.im-edge.sel { opacity: 1; stroke-width: 2.2; }
-.im-edge.other { stroke: var(--ph-opt); opacity: 0.9; }
-.im-edge.dim { opacity: 0.04; }
-.im-pick { fill: none; stroke: transparent; stroke-width: 9; cursor: pointer; }
+.im-box canvas { position: absolute; top: 0; left: 0; pointer-events: none; transition: opacity 0.12s; }
+.im-box canvas.dim { opacity: 0.2; }
+.im-box .on-line { cursor: pointer; }
 .im-node { cursor: pointer; transition: opacity 0.12s; }
-.im-node .bg { fill: var(--bg-2); }
-.im-node.source .fill { fill: var(--ph-other); }
-.im-hatch { --fill: var(--fl-h0); }
-.im-hatch.external { --fill: var(--fl-p1); }
-.im-hatch rect { fill: color-mix(in srgb, var(--fill) 35%, transparent); }
-.im-hatch line { stroke: color-mix(in srgb, var(--fill) 75%, transparent); stroke-width: 4; }
-.im-node text { font-family: var(--mono); font-size: 11px; fill: var(--fl-text); pointer-events: none; }
-.im-node.dim { opacity: 0.22; }
-.im-node:hover .bg { stroke: var(--muted); }
-.im-node.focus .bg { stroke: var(--accent); stroke-width: 1.5; }
-.im-node.sel .bg { stroke: var(--accent); stroke-width: 2; }
+.im-node .ground { fill: var(--bg); }
+.im-node, .im-swatch { --kind: var(--im-project); }
+.im-node.source, .im-swatch.source { --kind: var(--im-source); }
+.im-node.external, .im-swatch.external { --kind: var(--im-external); }
+.im-node .box { fill: var(--bg-2); stroke: color-mix(in oklab, var(--kind) 55%, var(--bg)); }
+.im-node .fill { fill: color-mix(in oklab, var(--kind) var(--strength), var(--bg)); pointer-events: none; }
+.im-node .over { pointer-events: none; }
+.im-hatch line { stroke: var(--bg); stroke-width: 3; opacity: 0.3; }
+/* The lines of a selection are seen through what is not in it. */
+.im-node.dim .ground, .im-node.dim .fill, .im-node.dim .over { fill: none; }
+.im-node.dim .box { fill: none; stroke: var(--line); pointer-events: all; }
+.im-node:hover .box { stroke: var(--fg); }
+.im-node.focus .box { stroke: var(--accent); stroke-width: 2; }
+.im-node.sel .box { stroke: var(--fg); stroke-width: 2.5; }
+/* As wide as the window. */
+.include-map.wide { width: calc(100vw - 64px); margin-left: calc(50% - 50vw + 32px); }
 .im-more { font-size: 11px; fill: var(--accent); cursor: pointer; }
 .im-more:hover, .im-more.open { text-decoration: underline; }
 .im-more.dim { fill: var(--muted); }
 .im-detail { margin: 10px 0 0; font-size: 13px; }
-.include-map.part .im-edge { opacity: 0.4; }
-.include-map.part .im-edge.on { opacity: 0.8; }
-.include-map.part .im-edge.other { opacity: 0.9; }
-.include-map.part .im-edge.dim { opacity: 0.06; }
+.include-map.part canvas.dim { opacity: 0.15; }
 .im-bar { position: sticky; top: 48px; z-index: 2; box-sizing: border-box; min-height: 66px; margin: 4px 0 14px; padding: 9px 14px; display: flex; flex-direction: column; justify-content: center; gap: 5px; background: var(--bg-2); border-radius: 4px; font-size: 13px; }
 .im-line { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .im-kind { flex: none; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
@@ -263,9 +263,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .im-fact.other b { color: var(--ph-opt); }
 .im-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; color: var(--muted); font-size: 12px; }
 .im-legend > span { display: inline-flex; align-items: center; gap: 6px; }
-.im-swatch { --fill: var(--fl-h0); width: 18px; height: 10px; border-radius: 1px; background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--fill) 35%, transparent), color-mix(in srgb, var(--fill) 35%, transparent) 3px, color-mix(in srgb, var(--fill) 75%, transparent) 3px, color-mix(in srgb, var(--fill) 75%, transparent) 5px); }
-.im-swatch.source { background: var(--ph-other); }
-.im-swatch.external { --fill: var(--fl-p1); }
+.im-swatch { width: 18px; height: 10px; border-radius: 2px; background: var(--kind); }
 /* Solid or dotted is whether it read the file; the color is what a selection makes of a line. */
 .im-sample { width: 20px; border-top: 2px solid var(--muted); }
 .im-sample.skipped { border-top-style: dashed; }

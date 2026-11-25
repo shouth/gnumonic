@@ -61,3 +61,15 @@ export function WithDetails({ m, units, children }: { m: Model; units: number[];
   if (ready) return children();
   return error ? <div className="splash err">Cannot read the report data: {error}</div> : <div className="splash loading muted">Loading…</div>;
 }
+
+/** Whether the page is dark, as it changes: for what is drawn with its colors. */
+export function useScheme(): boolean {
+  const [dark, setDark] = useState(() => typeof matchMedia === "function" && matchMedia("(prefers-color-scheme: dark)").matches);
+  useEffect(() => {
+    const query = matchMedia("(prefers-color-scheme: dark)");
+    const on = () => setDark(query.matches);
+    query.addEventListener("change", on);
+    return () => query.removeEventListener("change", on);
+  }, []);
+  return dark;
+}
