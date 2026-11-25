@@ -76,7 +76,15 @@ fn build_section(out: &mut String, summary: &Summary) {
         plural(b.cpus),
     );
     if b.compiler_runs == 0 {
-        let _ = writeln!(out, "  no compiler runs were recorded");
+        let _ = writeln!(
+            out,
+            "  no compiler runs{}",
+            if summary.left_out.runs > 0 {
+                " but configure checks"
+            } else {
+                " were recorded"
+            }
+        );
         return;
     }
 
@@ -357,7 +365,17 @@ fn headers_section(out: &mut String, summary: &Summary, top: usize) {
 }
 
 fn notes(out: &mut String, summary: &Summary) {
-    if summary.build.compiler_runs == 0 {
+    let checks = summary.left_out;
+    if checks.runs > 0 {
+        let _ = writeln!(
+            out,
+            "\nConfigure checks: {} run{}, {} (not included; --configure-checks includes them)",
+            checks.runs,
+            plural(checks.runs),
+            duration(checks.wall_ns)
+        );
+    }
+    if summary.build.compiler_runs == 0 && checks.runs == 0 {
         let _ = writeln!(
             out,
             "\nNo compiler runs were recorded: the build may have had nothing to compile, may use \

@@ -338,7 +338,7 @@ fn check_capture(cxx: &Path) {
     let compressed = |p: &PathBuf| p.to_string_lossy().ends_with(".json.gz");
     assert!(files.iter().all(compressed), "{files:?}");
     let (info, loaded, unreadable) = gnumonic::summary::load(&dir.join("session")).unwrap();
-    let summary = gnumonic::summary::summarize(&info, &loaded, unreadable);
+    let summary = gnumonic::summary::summarize(&info, &loaded, Default::default(), unreadable);
     assert_eq!(summary.build.compiler_runs, 3);
     // Shares are rounded per unit.
     let share: u64 = summary.units.iter().map(|u| u.attributed_ns).sum();
@@ -563,6 +563,77 @@ fn check_recorded_options(cxx: &Path) {
     }
 }
 
+/// What CMake compiles to find out about the compiler is told from the project.
+fn check_cmake(cxx: &Path) {
+    let Some(cmake) = resolve(Path::new("cmake")) else {
+        eprintln!("skipping CMake check: cmake not installed");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(
+        dir.join("CMakeLists.txt"),
+        "cmake_minimum_required(VERSION 3.16)\n\
+         project(p CXX)\n\
+         include(CheckCXXSourceCompiles)\n\
+         check_cxx_source_compiles(\"int main() { return 0; }\" WORKS)\n\
+         try_compile(PROBED ${CMAKE_BINARY_DIR}/probe ${CMAKE_SOURCE_DIR}/src/a.cc)\n\
+         include(CheckIPOSupported)\n\
+         check_ipo_supported(RESULT IPO OUTPUT LOG LANGUAGES CXX)\n\
+         add_library(a STATIC src/a.cc)\n\
+         target_precompile_headers(a PRIVATE <vector>)\n",
+    )
+    .unwrap();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(dir.join("src/a.cc"), "int main() { return 0; }\n").unwrap();
+    fs::create_dir(dir.join("build")).unwrap();
+    let script = format!(
+        "'{0}' -G 'Unix Makefiles' .. && '{0}' --build .",
+        cmake.display()
+    );
+    let out = run(gnumonic(&dir.join("cache"))
+        .current_dir(dir.join("build"))
+        .env("CXX", cxx)
+        .args(["--out", "../session", "--compiler"])
+        .arg(cxx)
+        .args(["sh", "-c", &script]));
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let mut recs = records(&dir.join("session"));
+    let left_out = gnumonic::checks::leave_out(&mut recs);
+    // The precompiled header is made in CMakeFiles, but for the project.
+    let inputs: Vec<_> = recs
+        .iter()
+        .filter_map(|r| r.unit.main_input.as_deref())
+        .collect();
+    assert_eq!(inputs.len(), 2, "{inputs:?}");
+    for name in ["cmake_pch.hxx.cxx", "a.cc"] {
+        assert!(inputs.iter().any(|i| i.ends_with(name)), "{inputs:?}");
+    }
+    // The compiler's identity and ABI, the check, the probe, and those of IPO.
+    assert!(left_out.runs >= 6, "{left_out:?}");
+    let report = |args: &[&str]| {
+        let out = run(gnumonic(&dir.join("cache"))
+            .current_dir(dir)
+            .args(["report", "--brief"])
+            .args(args)
+            .arg("session"));
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let text = report(&[]);
+    assert!(text.contains(": 2 compiler runs on"), "{text}");
+    assert!(text.contains("Configure checks: "), "{text}");
+    let text = report(&["--configure-checks"]);
+    let all = format!(": {} compiler runs", left_out.runs + 2);
+    assert!(text.contains(&all), "{text}");
+    assert!(!text.contains("Configure checks: "), "{text}");
+}
+
 /// Through ccache: a cache miss is measured, a hit is not compiled (so not
 /// recorded), and the report says that ccache is in use.
 fn check_ccache(cxx: &Path) {
@@ -695,6 +766,7 @@ fn captures_compiler_runs() {
         check_recorded_options(&cxx);
         check_asan_program(&cxx);
         check_ccache(&cxx);
+        check_cmake(&cxx);
         check_one_place(&cxx);
         tested += 1;
     }

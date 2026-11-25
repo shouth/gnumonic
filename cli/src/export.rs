@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use crate::invocation::{Body, Invocation, Phase};
-use crate::summary;
+use crate::{checks, summary};
 
 pub struct Args {
     pub session: Option<PathBuf>,
@@ -77,6 +77,7 @@ fn units(out: &Path, records: &[Invocation]) -> Result<()> {
         "gc_count",
         "gc_ns",
         "errors",
+        "configure_check",
     ];
     let phase_columns: Vec<String> = Phase::ALL
         .iter()
@@ -104,6 +105,7 @@ fn units(out: &Path, records: &[Invocation]) -> Result<()> {
             r.gc.count.to_string(),
             r.gc.wall_ns.to_string(),
             r.status.errors.to_string(),
+            checks::is_check(r).to_string(),
         ];
         row.extend(r.phases().into_iter().map(|(_, ns)| ns.to_string()));
         row.push(r.process.argv.join(" "));

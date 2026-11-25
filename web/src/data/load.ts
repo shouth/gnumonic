@@ -2,7 +2,7 @@
 
 import type { FunctionPart, Main, UnitDetails, View } from "./types";
 
-const SCHEMA = "gnumonic.view/4";
+const SCHEMA = "gnumonic.view/5";
 
 /** Reads a part of the view data (gzip, base64) from the page. */
 async function part<T>(name: string): Promise<T> {

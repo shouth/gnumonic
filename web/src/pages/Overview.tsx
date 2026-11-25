@@ -76,8 +76,13 @@ export function Overview({ m }: { m: Model }) {
 
       <Timevars m={m} unit={null} />
 
-      {(b.ccache || b.unread_timevars > 0 || b.unmeasured.length > 0) && (
+      {(b.left_out.runs > 0 || b.ccache || b.unread_timevars > 0 || b.unmeasured.length > 0) && (
         <div className="notes">
+          {b.left_out.runs > 0 && (
+            <p className="note">
+              Configure checks: {plural(b.left_out.runs, "run")}, {dur(b.left_out.wall_ns)} (not included; gnumonic report --html --configure-checks includes them).
+            </p>
+          )}
           {b.ccache && <p className="note">ccache is in use: units served from its cache were not compiled and are not included.</p>}
           {b.unread_timevars > 0 && <p className="note">GCC's timers of {plural(b.unread_timevars, "unit")} could not be read: an unknown format.</p>}
           {b.unmeasured.map((u, i) => (

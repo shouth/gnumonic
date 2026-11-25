@@ -23,10 +23,13 @@ sessions, and the plugins and the preload library in `cache`. Set
 their share of the build's wall time, accounting for parallel compiles), compile
 time by phase, GCC's timevars where available, optimization passes, functions
 and templates (with what those that several units process take) and included
-headers. `--brief` shows an overview.
+headers. `--brief` shows an overview. What CMake compiles to find out about the
+compiler and the system is counted but not included (`--configure-checks`
+includes it).
 `gnumonic export --out DIR` writes the data as CSV tables (units, functions,
 the time of each pass on each function, includes and every #include directive,
-passes, garbage collections, gnumonic's own time, timevars) for DuckDB, pandas or SQLite.
+passes, garbage collections, gnumonic's own time, timevars) for DuckDB, pandas or SQLite,
+with `configure_check` for such units.
 
 `gnumonic report --html [FILE]` writes a single self-contained HTML file
 (default: `report.html` in the session directory) to explore the same data:

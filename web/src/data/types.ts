@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The embedded view data (gnumonic.view/4), as built by cli/src/view.rs.
+// The embedded view data (gnumonic.view/5), as built by cli/src/view.rs.
 // Columns are parallel arrays; strings are indices into `strings` (-1: none).
 
 export type Sid = number;
@@ -85,6 +85,8 @@ export interface Build {
   ccache: boolean;
   /** Units with timevars that gnumonic does not understand. */
   unread_timevars: number;
+  /** Configure checks that are not in here. */
+  left_out: { runs: number; wall_ns: number };
   unmeasured: { version: string; target: string; reason: string }[];
   wall_ns: number;
   cpus: number;

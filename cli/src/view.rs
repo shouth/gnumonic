@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use serde::Serialize;
 
 use crate::body_tree::{self, Bodies, BodyLimits, BodyTrees};
+use crate::checks::LeftOut;
 use crate::functions::Functions;
 use crate::headers::HeaderTotal;
 use crate::include_graph::{ProjectGraph, ProjectGraphColumns};
@@ -28,7 +29,7 @@ use crate::records::in_parallel;
 use crate::strings::{Sid, Strings};
 use crate::summary::{SessionExit, SessionInfo, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/4";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/5";
 
 /// The parts of the view.
 pub struct View<'a> {
@@ -142,6 +143,8 @@ struct BuildView<'a> {
     ccache: bool,
     /// Units with timevars that gnumonic does not understand.
     unread_timevars: usize,
+    /// Configure checks that are not in here.
+    left_out: LeftOut,
     unmeasured: &'a [UnmeasuredCompiler],
     wall_ns: u64,
     cpus: usize,
@@ -324,6 +327,7 @@ pub fn build<'a>(
             project_root: summary.project_root.display().to_string(),
             ccache: summary.ccache,
             unread_timevars: summary.unread_timevars,
+            left_out: summary.left_out,
             unmeasured: &summary.unmeasured_compilers,
             wall_ns: b.wall_ns,
             cpus: b.cpus,

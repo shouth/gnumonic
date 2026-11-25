@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
+use crate::checks::{self, LeftOut};
 use crate::functions::{self, Functions};
 use crate::headers::{self, HeaderTotal};
 use crate::invocation::{Invocation, Phase, Timevar};
@@ -72,6 +73,8 @@ pub struct Summary {
     /// ccache appears to be in use: units served from its cache were not
     /// compiled and are missing.
     pub ccache: bool,
+    /// Configure checks that are not in here.
+    pub left_out: LeftOut,
     /// Records that could not be read (e.g. truncated by a crash).
     pub unreadable_records: Vec<PathBuf>,
 }
@@ -156,6 +159,7 @@ pub fn load(dir: &Path) -> Result<(SessionInfo, Vec<Invocation>, Vec<PathBuf>)> 
 pub fn summarize(
     session: &SessionInfo,
     records: &[Invocation],
+    left_out: LeftOut,
     unreadable: Vec<PathBuf>,
 ) -> Summary {
     let project_root = project_root(records, Path::new(&session.cwd));
@@ -263,6 +267,7 @@ pub fn summarize(
         project_root,
         unmeasured_compilers: session.unmeasured_compilers.clone(),
         ccache: session.ccache,
+        left_out,
         unreadable_records: unreadable,
     }
 }
@@ -399,13 +404,14 @@ pub fn compile_options(r: &Invocation, root: &Path) -> Vec<String> {
     out
 }
 
-/// The deepest directory that contains every unit's main input, so that a
+/// The deepest directory that contains every unit's main input (but those of
+/// configure checks, which can be the build system's), so that a
 /// build directory outside the source tree (`../src/...`) still gives short
 /// names. Falls back to the build's directory when the sources share no
 /// meaningful prefix.
 fn project_root(records: &[Invocation], build_cwd: &Path) -> PathBuf {
     let mut root: Option<PathBuf> = None;
-    for r in records {
+    for r in records.iter().filter(|r| !checks::is_check(r)) {
         let Some(input) = r.unit.main_input.as_deref().filter(|s| !s.is_empty()) else {
             continue;
         };
@@ -565,6 +571,19 @@ mod tests {
         assert_eq!(
             project_root(&[a, c], Path::new("/work/build")),
             PathBuf::from("/work/build")
+        );
+    }
+
+    #[test]
+    fn configure_checks_do_not_tell_the_project_root() {
+        let mut a = record(0, 1, 0);
+        a.unit.main_input = Some("/work/proj/src/a.cc".into());
+        let mut check = record(0, 1, 0);
+        check.process.cwd = "/work/proj/b/CMakeFiles/CMakeTmp".into();
+        check.unit.main_input = Some("/usr/share/cmake/Modules/CMakeCXXCompilerABI.cpp".into());
+        assert_eq!(
+            project_root(&[check, a], Path::new("/work/build")),
+            PathBuf::from("/work/proj/src")
         );
     }
 

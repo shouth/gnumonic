@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use gnumonic::checks::{self, LeftOut};
 use gnumonic::run::{RunArgs, TimevarsMode};
 use gnumonic::{doctor, report, run, setup, summary};
 
@@ -82,6 +83,10 @@ enum Cmd {
         /// Print only the overview: the build as a whole and what is slowest.
         #[arg(long)]
         brief: bool,
+        /// Include what the build system compiled to find out about the
+        /// compiler and the system (CMake's try_compile, say).
+        #[arg(long)]
+        configure_checks: bool,
         /// Write an HTML report (default path: <session>/report.html).
         #[arg(long, value_name = "FILE", num_args = 0..=1, conflicts_with = "brief")]
         html: Option<Option<PathBuf>>,
@@ -116,9 +121,10 @@ fn main() -> ExitCode {
             session,
             top,
             brief,
+            configure_checks,
             html,
             limit,
-        }) => report_command(session, top, brief, html, &limit),
+        }) => report_command(session, top, brief, configure_checks, html, &limit),
         None if cli.build.is_empty() => {
             use clap::CommandFactory;
             Cli::command().print_help().ok();
@@ -146,6 +152,7 @@ fn report_command(
     session: Option<PathBuf>,
     top: usize,
     brief: bool,
+    configure_checks: bool,
     html: Option<Option<PathBuf>>,
     limit: &[String],
 ) -> anyhow::Result<()> {
@@ -154,8 +161,12 @@ fn report_command(
         Some(dir) => dir,
         None => summary::latest_session(&std::env::current_dir()?)?,
     };
-    let (info, records, unreadable) = summary::load(&dir)?;
-    let summary = summary::summarize(&info, &records, unreadable);
+    let (info, mut records, unreadable) = summary::load(&dir)?;
+    let left_out = match configure_checks {
+        true => LeftOut::default(),
+        false => checks::leave_out(&mut records),
+    };
+    let summary = summary::summarize(&info, &records, left_out, unreadable);
     if let Some(path) = html {
         let path = path.unwrap_or_else(|| dir.join("report.html"));
         let size = gnumonic::html::write(&path, &info, &records, &summary, &limits)?;
