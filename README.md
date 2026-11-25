@@ -46,6 +46,23 @@ The reports show measured data only; they do not judge or advise.
 
 > Status: early development.
 
+## Installation
+
+Download `gnumonic-v<version>-x86_64-unknown-linux-musl.tar.gz` from the
+[releases](https://github.com/shouth/gnumonic/releases) and put the `gnumonic` in
+it on `PATH`. It is one static binary.
+
+It needs Linux with glibc, and GCC 11 or later with its plugin headers:
+
+| | |
+|---|---|
+| Debian, Ubuntu | `gcc-13-plugin-dev` (for GCC 13) |
+| Fedora, RHEL | `gcc-plugin-devel`, or `gcc-toolset-13-gcc-plugin-devel` |
+
+The plugin is built for each GCC, and the preload library for the system, on first
+use in a directory, which takes a few seconds (`gnumonic setup` does it ahead of
+time).
+
 Options:
 
 - `--out DIR`: session directory to create
@@ -55,11 +72,6 @@ Options:
 - `--compiler PATH`: a compiler driver the build uses that is neither on `PATH`
   nor recorded in a `CMakeCache.txt`
 - `--no-report`: do not print the report after the build
-
-Requirements: Linux with glibc, GCC 11 or later with its plugin headers (e.g.
-`gcc-13-plugin-dev` on Debian/Ubuntu). The plugin is built for each GCC on
-first use in a directory, which takes a few seconds (`gnumonic setup` does it
-ahead of time).
 
 ## Limitations
 
@@ -94,29 +106,31 @@ gnumonic injects its plugin through `LD_PRELOAD` into the GCC driver, so:
 ## Development
 
 ```sh
-(cd web && npm ci && npm run build) # build the HTML report's page (Node.js)
-cargo build
+cargo build                       # with the HTML report's page (needs Node.js)
 cargo run -- doctor               # show detected GCC installations
 cargo run -- setup                # build the plugin for every GCC on PATH
 cargo test                        # unit tests + plugin end-to-end tests (g++)
 scripts/build-gcc.sh 14.3.0       # build an isolated GCC into ./toolchains
+scripts/package.sh                # build what a release has (musl target)
 ```
 
-The HTML report's page is in `web/` and built to `web/dist/report.html`, which is
-not in the repository. Building the CLI embeds it if it is there; without it,
-everything but `gnumonic report --html` works. `npm run dev` serves the page with
-the view data in `web/dev-data/view.json` (or the file in `GNUMONIC_VIEW`).
+The HTML report's page is in `web/`; building the CLI builds it and embeds it.
+`npm run dev` there serves it with the view data in `web/dev-data/view.json` (or
+the file in `GNUMONIC_VIEW`).
 
 The end-to-end tests run against the C++ drivers listed in
-`GNUMONIC_TEST_COMPILERS` (':'-separated, default `g++`). With the page built,
-they check the HTML report's numbers against the text report's (with Node.js
-22.18 or later) and render its pages (with the packages in `web/`); set
+`GNUMONIC_TEST_COMPILERS` (':'-separated, default `g++`), and check the HTML
+report's numbers against the text report's (with Node.js 22.18 or later). Set
 `GNUMONIC_TEST_REQUIRE=1` to fail instead of skipping a compiler without plugin
-headers or the page:
+headers, and `GNUMONIC_TEST_BINARY` to test another binary than cargo's:
 
 ```sh
 GNUMONIC_TEST_COMPILERS=/usr/bin/g++-13:$PWD/toolchains/gcc-14.3.0/bin/g++ cargo test
 ```
+
+A tag `v<version>` (as in `Cargo.toml`) makes a draft of a release, with what
+`scripts/package.sh` builds after it was tested on old and new systems
+(`.github/workflows/release.yml`).
 
 ## License
 

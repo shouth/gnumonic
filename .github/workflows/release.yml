@@ -1,0 +1,99 @@
+name: release
+
+# A tag makes a draft of a release, with what was built and tested; it is
+# published by hand.
+on:
+  push:
+    tags: ["v*"]
+  # To try it: everything but the draft.
+  workflow_dispatch:
+
+env:
+  TARGET: x86_64-unknown-linux-musl
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is the version
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "v$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: rustup target add "$TARGET"
+      - run: scripts/package.sh "$TARGET"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: target/package/*.tar.gz*
+          if-no-files-found: error
+
+  # The tests of this repository, with the binary of the release.
+  test:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GCC plugin headers
+        run: sudo apt-get update && sudo apt-get install -y gcc-13-plugin-dev g++-14 gcc-14-plugin-dev ccache
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: package
+      - run: tar -C package --strip-components=1 -xzf package/*.tar.gz
+      - run: cargo test
+        env:
+          GNUMONIC_TEST_BINARY: ${{ github.workspace }}/package/gnumonic
+          GNUMONIC_TEST_COMPILERS: /usr/bin/g++-13:/usr/bin/g++-14
+          GNUMONIC_TEST_REQUIRE: "1"
+
+  # Where it has to run, too: old and new systems, with their own GCC.
+  systems:
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: almalinux:8 # glibc 2.28
+            install: dnf -y install gcc-toolset-13-gcc-c++ gcc-toolset-13-gcc-plugin-devel
+            cxx: /opt/rh/gcc-toolset-13/root/usr/bin/g++
+          - image: almalinux:9 # GCC 11
+            install: dnf -y install gcc-c++ gcc-plugin-devel
+            cxx: g++
+          - image: debian:12 # GCC 12
+            install: apt-get update && apt-get install -y g++ gcc-12-plugin-dev
+            cxx: g++
+          - image: fedora:latest
+            install: dnf -y install gcc-c++ gcc-plugin-devel
+            cxx: g++
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: package
+      - run: tar -C package --strip-components=1 -xzf package/*.tar.gz
+      - run: >-
+          docker run --rm -v "$PWD:/work" -w /work ${{ matrix.image }}
+          sh -c '(${{ matrix.install }}) && scripts/smoke.sh package/gnumonic ${{ matrix.cxx }}'
+
+  draft:
+    needs: [build, test, systems]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: package
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes package/*
+        env:
+          GH_TOKEN: ${{ github.token }}

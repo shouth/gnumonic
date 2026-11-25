@@ -1,0 +1,30 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+#
+# Measures a small build with a gnumonic binary, as in the oldest systems that
+# a release is for, where its tests cannot be built.
+# Usage: scripts/smoke.sh GNUMONIC CXX
+set -eu
+gnumonic=$(realpath "$1")
+cxx=$2
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+cd "$dir"
+
+cat >a.cc <<'CXX'
+#include <string>
+#include <vector>
+int main() { std::vector<std::string> v{"a"}; return static_cast<int>(v.size()) - 1; }
+CXX
+
+"$cxx" -O2 -c a.cc -o plain.o
+"$gnumonic" --out session --compiler "$(command -v "$cxx")" sh -c "$cxx -O2 -c a.cc -o a.o" 2>&1 | tee log
+cmp plain.o a.o
+grep -q '1 compiler run ' log
+if grep 'ld.so' log; then exit 1; fi
+"$gnumonic" report session >report.txt
+grep -q '  main ' report.txt
+"$gnumonic" report --html -- session
+"$gnumonic" export --out csv session
+test -s csv/functions.csv
+echo "ok: $("$gnumonic" --version), $cxx $("$cxx" -dumpfullversion)"
