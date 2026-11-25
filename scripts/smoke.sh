@@ -19,7 +19,8 @@ CXX
 
 "$cxx" -O2 -c a.cc -o plain.o
 "$gnumonic" --out session --compiler "$(command -v "$cxx")" sh -c "$cxx -O2 -c a.cc -o a.o" 2>&1 | tee log
-cmp plain.o a.o
+# Not every system has cmp.
+test "$(sha256sum <plain.o)" = "$(sha256sum <a.o)"
 grep -q '1 compiler run ' log
 if grep 'ld.so' log; then exit 1; fi
 "$gnumonic" report session >report.txt
