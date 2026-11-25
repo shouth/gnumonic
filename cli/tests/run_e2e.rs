@@ -16,9 +16,15 @@ use std::process::{Command, Output};
 use gnumonic::invocation::Invocation;
 
 fn gnumonic(cache: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_gnumonic"));
+    let mut cmd = Command::new(binary());
     cmd.env("GNUMONIC_CACHE_DIR", cache);
     cmd
+}
+
+/// The program under test: the one cargo built, or a release's.
+fn binary() -> PathBuf {
+    env::var_os("GNUMONIC_TEST_BINARY")
+        .map_or_else(|| env!("CARGO_BIN_EXE_gnumonic").into(), PathBuf::from)
 }
 
 fn run(cmd: &mut Command) -> Output {
@@ -81,6 +87,23 @@ fn exit_status_is_transparent() {
     assert!(!tmp.path().join("s3").exists());
 }
 
+/// Without a compiler for the preload library the build runs all the same.
+#[test]
+fn builds_run_without_the_preload_library() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = run(gnumonic(&tmp.path().join("cache"))
+        .current_dir(tmp.path())
+        .env("PATH", tmp.path())
+        .args(["--out", "s", "/bin/sh", "-c", "echo out; exit 3"]));
+    assert_eq!(out.status.code(), Some(3));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "out\n");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("gnumonic: nothing will be measured: no C compiler found"),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn environment_is_preserved() {
     let tmp = tempfile::tempdir().unwrap();
@@ -131,8 +154,7 @@ fn has_plugin_headers(cxx: &Path) -> bool {
         .is_file()
 }
 
-/// HTML report; with node available, its totals are checked against the text
-/// report's, and with the page's packages its pages are rendered.
+/// HTML report: its totals are the text report's, and its pages render.
 fn check_html(dir: &Path, summary: &[u8]) {
     let html = run(gnumonic(&dir.join("cache"))
         .current_dir(dir)
@@ -143,35 +165,20 @@ fn check_html(dir: &Path, summary: &[u8]) {
         String::from_utf8_lossy(&html.stderr)
     );
     let page = dir.join("session/report.html");
-    assert!(page.is_file());
-    if let Some(node) = resolve(Path::new("node")) {
-        fs::write(dir.join("summary.json"), summary).unwrap();
-        let checked = run(Command::new(node)
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/html/check.mjs"))
-            .arg(&page)
-            .arg(dir.join("summary.json")));
+    let summary_file = dir.join("summary.json");
+    fs::write(&summary_file, summary).unwrap();
+    let cli = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (script, args) in [
+        ("tests/html/check.mjs", vec![&page, &summary_file]),
+        ("../web/scripts/render.mjs", vec![&page]),
+    ] {
+        let checked = run(Command::new("node").arg(cli.join(script)).args(args));
         assert!(
             checked.status.success(),
             "{}{}",
             String::from_utf8_lossy(&checked.stdout),
             String::from_utf8_lossy(&checked.stderr)
         );
-        let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("../web");
-        if web.join("node_modules").is_dir() {
-            let rendered = run(Command::new("node")
-                .arg(web.join("scripts/render.mjs"))
-                .arg(&page));
-            assert!(
-                rendered.status.success(),
-                "{}{}",
-                String::from_utf8_lossy(&rendered.stdout),
-                String::from_utf8_lossy(&rendered.stderr)
-            );
-        } else {
-            eprintln!("skipping rendering the pages: run `npm ci` in web/");
-        }
-    } else {
-        eprintln!("skipping the HTML check: node not installed");
     }
 }
 
@@ -342,13 +349,7 @@ fn check_capture(cxx: &Path) {
     assert!(text.contains("Compile time by phase"), "{text}");
     assert!(text.contains("frontend"), "{text}");
 
-    if gnumonic::html::has_page() {
-        check_html(dir, &serde_json::to_vec(&summary).unwrap());
-    } else {
-        let required = env::var("GNUMONIC_TEST_REQUIRE").is_ok_and(|v| v == "1");
-        assert!(!required, "the HTML report's page is not built");
-        eprintln!("skipping the HTML report: its page is not built");
-    }
+    check_html(dir, &serde_json::to_vec(&summary).unwrap());
 
     // CSV export of the packed session.
     let export = run(gnumonic(&dir.join("cache"))
@@ -639,7 +640,7 @@ fn check_one_place(cxx: &Path) {
             fs::create_dir_all(d).unwrap();
         }
         fs::write(dir.join("a.cc"), "int f(int x) { return x + 1; }\n").unwrap();
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_gnumonic"));
+        let mut cmd = Command::new(binary());
         cmd.env_remove("GNUMONIC_CACHE_DIR")
             .env_remove("XDG_CACHE_HOME")
             .env("HOME", &home)

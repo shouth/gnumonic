@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The HTML report: a single self-contained file. The page is built from web/
-// (npm run build) and embedded by build.rs if it is there. The view data (see
-// `view`) is gzip-compressed and base64-encoded into it, and decompressed with
-// the browser's DecompressionStream; nothing is loaded from elsewhere.
+// The HTML report: a single self-contained file. The page is built from web/ by
+// build.rs. The view data (see `view`) is gzip-compressed and base64-encoded
+// into it, and decompressed with the browser's DecompressionStream; nothing is
+// loaded from elsewhere.
 
 use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use base64::Engine;
 
 use crate::invocation::Invocation;
@@ -17,13 +17,8 @@ use crate::limits::Limits;
 use crate::summary::{SessionInfo, Summary};
 use crate::view;
 
-const PAGE: Option<&str> = include!(concat!(env!("OUT_DIR"), "/page.rs"));
+const PAGE: &str = include_str!(concat!(env!("OUT_DIR"), "/report.html"));
 const PLACEHOLDER: &str = "__GNUMONIC_DATA__";
-
-/// Whether this build has the report's page.
-pub fn has_page() -> bool {
-    PAGE.is_some()
-}
 
 pub fn render(
     session: &SessionInfo,
@@ -31,18 +26,12 @@ pub fn render(
     summary: &Summary,
     limits: &Limits,
 ) -> Result<String> {
-    let Some(page) = PAGE else {
-        bail!(
-            "this gnumonic was built without the HTML report's page; build the page \
-             (npm ci && npm run build in web/) and then gnumonic again"
-        );
-    };
     let view = view::build(session, records, summary, limits);
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     serde_json::to_writer(&mut encoder, &view)?;
     let compressed = encoder.finish()?;
     let data = base64::engine::general_purpose::STANDARD.encode(compressed);
-    Ok(page.replacen(PLACEHOLDER, &data, 1))
+    Ok(PAGE.replacen(PLACEHOLDER, &data, 1))
 }
 
 pub fn write(path: &Path, html: &str) -> Result<()> {
@@ -60,8 +49,6 @@ mod tests {
 
     #[test]
     fn the_page_has_one_place_for_the_data() {
-        if let Some(page) = PAGE {
-            assert_eq!(page.matches(PLACEHOLDER).count(), 1);
-        }
+        assert_eq!(PAGE.matches(PLACEHOLDER).count(), 1);
     }
 }

@@ -26,5 +26,5 @@ function devView(): Plugin {
 
 export default defineConfig({
   plugins: [react(), devView(), viteSingleFile()],
-  build: { outDir: "dist", modulePreload: false },
+  build: { outDir: process.env.GNUMONIC_PAGE_DIR ? `${process.env.GNUMONIC_PAGE_DIR}/web` : "dist", emptyOutDir: true, modulePreload: false },
 });

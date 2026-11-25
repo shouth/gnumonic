@@ -14,9 +14,11 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::cache::{TempDir, run_checked};
 use crate::compiler::GccInstall;
 use crate::dirs;
-use crate::embedded;
+
+const SOURCE: &str = include_str!("../../plugin/gnumonic-plugin.cc");
 
 /// File name of the built plugin. It must not contain '-': GCC splits
 /// `-fplugin-arg-<name>-<key>` at the first '-' after the plugin name.
@@ -61,7 +63,7 @@ fn cache_key(install: &GccInstall, plugin_dir: &Path) -> Result<String> {
         hasher.update(data);
     };
     feed("gnumonic", env!("CARGO_PKG_VERSION").as_bytes());
-    feed("source", embedded::PLUGIN_SOURCE.as_bytes());
+    feed("source", SOURCE.as_bytes());
     feed("version", install.version.as_bytes());
     feed("target", install.target.as_bytes());
     for prog in [&install.cc1, &install.cc1plus].into_iter().flatten() {
@@ -149,8 +151,7 @@ pub fn build(install: &GccInstall, options: &BuildOptions) -> Result<CachedPlugi
     let work = TempDir::new(&root)?;
 
     let source = work.path().join("gnumonic-plugin.cc");
-    fs::write(&source, embedded::PLUGIN_SOURCE)
-        .with_context(|| format!("cannot write {}", source.display()))?;
+    fs::write(&source, SOURCE).with_context(|| format!("cannot write {}", source.display()))?;
 
     let output = work.path().join(PLUGIN_FILE);
     let mut cmd = Command::new(&cxx);
@@ -251,73 +252,6 @@ fn verify(install: &GccInstall, plugin: &Path, work: &Path) -> Result<()> {
     }
     fs::remove_dir_all(&out).ok();
     Ok(())
-}
-
-fn run_checked(cmd: &mut Command, what: &str) -> Result<()> {
-    let output = cmd
-        .output()
-        .with_context(|| format!("{what}: cannot run {:?}", cmd.get_program()))?;
-    if !output.status.success() {
-        let mut message = format!("{what} failed ({})", output.status);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        if !stderr.trim().is_empty() {
-            message.push_str(":\n");
-            message.push_str(stderr.trim_end());
-        }
-        bail!(message);
-    }
-    Ok(())
-}
-
-/// A uniquely named directory inside the cache, removed unless persisted.
-/// Built in the cache so that the final rename stays on one file system.
-struct TempDir {
-    path: Option<PathBuf>,
-}
-
-impl TempDir {
-    fn new(parent: &Path) -> Result<Self> {
-        for attempt in 0..100u32 {
-            let path = parent.join(format!(".tmp-{}-{attempt}", std::process::id()));
-            match fs::create_dir(&path) {
-                Ok(()) => return Ok(Self { path: Some(path) }),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(e) => {
-                    return Err(e).with_context(|| format!("cannot create {}", path.display()));
-                }
-            }
-        }
-        bail!(
-            "cannot create a temporary directory in {}",
-            parent.display()
-        )
-    }
-
-    fn path(&self) -> &Path {
-        self.path
-            .as_deref()
-            .expect("temporary directory already persisted")
-    }
-
-    fn persist(mut self, dest: &Path) -> Result<()> {
-        let path = self
-            .path
-            .take()
-            .expect("temporary directory already persisted");
-        if let Err(e) = fs::rename(&path, dest) {
-            fs::remove_dir_all(&path).ok();
-            return Err(e).with_context(|| format!("cannot move plugin into {}", dest.display()));
-        }
-        Ok(())
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        if let Some(path) = &self.path {
-            fs::remove_dir_all(path).ok();
-        }
-    }
 }
 
 #[cfg(test)]

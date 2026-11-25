@@ -18,13 +18,11 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 use crate::compiler::{self, GccInstall};
 use crate::dirs;
-use crate::embedded;
 use crate::plugin_cache::{self, BuildOptions};
-use crate::{report, store, summary};
+use crate::{preload, report, store, summary};
 
 pub const SESSION_SCHEMA: &str = "gnumonic.session/2";
 
@@ -143,7 +141,13 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
     }
 
     let session_dir = create_session_dir(&cwd, args.out.as_deref())?;
-    let preload = dirs::Preload::new(&extract_preload()?)?;
+    let preload = match preload::build(&installs).and_then(|lib| dirs::Preload::new(&lib)) {
+        Ok(preload) => Some(preload),
+        Err(err) => {
+            note(&format!("nothing will be measured: {err:#}"));
+            None
+        }
+    };
     let plugin_map = plugin_map(&measured)?;
 
     let timevars = match args.timevars {
@@ -180,8 +184,10 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
     write_session(&session_dir, &session)?;
 
     let mut cmd = Command::new(program);
+    if let Some(preload) = &preload {
+        cmd.env("LD_PRELOAD", ld_preload_value(&preload.path));
+    }
     cmd.args(&args.command[1..])
-        .env("LD_PRELOAD", ld_preload_value(&preload.path))
         .env("GNUMONIC_SESSION", &session_dir)
         .env("GNUMONIC_PLUGIN_MAP", &plugin_map)
         .env("ASAN_OPTIONS", asan_options(env::var_os("ASAN_OPTIONS")));
@@ -423,25 +429,6 @@ fn write_session(dir: &Path, session: &Session) -> Result<()> {
         .with_context(|| format!("cannot write {}", tmp.display()))?;
     fs::rename(&tmp, &path).with_context(|| format!("cannot write {}", path.display()))?;
     Ok(())
-}
-
-/// Write the embedded preload library into the cache, named by its hash so
-/// that different gnumonic versions never overwrite each other's library while
-/// a build is using it.
-fn extract_preload() -> Result<PathBuf> {
-    let digest = Sha256::digest(embedded::PRELOAD_SO);
-    let hex: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
-    let dir = dirs::create_cache_root()?.join("preload").join(hex);
-    let path = dir.join("libgnumonic-preload.so");
-    if fs::read(&path).is_ok_and(|data| data == embedded::PRELOAD_SO) {
-        return Ok(path);
-    }
-    fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
-    let tmp = dir.join(format!(".tmp-{}", std::process::id()));
-    fs::write(&tmp, embedded::PRELOAD_SO)
-        .with_context(|| format!("cannot write {}", tmp.display()))?;
-    fs::rename(&tmp, &path).with_context(|| format!("cannot write {}", path.display()))?;
-    Ok(path)
 }
 
 /// AddressSanitizer aborts a program when its runtime is not the first library

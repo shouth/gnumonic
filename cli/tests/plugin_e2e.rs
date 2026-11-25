@@ -88,6 +88,12 @@ fn require() -> bool {
     env::var("GNUMONIC_TEST_REQUIRE").is_ok_and(|v| v == "1")
 }
 
+/// The program under test: the one cargo built, or a release's.
+fn binary() -> PathBuf {
+    env::var_os("GNUMONIC_TEST_BINARY")
+        .map_or_else(|| env!("CARGO_BIN_EXE_gnumonic").into(), PathBuf::from)
+}
+
 fn query(cxx: &Path, flag: &str) -> String {
     let out = Command::new(cxx).arg(flag).output().expect("run compiler");
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
@@ -114,7 +120,7 @@ struct Fixture {
 impl Fixture {
     fn new(cxx: &Path) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let setup = run(Command::new(env!("CARGO_BIN_EXE_gnumonic"))
+        let setup = run(Command::new(binary())
             .args(["setup", "--compiler"])
             .arg(cxx)
             .env("GNUMONIC_CACHE_DIR", dir.path().join("cache")));

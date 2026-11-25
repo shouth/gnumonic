@@ -39,8 +39,6 @@
 
 #define EXPORT __attribute__((visibility("default")))
 
-EXPORT const char gnumonic_preload_version[] = "0.1.0";
-
 extern char **environ;
 
 typedef int (*execve_fn)(const char *, char *const[], char *const[]);

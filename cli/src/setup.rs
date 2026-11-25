@@ -4,10 +4,11 @@
 
 use std::path::PathBuf;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 
 use crate::compiler;
 use crate::plugin_cache::{self, BuildOptions};
+use crate::preload;
 
 pub struct SetupArgs {
     pub compilers: Vec<PathBuf>,
@@ -55,6 +56,8 @@ pub fn run(args: SetupArgs) -> Result<()> {
             }
         }
     }
+    let library = preload::build(&installs).context("the preload library cannot be built")?;
+    println!("ready  preload library: {}", library.display());
     if failures > 0 {
         bail!("{failures} installation(s) could not be set up");
     }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Makes the page the CLI embeds (dist/report.html) of the built one
-// (dist/index.html): with the licenses of what is bundled into it.
+// Makes the page the CLI embeds (report.html) of the built one (index.html):
+// with the licenses of what is bundled into it. Both are in dist, or where
+// GNUMONIC_PAGE_DIR says (cli/build.rs).
 
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -9,7 +10,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const web = dirname(dirname(fileURLToPath(import.meta.url)));
-const target = join(web, "dist/report.html");
+const pageDir = process.env.GNUMONIC_PAGE_DIR;
+const built = pageDir ? join(pageDir, "web/index.html") : join(web, "dist/index.html");
+const target = join(pageDir ?? join(web, "dist"), "report.html");
 const PLACEHOLDER = "__GNUMONIC_DATA__";
 
 /** A package and what it needs at run time, as in node_modules. */
@@ -41,7 +44,7 @@ It contains the following software:
 ${notices.replaceAll("--", "- -").replace(/[ \t]+$/gm, "")}
 -->`;
 
-const page = readFileSync(join(web, "dist/index.html"), "utf8");
+const page = readFileSync(built, "utf8");
 const marker = "<!-- SPDX-License-Identifier: Apache-2.0 -->";
 if (page.split(marker).length !== 2) throw new Error("the built page has no license line");
 const out = page.replace(marker, () => `${marker}\n${comment}`).trimEnd() + "\n";
