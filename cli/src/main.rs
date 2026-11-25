@@ -97,6 +97,11 @@ enum Cmd {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if cli.command.is_some() {
+        // End quietly when nobody reads the output any more (`| head`).
+        // SAFETY: nothing else runs yet.
+        unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    }
     let result = match cli.command {
         Some(Cmd::Doctor { compilers }) => doctor::run(&compilers),
         Some(Cmd::Setup {
