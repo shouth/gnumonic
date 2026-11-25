@@ -221,7 +221,7 @@ dependencies = [
 
 [[package]]
 name = "gnumonic"
-version = "0.1.0"
+version = "26.1.0"
 dependencies = [
  "anyhow",
  "base64",
