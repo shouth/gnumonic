@@ -75,6 +75,7 @@ header.top { position: sticky; top: 0; z-index: 10; background: var(--bg); borde
 .nav a:hover { color: var(--fg); text-decoration: none; }
 .nav a.active { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
 .build-id { margin-left: auto; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.build-id .strong { font-weight: 600; }
 
 main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .page-head { margin-bottom: 12px; }
@@ -100,6 +101,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .bar { fill: var(--bar); cursor: pointer; }
 .bar:hover { fill: var(--accent); stroke: var(--fg); stroke-width: 1; }
 .bar.off { fill: var(--bar-off); }
+.bar.other, .bar.other:hover { fill: var(--bar-off); opacity: 0.55; cursor: default; }
 .bar.error { fill: var(--error); }
 .tooltip { position: absolute; pointer-events: none; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; box-shadow: 0 4px 14px rgb(0 0 0 / 0.14); font-size: 12px; max-width: 460px; z-index: 5; }
 .tooltip .strong { font-weight: 600; overflow-wrap: anywhere; }

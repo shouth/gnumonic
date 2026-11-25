@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use gnumonic::checks::{self, LeftOut};
 use gnumonic::run::{RunArgs, TimevarsMode};
-use gnumonic::{doctor, report, run, setup, summary};
+use gnumonic::scope::Scope;
+use gnumonic::summary::Session;
+use gnumonic::{doctor, export, html, limits, report, run, setup, sources, summary};
 
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use anyhow::Context;
 use clap::{Parser, Subcommand};
 
 /// Measure a GCC build and find what makes it slow.
@@ -64,19 +66,32 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
+    /// Show where the sources of a measured build are, and what compiling them
+    /// took.
+    ///
+    /// What is shown can be given to `gnumonic report`.
+    Sources {
+        /// What to look into (default: the build).
+        path: Option<PathBuf>,
+        #[command(flatten)]
+        session: SessionArg,
+        /// Levels of directories.
+        #[arg(long, value_name = "N", default_value_t = 2)]
+        depth: usize,
+    },
     /// Write the session's data as CSV tables for other tools (DuckDB,
     /// pandas, SQLite...).
     Export {
-        /// Session directory (default: the latest in ./.gnumonic).
-        session: Option<PathBuf>,
+        #[command(flatten)]
+        of: OfArgs,
         /// Directory to write the tables (units.csv, functions.csv, ...) into.
         #[arg(long, value_name = "DIR")]
         out: PathBuf,
     },
     /// Show the report of a measured build.
     Report {
-        /// Session directory (default: the latest in ./.gnumonic).
-        session: Option<PathBuf>,
+        #[command(flatten)]
+        of: OfArgs,
         /// Rows per section.
         #[arg(long, default_value_t = 10)]
         top: usize,
@@ -87,13 +102,59 @@ enum Cmd {
         /// compiler and the system (CMake's try_compile, say).
         #[arg(long)]
         configure_checks: bool,
-        /// Write an HTML report (default path: <session>/report.html).
-        #[arg(long, value_name = "FILE", num_args = 0..=1, conflicts_with = "brief")]
-        html: Option<Option<PathBuf>>,
+        /// Make an HTML report.
+        #[arg(long, conflicts_with = "brief")]
+        html: bool,
+        /// File to write the report to (default: the terminal, or
+        /// <session>/report.html with --html).
+        #[arg(long, value_name = "FILE")]
+        out: Option<PathBuf>,
         /// How much of the session the HTML report embeds (see --help).
-        #[arg(long, value_name = "[LIST=]N|all", requires = "html", long_help = gnumonic::limits::help())]
+        #[arg(long, value_name = "[LIST=]N|all", requires = "html", long_help = limits::help())]
         limit: Vec<String>,
     },
+}
+
+#[derive(clap::Args)]
+struct SessionArg {
+    /// Session directory (default: the latest in ./.gnumonic).
+    #[arg(long, value_name = "DIR")]
+    session: Option<PathBuf>,
+}
+
+impl SessionArg {
+    fn dir(&self) -> anyhow::Result<PathBuf> {
+        match &self.session {
+            Some(dir) => Ok(dir.clone()),
+            None => summary::latest_session(&std::env::current_dir()?),
+        }
+    }
+}
+
+/// What of a session.
+#[derive(clap::Args)]
+struct OfArgs {
+    /// Only units whose source is one of these files or in one of these
+    /// directories, which are the project then (see `gnumonic sources`).
+    paths: Vec<PathBuf>,
+    /// But not units whose source is this file or in this directory (repeatable).
+    #[arg(long, value_name = "PATH")]
+    exclude: Vec<PathBuf>,
+    #[command(flatten)]
+    session: SessionArg,
+}
+
+impl OfArgs {
+    /// The session's directory, and what is read of it.
+    fn load(&self, configure_checks: bool) -> anyhow::Result<(PathBuf, Session)> {
+        let scope = Scope::new(&std::env::current_dir()?, &self.paths, &self.exclude)?;
+        let dir = self.session.dir()?;
+        let session = summary::load(&dir, scope, configure_checks)?;
+        for path in session.check_scope()? {
+            eprintln!("gnumonic: no compiled source is in {}", path.display());
+        }
+        Ok((dir, session))
+    }
 }
 
 fn main() -> ExitCode {
@@ -114,17 +175,23 @@ fn main() -> ExitCode {
             host_cxx,
             force,
         }),
-        Some(Cmd::Export { session, out }) => {
-            gnumonic::export::run(gnumonic::export::Args { session, out })
-        }
-        Some(Cmd::Report {
+        Some(Cmd::Sources {
+            path,
             session,
+            depth,
+        }) => sources_command(path.as_deref(), &session, depth),
+        Some(Cmd::Export { of, out }) => of
+            .load(true)
+            .and_then(|(_, session)| export::run(export::Args { session, out })),
+        Some(Cmd::Report {
+            of,
             top,
             brief,
             configure_checks,
             html,
+            out,
             limit,
-        }) => report_command(session, top, brief, configure_checks, html, &limit),
+        }) => report_command(&of, top, brief, configure_checks, html, out, &limit),
         None if cli.build.is_empty() => {
             use clap::CommandFactory;
             Cli::command().print_help().ok();
@@ -148,38 +215,51 @@ fn main() -> ExitCode {
     }
 }
 
+fn sources_command(
+    path: Option<&std::path::Path>,
+    session: &SessionArg,
+    depth: usize,
+) -> anyhow::Result<()> {
+    let session = summary::load_heads(&session.dir()?)?;
+    let cwd = std::env::current_dir()?;
+    print!("{}", sources::render(&session, &cwd, path, depth)?);
+    Ok(())
+}
+
 fn report_command(
-    session: Option<PathBuf>,
+    of: &OfArgs,
     top: usize,
     brief: bool,
     configure_checks: bool,
-    html: Option<Option<PathBuf>>,
+    html: bool,
+    out: Option<PathBuf>,
     limit: &[String],
 ) -> anyhow::Result<()> {
-    let limits = gnumonic::limits::Limits::parse(limit)?;
-    let dir = match session {
-        Some(dir) => dir,
-        None => summary::latest_session(&std::env::current_dir()?)?,
-    };
-    let (info, mut records, unreadable) = summary::load(&dir)?;
-    let left_out = match configure_checks {
-        true => LeftOut::default(),
-        false => checks::leave_out(&mut records),
-    };
-    let summary = summary::summarize(&info, &records, left_out, unreadable);
-    if let Some(path) = html {
-        let path = path.unwrap_or_else(|| dir.join("report.html"));
-        let size = gnumonic::html::write(&path, &info, &records, &summary, &limits)?;
+    let limits = limits::Limits::parse(limit)?;
+    let (dir, session) = of.load(configure_checks)?;
+    let summary = summary::summarize(&session);
+    if html {
+        let path = out.unwrap_or_else(|| dir.join("report.html"));
+        let size = html::write(&path, &session, &summary, &limits)?;
         eprintln!(
             "gnumonic: wrote the HTML report ({:.1} MB)",
             size as f64 / 1e6
         );
         println!("{}", path.display());
-    } else if brief {
-        print!("{}", report::render_overview(&summary));
-    } else {
-        print!("{}", report::render_details(&summary, top));
-        println!("\nSession: {}", dir.display());
+        return Ok(());
+    }
+    let text = match brief {
+        true => report::render_overview(&summary),
+        false => format!(
+            "{}\nSession: {}\n",
+            report::render_details(&summary, top),
+            dir.display()
+        ),
+    };
+    match out {
+        Some(path) => std::fs::write(&path, text)
+            .with_context(|| format!("cannot write {}", path.display()))?,
+        None => print!("{text}"),
     }
     Ok(())
 }

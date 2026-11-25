@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The embedded view data (gnumonic.view/5), as built by cli/src/view.rs.
+// The embedded view data (gnumonic.view/6), as built by cli/src/view.rs.
 // Columns are parallel arrays; strings are indices into `strings` (-1: none).
 
 export type Sid = number;
@@ -45,6 +45,8 @@ export interface Main {
   /** In the order of `units.phases` rows. */
   phases: Phase[];
   units: Units;
+  /** Runs that the report is not of; times are relative to the start of the build. */
+  others: { source: Sid[]; start_ns: number[]; end_ns: number[] };
   /** Every function and template. */
   groups: Groups;
   /** GCC's pass pipeline, one node per pass instance. */
@@ -85,8 +87,11 @@ export interface Build {
   ccache: boolean;
   /** Units with timevars that gnumonic does not understand. */
   unread_timevars: number;
-  /** Configure checks that are not in here. */
-  left_out: { runs: number; wall_ns: number };
+  /** What the report is of, when not of the whole build. */
+  scope: { paths: string[]; exclude: string[] } | null;
+  /** Runs that are not in here: of sources not in the scope, and configure checks. */
+  others: { runs: number; wall_ns: number };
+  checks: { runs: number; wall_ns: number };
   unmeasured: { version: string; target: string; reason: string }[];
   wall_ns: number;
   cpus: number;

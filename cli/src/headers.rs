@@ -4,13 +4,12 @@
 // preprocessing what is below them took (`include_reach`).
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use serde::Serialize;
 
 use crate::include_reach::Reach;
 use crate::invocation::{Includes, Invocation};
-use crate::paths::{display_path, in_project, is_pseudo_file};
+use crate::paths::{Project, is_pseudo_file};
 
 /// A file as seen through the units' includes: a header, or the source of a
 /// unit that another one includes.
@@ -46,8 +45,8 @@ pub struct HeaderUnit {
 }
 
 /// The files included, by the preprocessing time below them.
-pub fn analyze(records: &[Invocation], root: &Path) -> Vec<HeaderTotal> {
-    let display = |r: &Invocation, path: &str| display_path(&r.process.cwd, path, root);
+pub fn analyze(records: &[Invocation], project: &Project) -> Vec<HeaderTotal> {
+    let display = |r: &Invocation, path: &str| project.display(&r.process.cwd, path);
     let mains: HashSet<String> = records
         .iter()
         .filter_map(|r| r.unit.main_input.as_deref().map(|m| display(r, m)))
@@ -83,7 +82,7 @@ pub fn analyze(records: &[Invocation], root: &Path) -> Vec<HeaderTotal> {
             let header = &mut headers[id];
             header.is_source = mains.contains(&paths[file]);
             header.bytes = header.bytes.or(f.bytes);
-            header.included_by_project |= included_by_project(inc, &paths, n);
+            header.included_by_project |= included_by_project(project, inc, &paths, n);
             if !std::mem::replace(&mut seen[file], true) {
                 header.units_including += 1;
             }
@@ -132,10 +131,10 @@ pub fn analyze(records: &[Invocation], root: &Path) -> Vec<HeaderTotal> {
 
 /// Whether the read `n` of a file is by the unit's source or a file of the
 /// project. `paths` are how the files of the unit are shown.
-fn included_by_project(inc: &Includes, paths: &[String], n: usize) -> bool {
+fn included_by_project(project: &Project, inc: &Includes, paths: &[String], n: usize) -> bool {
     let parent = inc.nodes[n].1;
     match usize::try_from(parent).ok().and_then(|p| inc.nodes.get(p)) {
-        Some(p) => paths.get(p.0).is_some_and(|p| in_project(p)),
+        Some(p) => paths.get(p.0).is_some_and(|p| project.contains(p)),
         None => parent < 0,
     }
 }

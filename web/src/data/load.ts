@@ -2,7 +2,7 @@
 
 import type { FunctionPart, Main, UnitDetails, View } from "./types";
 
-const SCHEMA = "gnumonic.view/5";
+const SCHEMA = "gnumonic.view/6";
 
 /** What not every browser has; it takes a small part of the time. */
 const { fromBase64 } = Uint8Array as { fromBase64?: (text: string) => Uint8Array<ArrayBuffer> };

@@ -38,7 +38,11 @@ export function Overview({ m }: { m: Model }) {
           rows={runs}
           facts={
             <>
-              <Fact value={b.compiler_runs} label="runs" title="Compiler runs" />
+              <Fact
+                value={b.scope ? `${b.compiler_runs} of ${b.compiler_runs + b.others.runs}` : b.compiler_runs}
+                label="runs"
+                title={b.scope ? "Compiler runs in this report, of all in the build" : "Compiler runs"}
+              />
               <Fact value={b.average_parallelism.toFixed(1)} label="avg parallel" title="Compiler runs at once on average, while any was running" />
               <Fact value={b.max_parallelism} label="max parallel" title="The most compiler runs at once" />
               <Fact value={b.cpus} label="CPUs" />
@@ -76,11 +80,16 @@ export function Overview({ m }: { m: Model }) {
 
       <Timevars m={m} unit={null} />
 
-      {(b.left_out.runs > 0 || b.ccache || b.unread_timevars > 0 || b.unmeasured.length > 0) && (
+      {(b.others.runs > 0 || b.checks.runs > 0 || b.ccache || b.unread_timevars > 0 || b.unmeasured.length > 0) && (
         <div className="notes">
-          {b.left_out.runs > 0 && (
+          {b.others.runs > 0 && (
             <p className="note">
-              Configure checks: {plural(b.left_out.runs, "run")}, {dur(b.left_out.wall_ns)} (not included; gnumonic report --html --configure-checks includes them).
+              Not in this report: {plural(b.others.runs, "compiler run")}, {dur(b.others.wall_ns)}. What runs at once is told of all of them.
+            </p>
+          )}
+          {b.checks.runs > 0 && (
+            <p className="note">
+              Configure checks: {plural(b.checks.runs, "run")}, {dur(b.checks.wall_ns)} (not included{b.scope ? "" : "; gnumonic report --html --configure-checks includes them"}).
             </p>
           )}
           {b.ccache && <p className="note">ccache is in use: units served from its cache were not compiled and are not included.</p>}

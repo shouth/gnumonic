@@ -12,24 +12,17 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use base64::Engine;
 
-use crate::invocation::Invocation;
 use crate::limits::Limits;
 use crate::records::in_parallel;
-use crate::summary::{SessionInfo, Summary};
+use crate::summary::{Session, Summary};
 use crate::view::{self, Part};
 
 const PAGE: &str = include_str!(concat!(env!("OUT_DIR"), "/report.html"));
 const PLACEHOLDER: &str = "<!--GNUMONIC_DATA-->";
 
 /// Writes the report, and returns its size.
-pub fn write(
-    path: &Path,
-    session: &SessionInfo,
-    records: &[Invocation],
-    summary: &Summary,
-    limits: &Limits,
-) -> Result<u64> {
-    let view = view::build(session, records, summary, limits);
+pub fn write(path: &Path, session: &Session, summary: &Summary, limits: &Limits) -> Result<u64> {
+    let view = view::build(session, summary, limits);
     let parts = in_parallel(&view.parts(), compress);
     let (before, after) = PAGE
         .split_once(PLACEHOLDER)

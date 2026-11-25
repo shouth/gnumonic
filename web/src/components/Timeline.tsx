@@ -3,7 +3,8 @@
 // Compiler processes over the build's wall time, one bar per process from its
 // start to its end. Given a set of units, those are drawn in the accent color
 // and the rest faintly. Clicking a bar opens the unit, or, given onSelect,
-// selects it: the selected units stand out and the rest fade.
+// selects it: the selected units stand out and the rest fade. Processes that the
+// report is not of are drawn the faintest, and cannot be selected.
 
 import { useMemo } from "react";
 import type { Model, PerUnit } from "../data/model";
@@ -27,25 +28,31 @@ const AXIS = 18;
 export function Timeline({ m, highlight, lane = 12, selected = null, onSelect, hovered = null, onHover }: Props) {
   const U = m.view.units;
   const [box, width] = useWidth(800);
+  const O = m.view.others;
   const pointer = usePointer<number>(box);
 
-  const { lanes, nLanes } = useMemo(() => {
-    const order = [...m.units].sort((x, y) => U.start_ns[x] - U.start_ns[y]);
+  // Units, and after them the other processes.
+  const start = (r: number) => (r < m.nUnits ? U.start_ns[r] : O.start_ns[r - m.nUnits]);
+  const end = (r: number) => (r < m.nUnits ? U.end_ns[r] : O.end_ns[r - m.nUnits]);
+
+  const { lanes, nLanes, others, last } = useMemo(() => {
+    const others = O.start_ns.map((_, i) => m.nUnits + i);
+    const order = [...m.units, ...others].sort((x, y) => start(x) - start(y));
     const laneEnd: number[] = [];
-    const lanes = new Array<number>(m.nUnits);
-    for (const u of order) {
-      let l = laneEnd.findIndex((end) => end <= U.start_ns[u]);
+    const lanes = new Array<number>(order.length);
+    for (const r of order) {
+      let l = laneEnd.findIndex((t) => t <= start(r));
       if (l < 0) {
         l = laneEnd.length;
         laneEnd.push(0);
       }
-      laneEnd[l] = U.end_ns[u];
-      lanes[u] = l;
+      laneEnd[l] = end(r);
+      lanes[r] = l;
     }
-    return { lanes, nLanes: laneEnd.length };
+    return { lanes, nLanes: laneEnd.length, others, last: laneEnd.reduce((a, b) => Math.max(a, b), 0) };
   }, [m]);
 
-  const span = Math.max(m.view.build.wall_ns, ...U.end_ns, 1);
+  const span = Math.max(m.view.build.wall_ns, last, 1);
   const x = (t: number) => (t / span) * width;
   const H = nLanes * lane + AXIS;
   const step = niceStep(span / Math.max(2, Math.floor(width / 120)));
@@ -55,6 +62,16 @@ export function Timeline({ m, highlight, lane = 12, selected = null, onSelect, h
   // Highlighted, selected and hovered bars on top.
   const rank = (u: number) => (hovered?.has(u) ? 3 : selected?.has(u) ? 2 : highlight?.units.has(u) ? 1 : 0);
   const order = [...m.units].sort((a, b) => rank(a) - rank(b));
+
+  const place = (r: number) => ({
+    x: x(start(r)),
+    y: lanes[r] * lane + 1,
+    width: Math.max(x(end(r)) - x(start(r)) - 1, 1),
+    height: lane - 2,
+    rx: 1.5,
+  });
+  const at = pointer.at?.of ?? null;
+  const other = at !== null && at >= m.nUnits ? O.source[at - m.nUnits] : null;
 
   return (
     <div
@@ -74,16 +91,15 @@ export function Timeline({ m, highlight, lane = 12, selected = null, onSelect, h
             </text>
           </g>
         ))}
+        {others.map((r) => (
+          <rect key={r} {...place(r)} className="bar other" onMouseMove={(e) => pointer.point(e, r)} onMouseLeave={pointer.leave} />
+        ))}
         {order.map((u) => {
           const on = selected ? selected.has(u) : !highlight || highlight.units.has(u);
           return (
             <rect
               key={u}
-              x={x(U.start_ns[u])}
-              y={lanes[u] * lane + 1}
-              width={Math.max(x(U.end_ns[u]) - x(U.start_ns[u]) - 1, 1)}
-              height={lane - 2}
-              rx={1.5}
+              {...place(u)}
               className={"bar" + (on ? "" : " off") + (U.errors[u] ? " error" : "") + (selected?.has(u) ? " sel" : "") + (hovered?.has(u) ? " hov" : "")}
               onClick={() => (onSelect ? onSelect(u) : (location.hash = href.unit(u)))}
               onMouseEnter={() => onHover?.(u)}
@@ -92,14 +108,15 @@ export function Timeline({ m, highlight, lane = 12, selected = null, onSelect, h
           );
         })}
       </svg>
-      {pointer.at && (
-        <Tooltip at={pointer.at} width={width} title={m.unitName(pointer.at.of)}>
+      {pointer.at && at !== null && (
+        <Tooltip at={pointer.at} width={width} title={other === null ? m.unitName(at) : other < 0 ? "Another compiler" : m.str(other)}>
           <div>
-            {dur(m.wall(pointer.at.of))} · {dur(U.start_ns[pointer.at.of])} – {dur(U.end_ns[pointer.at.of])}
+            {dur(end(at) - start(at))} · {dur(start(at))} – {dur(end(at))}
           </div>
-          {highlight?.units.has(pointer.at.of) && (
+          {other !== null && <div className="muted">Not in this report</div>}
+          {highlight?.units.has(at) && (
             <div>
-              {highlight.label}: {dur(highlight.units.get(pointer.at.of)!)}
+              {highlight.label}: {dur(highlight.units.get(at)!)}
             </div>
           )}
         </Tooltip>

@@ -20,20 +20,17 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
+use crate::checks;
 use crate::invocation::{Body, Invocation, Phase};
-use crate::{checks, summary};
+use crate::summary::Session;
 
 pub struct Args {
-    pub session: Option<PathBuf>,
+    pub session: Session,
     pub out: PathBuf,
 }
 
 pub fn run(args: Args) -> Result<()> {
-    let dir = match args.session {
-        Some(dir) => dir,
-        None => summary::latest_session(&std::env::current_dir()?)?,
-    };
-    let (_, records, _) = summary::load(&dir)?;
+    let records = args.session.records;
     fs::create_dir_all(&args.out)
         .with_context(|| format!("cannot create {}", args.out.display()))?;
     write_tables(&args.out, &records)?;
@@ -105,7 +102,7 @@ fn units(out: &Path, records: &[Invocation]) -> Result<()> {
             r.gc.count.to_string(),
             r.gc.wall_ns.to_string(),
             r.status.errors.to_string(),
-            checks::is_check(r).to_string(),
+            checks::is_check(&r.process.cwd).to_string(),
         ];
         row.extend(r.phases().into_iter().map(|(_, ns)| ns.to_string()));
         row.push(r.process.argv.join(" "));

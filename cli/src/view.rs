@@ -17,19 +17,18 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use serde::Serialize;
 
 use crate::body_tree::{self, Bodies, BodyLimits, BodyTrees};
-use crate::checks::LeftOut;
 use crate::functions::Functions;
 use crate::headers::HeaderTotal;
 use crate::include_graph::{ProjectGraph, ProjectGraphColumns};
 use crate::invocation::{Invocation, Phase, Timevar};
 use crate::limits::{Limit, Limits};
 use crate::pass_tree::{FunctionPasses, Largest, PassFunctions, PassTree, Times, UnitPasses};
-use crate::paths::{display_path, in_project};
 use crate::records::in_parallel;
+use crate::scope;
 use crate::strings::{Sid, Strings};
-use crate::summary::{SessionExit, SessionInfo, Summary, UnmeasuredCompiler};
+use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/5";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/6";
 
 /// The parts of the view.
 pub struct View<'a> {
@@ -98,6 +97,7 @@ struct Main<'a> {
     /// In the order of `units.phases` rows.
     phases: Vec<PhaseView>,
     units: UnitColumns,
+    others: RunColumns,
     /// Every function and template.
     groups: GroupColumns,
     /// The front end's time in function bodies.
@@ -143,8 +143,11 @@ struct BuildView<'a> {
     ccache: bool,
     /// Units with timevars that gnumonic does not understand.
     unread_timevars: usize,
-    /// Configure checks that are not in here.
-    left_out: LeftOut,
+    /// What the report is of, when not of the whole build.
+    scope: &'a Option<scope::Named>,
+    /// Runs that are not in here: of sources not in the scope, and configure checks.
+    others: LeftOut,
+    checks: LeftOut,
     unmeasured: &'a [UnmeasuredCompiler],
     wall_ns: u64,
     cpus: usize,
@@ -193,6 +196,15 @@ struct UnitColumns {
     own_phases: Vec<Vec<u64>>,
     /// Writing the plugin's record, after the unit's end.
     write_ns: Vec<u64>,
+}
+
+/// Runs that the report is not of.
+#[derive(Serialize, Default)]
+struct RunColumns {
+    source: Vec<Sid>,
+    /// Relative to the start of the build.
+    start_ns: Vec<u64>,
+    end_ns: Vec<u64>,
 }
 
 /// Functions with optimization time.
@@ -308,12 +320,8 @@ struct TimevarColumns {
     wall_ns: Vec<u64>,
 }
 
-pub fn build<'a>(
-    session: &SessionInfo,
-    records: &[Invocation],
-    summary: &'a Summary,
-    limits: &Limits,
-) -> View<'a> {
+pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> View<'a> {
+    let records = session.records.as_slice();
     let mut strings = Strings::default();
     let functions = &summary.functions;
     let b = &summary.build;
@@ -324,10 +332,12 @@ pub fn build<'a>(
         build: BuildView {
             command: &summary.command,
             exit: &summary.exit,
-            project_root: summary.project_root.display().to_string(),
+            project_root: summary.project.root().display().to_string(),
             ccache: summary.ccache,
             unread_timevars: summary.unread_timevars,
-            left_out: summary.left_out,
+            scope: &summary.scope,
+            others: summary.others,
+            checks: summary.checks,
             unmeasured: &summary.unmeasured_compilers,
             wall_ns: b.wall_ns,
             cpus: b.cpus,
@@ -347,7 +357,8 @@ pub fn build<'a>(
                 optimization: p.is_optimization(),
             })
             .collect(),
-        units: units(session, records, summary, &mut strings),
+        units: units(session, summary, &mut strings),
+        others: other_runs(session, summary, &mut strings),
         string_parts: 0,
         groups: groups(functions, &mut strings),
         body_tree,
@@ -380,12 +391,9 @@ pub fn build<'a>(
     }
 }
 
-fn units(
-    session: &SessionInfo,
-    records: &[Invocation],
-    summary: &Summary,
-    strings: &mut Strings,
-) -> UnitColumns {
+fn units(session: &Session, summary: &Summary, strings: &mut Strings) -> UnitColumns {
+    let records = &session.records;
+    let start_ns = session.info.start_ns;
     let mut c = UnitColumns {
         phases: vec![Vec::new(); Phase::ALL.len()],
         gc_phases: vec![Vec::new(); Phase::ALL.len()],
@@ -396,7 +404,7 @@ fn units(
     stats.sort_by_key(|u| u.index);
     let mut option_index: HashMap<(String, Vec<Sid>), u32> = HashMap::new();
     for (r, stats) in records.iter().zip(stats) {
-        let options: Vec<Sid> = crate::summary::compile_options(r, &summary.project_root)
+        let options: Vec<Sid> = crate::summary::compile_options(r, &summary.project)
             .iter()
             .map(|o| strings.id(o))
             .collect();
@@ -410,10 +418,8 @@ fn units(
         c.options.push(set);
         c.source.push(strings.id(&stats.source));
         c.variant.push(strings.opt(stats.variant.as_deref()));
-        c.start_ns
-            .push(r.time.start_ns.saturating_sub(session.start_ns));
-        c.end_ns
-            .push(r.time.end_ns.saturating_sub(session.start_ns));
+        c.start_ns.push(r.time.start_ns.saturating_sub(start_ns));
+        c.end_ns.push(r.time.end_ns.saturating_sub(start_ns));
         c.cpu_ns.push(r.time.user_ns + r.time.sys_ns);
         c.peak_rss_bytes.push(r.memory.peak_rss_bytes);
         c.share_ns.push(stats.attributed_ns);
@@ -430,6 +436,19 @@ fn units(
             }
         }
         c.write_ns.push(r.diagnostics.finish_ns);
+    }
+    c
+}
+
+fn other_runs(session: &Session, summary: &Summary, strings: &mut Strings) -> RunColumns {
+    let mut c = RunColumns::default();
+    let start_ns = session.info.start_ns;
+    for run in &session.others {
+        let source = run.source.as_ref().map(|s| s.display().to_string());
+        let shown = source.map(|s| summary.project.display("/", &s));
+        c.source.push(strings.opt(shown.as_deref()));
+        c.start_ns.push(run.time.start_ns.saturating_sub(start_ns));
+        c.end_ns.push(run.time.end_ns.saturating_sub(start_ns));
     }
     c
 }
@@ -647,8 +666,8 @@ fn includes(records: &[Invocation], summary: &Summary, strings: &mut Strings) ->
                 continue;
             };
             let (sid, project) = *files[file].get_or_insert_with(|| {
-                let path = display_path(&r.process.cwd, &f.path, &summary.project_root);
-                (strings.id(&path), in_project(&path))
+                let path = summary.project.display(&r.process.cwd, &f.path);
+                (strings.id(&path), summary.project.contains(&path))
             });
             c.unit.push(unit as u32);
             c.file.push(sid);
@@ -667,8 +686,7 @@ fn project_graph(
 ) -> ProjectGraphColumns {
     let mut graph = ProjectGraph::default();
     for (unit, r) in records.iter().enumerate() {
-        let display = |path: &str| display_path(&r.process.cwd, path, &summary.project_root);
-        graph.add(unit as u32, r, display, |path| strings.id(path));
+        graph.add(unit as u32, r, &summary.project, |path| strings.id(path));
     }
     graph.columns()
 }

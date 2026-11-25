@@ -61,12 +61,20 @@ fn build_section(out: &mut String, summary: &Summary) {
         Some(SessionExit::Signal(sig)) => format!("was killed by signal {sig}"),
         None => "did not finish".to_owned(),
     };
+    if let Some(scope) = &summary.scope {
+        let _ = writeln!(out, "Report of {scope}");
+    }
+    let all_runs = b.compiler_runs + summary.others.runs;
     let _ = writeln!(
         out,
-        "Build {exit} in {}: {} compiler run{}{} on {} CPU{}",
+        "Build {exit} in {}: {}{} compiler run{}{} on {} CPU{}",
         duration(b.wall_ns),
-        b.compiler_runs,
-        plural(b.compiler_runs),
+        match summary.scope {
+            Some(_) => format!("{} of ", b.compiler_runs),
+            None => String::new(),
+        },
+        all_runs,
+        plural(all_runs),
         if b.failed_runs > 0 {
             format!(" ({} with errors)", b.failed_runs)
         } else {
@@ -79,7 +87,7 @@ fn build_section(out: &mut String, summary: &Summary) {
         let _ = writeln!(
             out,
             "  no compiler runs{}",
-            if summary.left_out.runs > 0 {
+            if summary.checks.runs > 0 {
                 " but configure checks"
             } else {
                 " were recorded"
@@ -88,11 +96,16 @@ fn build_section(out: &mut String, summary: &Summary) {
         return;
     }
 
+    // What several compilers do at once is told of all of them.
+    let all = match summary.scope {
+        Some(_) => ", all compilers",
+        None => "",
+    };
     let mut rows: Vec<Vec<String>> = Vec::new();
     rows.push(vec![
         "compilers running".into(),
         format!(
-            "{} of the build, {:.1} at once on average (max {})",
+            "{} of the build, {:.1} at once on average (max {}){all}",
             percent(b.compiler_busy_ns, b.wall_ns),
             b.average_parallelism,
             b.max_parallelism
@@ -154,7 +167,7 @@ fn build_section(out: &mut String, summary: &Summary) {
     rows.push(vec![
         "memory".into(),
         format!(
-            "up to {} per compiler, up to {} at once (sum of concurrent peaks)",
+            "up to {} per compiler, up to {} at once (sum of concurrent peaks{all})",
             bytes(b.max_peak_rss_bytes),
             bytes(b.max_concurrent_rss_bytes)
         ),
@@ -365,14 +378,28 @@ fn headers_section(out: &mut String, summary: &Summary, top: usize) {
 }
 
 fn notes(out: &mut String, summary: &Summary) {
-    let checks = summary.left_out;
+    if summary.others.runs > 0 {
+        let _ = writeln!(
+            out,
+            "\nNot in this report: {} compiler run{}, {}",
+            summary.others.runs,
+            plural(summary.others.runs),
+            duration(summary.others.wall_ns)
+        );
+    }
+    let checks = summary.checks;
     if checks.runs > 0 {
         let _ = writeln!(
             out,
-            "\nConfigure checks: {} run{}, {} (not included; --configure-checks includes them)",
+            "\nConfigure checks: {} run{}, {} (not included{})",
             checks.runs,
             plural(checks.runs),
-            duration(checks.wall_ns)
+            duration(checks.wall_ns),
+            match summary.scope {
+                // Their sources can be elsewhere.
+                Some(_) => "",
+                None => "; --configure-checks includes them",
+            }
         );
     }
     if summary.build.compiler_runs == 0 && checks.runs == 0 {
@@ -525,7 +552,7 @@ fn truncate_front(s: &str, max: usize) -> String {
     format!("...{tail}")
 }
 
-fn plural(n: usize) -> &'static str {
+pub fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
 
@@ -561,7 +588,7 @@ fn bytes_short(n: u64) -> String {
     }
 }
 
-fn percent(part: u64, whole: u64) -> String {
+pub fn percent(part: u64, whole: u64) -> String {
     if whole == 0 {
         return "-".to_owned();
     }

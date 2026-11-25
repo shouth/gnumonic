@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::invocation::Invocation;
-use crate::paths::{in_project, normalize};
+use crate::paths::{Project, normalize};
 
 /// An #include directive of a unit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,21 +144,21 @@ pub struct ProjectGraphColumns {
 }
 
 impl ProjectGraph {
-    /// Adds a unit. `display` gives the path to show, relative for files of
-    /// the project; `sid` interns it.
+    /// Adds a unit. `sid` interns a path as shown.
     pub fn add(
         &mut self,
         unit: u32,
         r: &Invocation,
-        display: impl Fn(&str) -> String,
+        project: &Project,
         mut sid: impl FnMut(&str) -> i64,
     ) {
+        let display = |path: &Path| project.display("/", &path.display().to_string());
         let mut here: BTreeMap<u32, bool> = BTreeMap::new();
         for e in edges(r) {
             let Some(to) = &e.to else { continue };
-            let from = display(&e.from.display().to_string());
-            let to = display(&to.display().to_string());
-            if !in_project(&from) || from == to {
+            let from = display(&e.from);
+            let to = display(to);
+            if !project.contains(&from) || from == to {
                 continue;
             }
             let key = (sid(&from), sid(&to));
@@ -166,7 +166,7 @@ impl ProjectGraph {
             let id = *self.edges.entry(key).or_insert_with(|| {
                 c.from.push(key.0);
                 c.to.push(key.1);
-                c.to_project.push(in_project(&to));
+                c.to_project.push(project.contains(&to));
                 c.from.len() as u32 - 1
             });
             *here.entry(id).or_default() |= e.read;
@@ -269,7 +269,7 @@ mod tests {
                 [-1, "include", "v", 1, 3, -1]
             ]),
         );
-        let display = |p: &str| p.strip_prefix("/p/").unwrap_or(p).to_owned();
+        let project = Project::new(Path::new("/p"), Default::default());
         let mut names = Vec::new();
         let mut g = ProjectGraph::default();
         for unit in 0..2 {
@@ -279,7 +279,7 @@ mod tests {
                     names.len() - 1
                 }) as i64
             };
-            g.add(unit, &r, display, sid);
+            g.add(unit, &r, &project, sid);
         }
         let c = g.columns();
         let edges: Vec<_> = (0..c.from.len())

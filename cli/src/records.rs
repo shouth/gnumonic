@@ -4,18 +4,22 @@
 //
 // The plugin writes them as JSON. After the build they are compressed, each on
 // its own and as it is: nothing is read into memory or put together, so that it
-// takes no time to speak of after a large build. Reports read either.
+// takes no time to speak of after a large build. Reports read either, and only
+// the beginning of the records of runs that they are not of.
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
+use serde::Deserialize;
+use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
 
-use crate::invocation::Invocation;
+use crate::invocation::{self, Invocation, MemoryInfo, TimeInfo, UnitInfo};
+use crate::paths::source_path;
 
 const PLAIN: &str = ".json";
 const COMPRESSED: &str = ".json.gz";
@@ -49,32 +53,143 @@ fn compress_file(path: &Path) -> io::Result<()> {
     fs::remove_file(path)
 }
 
-/// The records of a session, and the files that cannot be read (truncated by a
-/// crash, say).
-pub fn read(session: &Path) -> Result<(Vec<Invocation>, Vec<PathBuf>)> {
-    let files = list(session)?;
-    let results = in_parallel(&files, |path| read_file(path));
-    let mut records = Vec::with_capacity(files.len());
+/// What the beginning of a record tells of a compiler run.
+#[derive(Debug, Clone)]
+pub struct Head {
+    pub cwd: String,
+    /// Absolute.
+    pub source: Option<PathBuf>,
+    pub time: TimeInfo,
+    pub peak_rss_bytes: u64,
+}
+
+#[derive(Debug, Default)]
+pub struct Records {
+    pub read: Vec<Invocation>,
+    /// Of the records that were not to be read.
+    pub heads: Vec<Head>,
+    /// Files that cannot be read (truncated by a crash, say).
+    pub unreadable: Vec<PathBuf>,
+}
+
+/// The records of a session that `select` wants, given the heads of all.
+pub fn read(session: &Path, select: impl FnOnce(&[Head]) -> Vec<bool>) -> Result<Records> {
+    let mut records = Records::default();
     let mut unreadable = Vec::new();
+    let mut heads = Vec::new();
+    let mut readable = Vec::new();
+    let files = list(session)?;
+    let results = in_parallel(&files, |path| read_head(path));
     for (path, result) in files.into_iter().zip(results) {
         match result {
-            Ok(record) => records.push(record),
+            Ok(head) => {
+                heads.push(head);
+                readable.push(path);
+            }
             Err(_) => unreadable.push(path),
         }
     }
-    Ok((records, unreadable))
+
+    let wanted = select(&heads);
+    let mut files = Vec::new();
+    for ((head, path), wanted) in heads.into_iter().zip(readable).zip(wanted) {
+        match wanted {
+            true => files.push(path),
+            false => records.heads.push(head),
+        }
+    }
+    let results = in_parallel(&files, |path| read_file(path));
+    for (path, result) in files.into_iter().zip(results) {
+        match result {
+            Ok(record) => records.read.push(record),
+            Err(_) => unreadable.push(path),
+        }
+    }
+    unreadable.sort();
+    records.unreadable = unreadable;
+    Ok(records)
 }
 
 fn read_file(path: &Path) -> Result<Invocation> {
-    if !is_compressed(path) {
-        return Invocation::read(path);
-    }
     let mut data = Vec::new();
-    let file = fs::File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
-    flate2::read::GzDecoder::new(file)
+    open(path)?
         .read_to_end(&mut data)
-        .with_context(|| format!("cannot decompress {}", path.display()))?;
+        .with_context(|| format!("cannot read {}", path.display()))?;
     Invocation::from_slice(&data).with_context(|| format!("invalid record {}", path.display()))
+}
+
+fn read_head(path: &Path) -> Result<Head> {
+    let mut head = None;
+    let reader = BufReader::with_capacity(16 << 10, open(path)?);
+    // Not being at the end of the record then is an error.
+    let end = serde_json::Deserializer::from_reader(reader).deserialize_map(HeadOf(&mut head));
+    head.ok_or_else(|| match end {
+        Ok(()) => anyhow!("not a gnumonic record"),
+        Err(err) => err.into(),
+    })
+    .and_then(|(schema, head)| match schema == invocation::SCHEMA {
+        true => Ok(head),
+        false => bail!("unsupported schema {schema:?}"),
+    })
+    .with_context(|| format!("invalid record {}", path.display()))
+}
+
+fn open(path: &Path) -> Result<Box<dyn Read>> {
+    let file = fs::File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    Ok(match is_compressed(path) {
+        true => Box::new(flate2::read::GzDecoder::new(file)),
+        false => Box::new(file),
+    })
+}
+
+/// Reads a record until it has what a head needs, which the plugin writes at
+/// first: the schema and the head.
+struct HeadOf<'a>(&'a mut Option<(String, Head)>);
+
+impl<'de> Visitor<'de> for HeadOf<'_> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a record")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<(), A::Error> {
+        #[derive(Deserialize)]
+        struct Process {
+            cwd: String,
+        }
+        let mut schema: Option<String> = None;
+        let mut process: Option<Process> = None;
+        let mut unit: Option<UnitInfo> = None;
+        let mut time: Option<TimeInfo> = None;
+        let mut memory: Option<MemoryInfo> = None;
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "schema" => schema = Some(map.next_value()?),
+                "process" => process = Some(map.next_value()?),
+                "unit" => unit = Some(map.next_value()?),
+                "time" => time = Some(map.next_value()?),
+                "memory" => memory = Some(map.next_value()?),
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+            (schema, process, unit, time, memory) = match (schema, process, unit, time, memory) {
+                (Some(schema), Some(process), Some(unit), Some(time), Some(memory)) => {
+                    let head = Head {
+                        source: source_path(&process.cwd, unit.main_input.as_deref()),
+                        cwd: process.cwd,
+                        time,
+                        peak_rss_bytes: memory.peak_rss_bytes,
+                    };
+                    *self.0 = Some((schema, head));
+                    return Ok(());
+                }
+                parts => parts,
+            };
+        }
+        Ok(())
+    }
 }
 
 fn is_compressed(path: &Path) -> bool {
@@ -146,6 +261,10 @@ mod tests {
         .to_string()
     }
 
+    fn all(heads: &[Head]) -> Vec<bool> {
+        vec![true; heads.len()]
+    }
+
     fn names(session: &Path) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(dir(session))
             .unwrap()
@@ -166,9 +285,9 @@ mod tests {
         fs::write(dir(session).join("2-10.json"), "{\"schema\":").unwrap();
         fs::write(dir(session).join("4-9.json.tmp"), "").unwrap();
         let pids = || -> (Vec<i64>, usize) {
-            let (records, unreadable) = read(session).unwrap();
-            let pids = records.iter().map(|r| r.process.pid).collect();
-            (pids, unreadable.len())
+            let records = read(session, all).unwrap();
+            let pids = records.read.iter().map(|r| r.process.pid).collect();
+            (pids, records.unreadable.len())
         };
         assert_eq!(pids(), (vec![1, 2, 3], 1));
 
@@ -184,6 +303,39 @@ mod tests {
         assert_eq!(pids(), (vec![1, 2, 3, 5], 1));
         assert_eq!(compress(session).unwrap().0, 5);
         assert_eq!(pids(), (vec![1, 2, 3, 5], 1));
+    }
+
+    #[test]
+    fn only_the_beginning_is_read_of_records_that_are_not_wanted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let session = tmp.path();
+        fs::create_dir(dir(session)).unwrap();
+        // As the plugin orders it, and cut off.
+        let beginning = format!(
+            r#"{{"schema":"{}","gcc":{{}},"process":{{"pid":1,"ppid":0,"cwd":"/p/b","argv":["x"]}},
+            "unit":{{"main_input":"../a.cc"}},
+            "time":{{"start_ns":3,"end_ns":5,"user_ns":0,"sys_ns":0}},
+            "memory":{{"peak_rss_bytes":7}},"functions":[[1,"#,
+            invocation::SCHEMA
+        );
+        fs::write(dir(session).join("1-1.json"), beginning).unwrap();
+        fs::write(dir(session).join("2-1.json"), record(2)).unwrap();
+        compress(session).unwrap();
+        let other = record(3).replace("gnumonic.invocation/", "gnumonic.invocation/x");
+        fs::write(dir(session).join("3-1.json"), other).unwrap();
+        fs::write(dir(session).join("4-1.json"), r#"{"schema": "x"}"#).unwrap();
+
+        let records = read(session, |heads| {
+            heads.iter().map(|h| h.cwd == "/p").collect()
+        })
+        .unwrap();
+        assert_eq!((records.read.len(), records.heads.len()), (1, 1));
+        assert_eq!(records.unreadable.len(), 2);
+        let head = &records.heads[0];
+        assert_eq!(head.source.as_deref(), Some(Path::new("/p/a.cc")));
+        assert_eq!((head.time.wall_ns(), head.peak_rss_bytes), (2, 7));
+        // Wanted, it is not there as a whole.
+        assert_eq!(read(session, all).unwrap().unreadable.len(), 3);
     }
 
     #[test]

@@ -11,12 +11,11 @@
 // using a library in its compiled rather than header-only form changes.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 use serde::Serialize;
 
 use crate::invocation::{BodyKind, Function, Invocation};
-use crate::paths::display_path;
+use crate::paths::Project;
 use crate::strings::Strings;
 
 /// The functions of a build.
@@ -115,7 +114,7 @@ impl Total {
     }
 }
 
-pub fn analyze(records: &[Invocation], root: &Path) -> Functions {
+pub fn analyze(records: &[Invocation], project: &Project) -> Functions {
     let mut names = Strings::default();
     let mut files = Strings::default();
     let mut keys = Strings::default();
@@ -141,7 +140,7 @@ pub fn analyze(records: &[Invocation], root: &Path) -> Functions {
             let file = f.file.map(|path| {
                 *shown
                     .entry(path)
-                    .or_insert_with(|| files.number(&display_path(&r.process.cwd, path, root)))
+                    .or_insert_with(|| files.number(&project.display(&r.process.cwd, path)))
             });
             let name = names.number(strip_clone_suffix(f.name));
             if name as usize == group_of.len() {
@@ -376,7 +375,10 @@ mod tests {
                 }))
             })
             .collect();
-        analyze(&records, Path::new("/p"))
+        analyze(
+            &records,
+            &Project::new(std::path::Path::new("/p"), Default::default()),
+        )
     }
 
     #[test]

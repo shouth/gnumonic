@@ -36,9 +36,10 @@ export function Report({ m }: { m: Model }) {
   const page = usePage();
   const b = m.view.build;
   const command = b.command.join(" ");
+  const scope = b.scope && (b.scope.paths.join(", ") || "everything") + (b.scope.exclude.length ? " without " + b.scope.exclude.join(", ") : "");
   useEffect(() => {
-    document.title = "gnumonic: " + command;
-  }, [command]);
+    document.title = "gnumonic: " + (scope ?? command);
+  }, [scope, command]);
   const status = !b.exit ? "did not finish" : "code" in b.exit ? (b.exit.code === 0 ? "succeeded" : `failed (exit ${b.exit.code})`) : `killed (signal ${b.exit.signal})`;
   const units = useMemo(() => detailsOf(m, page), [m, page]);
   const ok = !!b.exit && "code" in b.exit && b.exit.code === 0;
@@ -56,6 +57,12 @@ export function Report({ m }: { m: Model }) {
             ))}
           </nav>
           <div className="build-id" title={b.project_root}>
+            {scope !== null && (
+              <>
+                <span className="mono strong" title="What this report is of">{scope}</span>
+                <span className="muted"> in </span>
+              </>
+            )}
             <span className="mono">{command}</span>
             <span className={ok ? "muted" : "err"}>
               {" "}

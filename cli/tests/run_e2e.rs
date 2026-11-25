@@ -33,7 +33,9 @@ fn run(cmd: &mut Command) -> Output {
 }
 
 fn records(session: &Path) -> Vec<Invocation> {
-    let (_, mut result, _) = gnumonic::summary::load(session).unwrap();
+    let mut result = gnumonic::records::read(session, |heads| vec![true; heads.len()])
+        .unwrap()
+        .read;
     result.sort_by(|a, b| a.unit.main_input.cmp(&b.unit.main_input));
     result
 }
@@ -156,9 +158,12 @@ fn has_plugin_headers(cxx: &Path) -> bool {
 
 /// HTML report: its totals are the text report's, and its pages render.
 fn check_html(dir: &Path, summary: &[u8]) {
-    let html = run(gnumonic(&dir.join("cache"))
-        .current_dir(dir)
-        .args(["report", "--html", "--", "session"]));
+    let html = run(gnumonic(&dir.join("cache")).current_dir(dir).args([
+        "report",
+        "--html",
+        "--session",
+        "session",
+    ]));
     assert!(
         html.status.success(),
         "{}",
@@ -337,17 +342,21 @@ fn check_capture(cxx: &Path) {
     assert_eq!(files.len(), 3, "{files:?}");
     let compressed = |p: &PathBuf| p.to_string_lossy().ends_with(".json.gz");
     assert!(files.iter().all(compressed), "{files:?}");
-    let (info, loaded, unreadable) = gnumonic::summary::load(&dir.join("session")).unwrap();
-    let summary = gnumonic::summary::summarize(&info, &loaded, Default::default(), unreadable);
+    let loaded = gnumonic::summary::load(&dir.join("session"), Default::default(), false).unwrap();
+    let summary = gnumonic::summary::summarize(&loaded);
     assert_eq!(summary.build.compiler_runs, 3);
     // Shares are rounded per unit.
     let share: u64 = summary.units.iter().map(|u| u.attributed_ns).sum();
     let busy = summary.build.compiler_busy_ns;
     assert!(share.abs_diff(busy) <= 3, "shares {share} vs busy {busy}");
 
-    let report = run(gnumonic(&dir.join("cache"))
-        .current_dir(dir)
-        .args(["report", "--top", "2", "session"]));
+    let report = run(gnumonic(&dir.join("cache")).current_dir(dir).args([
+        "report",
+        "--top",
+        "2",
+        "--session",
+        "session",
+    ]));
     assert!(report.status.success());
     let text = String::from_utf8_lossy(&report.stdout);
     assert!(text.contains("Compile time by phase"), "{text}");
@@ -356,9 +365,13 @@ fn check_capture(cxx: &Path) {
     check_html(dir, &serde_json::to_vec(&summary).unwrap());
 
     // CSV export of the session.
-    let export = run(gnumonic(&dir.join("cache"))
-        .current_dir(dir)
-        .args(["export", "--out", "csv", "session"]));
+    let export = run(gnumonic(&dir.join("cache")).current_dir(dir).args([
+        "export",
+        "--out",
+        "csv",
+        "--session",
+        "session",
+    ]));
     assert!(
         export.status.success(),
         "{}",
@@ -383,6 +396,8 @@ fn check_capture(cxx: &Path) {
         assert!(dir.join("csv").join(table).is_file(), "{table}");
     }
 
+    check_scope(dir);
+
     let session = session_json(&dir.join("session"));
     assert_eq!(session["exit"]["code"], 0);
     assert!(session["end_ns"].as_u64().unwrap() > session["start_ns"].as_u64().unwrap());
@@ -390,6 +405,55 @@ fn check_capture(cxx: &Path) {
         assert!(rec.time.start_ns >= session["start_ns"].as_u64().unwrap());
         assert!(rec.time.end_ns <= session["end_ns"].as_u64().unwrap());
     }
+}
+
+/// Reports of a part of a build with a.cc, b.cc and c.cc.
+fn check_scope(dir: &Path) {
+    let gnumonic = |args: &[&str]| {
+        let out = run(gnumonic(&dir.join("cache"))
+            .current_dir(dir)
+            .args(args)
+            .args(["--session", "session"]));
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+        (out.status.success(), text(&out.stdout), text(&out.stderr))
+    };
+    let (ok, sources, _) = gnumonic(&["sources"]);
+    assert!(ok && sources.starts_with("3 compiler runs, "), "{sources}");
+    for name in ["  a.cc  ", "  b.cc  ", "  c.cc  "] {
+        assert!(sources.contains(name), "{sources}");
+    }
+    assert!(!gnumonic(&["sources", "nothing"]).0);
+
+    let (ok, text, err) = gnumonic(&["report", "a.cc", "b.cc", "nothing", "--exclude", "b.cc"]);
+    assert!(ok, "{err}");
+    assert!(text.starts_with("Report of a.cc, b.cc, nothing without b.cc\n"));
+    assert!(text.contains(": 1 of 3 compiler runs on"), "{text}");
+    assert!(text.contains("Not in this report: 2 compiler runs"));
+    assert_eq!(err, "gnumonic: no compiled source is in nothing\n");
+
+    let (ok, text, _) = gnumonic(&["report", "--exclude", "b.cc", "--brief", "--out", "r.txt"]);
+    assert!(ok && text.is_empty());
+    let text = fs::read_to_string(dir.join("r.txt")).unwrap();
+    assert!(text.contains(": 2 of 3 compiler runs on"), "{text}");
+
+    let (ok, path, _) = gnumonic(&["report", "a.cc", "--html", "--out", "a.html"]);
+    assert!(ok && path == "a.html\n");
+    let page = run(Command::new("node")
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/scripts/render.mjs"))
+        .arg(dir.join("a.html")));
+    assert!(page.status.success(), "{page:?}");
+
+    assert!(gnumonic(&["export", "c.cc", "--out", "c"]).0);
+    let units = fs::read_to_string(dir.join("c/units.csv")).unwrap();
+    assert_eq!(units.lines().count(), 2, "{units}");
+
+    let (ok, _, err) = gnumonic(&["report", "nothing"]);
+    assert!(
+        !ok && err.contains("no compiled source is in nothing"),
+        "{err}"
+    );
+    let (ok, _, err) = gnumonic(&["report", "session"]);
+    assert!(!ok && err.contains("use --session session"), "{err}");
 }
 
 /// `target` relative to `base` (both absolute).
@@ -605,7 +669,9 @@ fn check_cmake(cxx: &Path) {
     );
 
     let mut recs = records(&dir.join("session"));
-    let left_out = gnumonic::checks::leave_out(&mut recs);
+    let runs = recs.len();
+    recs.retain(|r| !gnumonic::checks::is_check(&r.process.cwd));
+    let checks = runs - recs.len();
     // The precompiled header is made in CMakeFiles, but for the project.
     let inputs: Vec<_> = recs
         .iter()
@@ -616,20 +682,20 @@ fn check_cmake(cxx: &Path) {
         assert!(inputs.iter().any(|i| i.ends_with(name)), "{inputs:?}");
     }
     // The compiler's identity and ABI, the check, the probe, and those of IPO.
-    assert!(left_out.runs >= 6, "{left_out:?}");
+    assert!(checks >= 6, "{checks}");
     let report = |args: &[&str]| {
         let out = run(gnumonic(&dir.join("cache"))
             .current_dir(dir)
             .args(["report", "--brief"])
             .args(args)
-            .arg("session"));
+            .args(["--session", "session"]));
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
     let text = report(&[]);
     assert!(text.contains(": 2 compiler runs on"), "{text}");
     assert!(text.contains("Configure checks: "), "{text}");
     let text = report(&["--configure-checks"]);
-    let all = format!(": {} compiler runs", left_out.runs + 2);
+    let all = format!(": {} compiler runs", runs);
     assert!(text.contains(&all), "{text}");
     assert!(!text.contains("Configure checks: "), "{text}");
 }
@@ -679,9 +745,10 @@ fn check_ccache(cxx: &Path) {
         1,
         "ccache miss not measured"
     );
-    let report = run(gnumonic(&dir.join("cache"))
-        .current_dir(dir)
-        .args(["report", "miss"]));
+    let report =
+        run(gnumonic(&dir.join("cache"))
+            .current_dir(dir)
+            .args(["report", "--session", "miss"]));
     assert!(String::from_utf8_lossy(&report.stdout).contains("ccache is in use"));
     let measured = fs::read(dir.join("a.o")).unwrap();
     assert!(measured == plain, "ccache caches another object");

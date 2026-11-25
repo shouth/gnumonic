@@ -31,8 +31,8 @@ the time of each pass on each function, includes and every #include directive,
 passes, garbage collections, gnumonic's own time, timevars) for DuckDB, pandas or SQLite,
 with `configure_check` for such units.
 
-`gnumonic report --html [FILE]` writes a single self-contained HTML file
-(default: `report.html` in the session directory) to explore the same data:
+`gnumonic report --html` writes a single self-contained HTML file
+(`report.html` in the session directory) to explore the same data:
 when each compiler ran, what compile time went to, how the project's headers
 get into its units, and lists of units, functions and templates, headers and
 passes with a page for each. The time of functions is that of the front end and
@@ -44,9 +44,36 @@ allows (`--limit 20` keeps up to 20 items per parent in every list, `--limit
 all` everything, `--limit function-passes=all` one list), counting what it
 leaves out, and says how large the file is.
 
+`--out FILE` writes a report of either kind elsewhere. They are of the latest
+session in `.gnumonic`, or that of `--session DIR`.
+
 The reports show measured data only; they do not judge or advise.
 
 > Status: early development.
+
+### A part of a build
+
+A build can compile much that is not of interest (dependencies, generated code).
+Everything is recorded; reports can be of a part of it:
+
+```sh
+gnumonic sources                        # where the sources are, and what compiling them took
+gnumonic sources src/my_pkg             # further down
+gnumonic report src/my_pkg --html
+gnumonic report src --exclude src/third_party
+```
+
+A report of paths has the units whose source is one of the files or in one of the
+directories, with all their time, also that in headers and templates from
+elsewhere. These paths are the project, then: headers that are not in them (in
+`install/`, say) are from outside. What runs at once (parallelism, memory, the share
+of the build's wall time) is told of all compilers. Only the units of the report are
+read as a whole, which makes it quicker and smaller.
+
+Only where the sources are counts. Sources that a build makes (generated code, unity
+sources, precompiled headers) are in the report with their directory as another path
+(`gnumonic report src/my_pkg build/my_pkg`). A build directory in the project
+(`my_pkg/build`) is left out with `--exclude my_pkg/build`. `gnumonic export` takes the same paths.
 
 ## Installation
 

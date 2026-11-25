@@ -10,11 +10,45 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use crate::checks::{self, LeftOut};
+use crate::checks;
 use crate::functions::{self, Functions};
 use crate::headers::{self, HeaderTotal};
 use crate::invocation::{Invocation, Phase, Timevar};
-use crate::paths::{display_path, normalize};
+use crate::paths::{Project, common_dir, source_path};
+use crate::records::{self, Head};
+use crate::scope::{self, Scope};
+
+/// A session's records as far as a report needs them.
+#[derive(Debug)]
+pub struct Session {
+    pub info: SessionInfo,
+    pub scope: Scope,
+    /// Of the compiler runs the report is of.
+    pub records: Vec<Invocation>,
+    /// The other runs, whose sources are not in the scope.
+    pub others: Vec<Head>,
+    /// Configure checks, which are not in a report unless asked for.
+    pub checks: Vec<Head>,
+    /// Records that could not be read (e.g. truncated by a crash).
+    pub unreadable: Vec<PathBuf>,
+}
+
+/// Compiler runs that are not in a report.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct LeftOut {
+    pub runs: usize,
+    /// Their wall times, summed.
+    pub wall_ns: u64,
+}
+
+impl LeftOut {
+    fn of(heads: &[Head]) -> Self {
+        LeftOut {
+            runs: heads.len(),
+            wall_ns: heads.iter().map(|h| h.time.wall_ns()).sum(),
+        }
+    }
+}
 
 /// What the CLI records about the build itself (session.json).
 #[derive(Debug, Clone, Deserialize)]
@@ -53,9 +87,10 @@ pub struct SessionHost {
 #[derive(Debug, Clone, Serialize)]
 pub struct Summary {
     pub command: Vec<String>,
-    /// Paths below this directory are shown relative to it: the deepest
-    /// directory containing every unit's source (or the build's directory).
-    pub project_root: PathBuf,
+    /// What the report is of, when not of the whole build.
+    pub scope: Option<scope::Named>,
+    #[serde(skip)]
+    pub project: Project,
     pub exit: Option<SessionExit>,
     pub build: BuildStats,
     pub units: Vec<UnitStats>,
@@ -73,12 +108,16 @@ pub struct Summary {
     /// ccache appears to be in use: units served from its cache were not
     /// compiled and are missing.
     pub ccache: bool,
-    /// Configure checks that are not in here.
-    pub left_out: LeftOut,
+    /// Runs whose sources are not in the report's scope.
+    pub others: LeftOut,
+    /// Configure checks that are not in the report.
+    pub checks: LeftOut,
     /// Records that could not be read (e.g. truncated by a crash).
     pub unreadable_records: Vec<PathBuf>,
 }
 
+/// Runs and the sums of their times are those the report is of; what several
+/// do at once is told of all runs of the build.
 #[derive(Debug, Clone, Serialize)]
 pub struct BuildStats {
     /// Wall time of the whole build command.
@@ -136,9 +175,45 @@ pub struct TimevarTotal {
     pub wall_ns: u64,
 }
 
-/// Load a session: session.json and its records, those that cannot be read by
-/// their files.
-pub fn load(dir: &Path) -> Result<(SessionInfo, Vec<Invocation>, Vec<PathBuf>)> {
+/// What is read of a session.
+pub fn load(dir: &Path, scope: Scope, configure_checks: bool) -> Result<Session> {
+    let is_check = |head: &Head| !configure_checks && checks::is_check(&head.cwd);
+    let info = load_info(dir)?;
+    let records = records::read(dir, |heads| {
+        let in_scope = |head: &Head| scope.has_source(head.source.as_deref());
+        heads
+            .iter()
+            .map(|head| !is_check(head) && in_scope(head))
+            .collect()
+    })?;
+    let (checks, others) = records.heads.into_iter().partition(is_check);
+    Ok(Session {
+        info,
+        scope,
+        records: records.read,
+        others,
+        checks,
+        unreadable: records.unreadable,
+    })
+}
+
+/// No records, and all runs but configure checks as the others.
+pub fn load_heads(dir: &Path) -> Result<Session> {
+    let info = load_info(dir)?;
+    let records = records::read(dir, |heads| vec![false; heads.len()])?;
+    let is_check = |head: &Head| checks::is_check(&head.cwd);
+    let (checks, others) = records.heads.into_iter().partition(is_check);
+    Ok(Session {
+        info,
+        scope: Scope::default(),
+        records: Vec::new(),
+        others,
+        checks,
+        unreadable: records.unreadable,
+    })
+}
+
+fn load_info(dir: &Path) -> Result<SessionInfo> {
     let path = dir.join("session.json");
     let session: SessionInfo = serde_json::from_slice(
         &fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?,
@@ -152,24 +227,70 @@ pub fn load(dir: &Path) -> Result<(SessionInfo, Vec<Invocation>, Vec<PathBuf>)> 
             crate::run::SESSION_SCHEMA
         );
     }
-    let (records, unreadable) = crate::records::read(dir)?;
-    Ok((session, records, unreadable))
+    Ok(session)
 }
 
-pub fn summarize(
-    session: &SessionInfo,
-    records: &[Invocation],
-    left_out: LeftOut,
-    unreadable: Vec<PathBuf>,
-) -> Summary {
-    let project_root = project_root(records, Path::new(&session.cwd));
-    let root = project_root.as_path();
-    let end_ns = session
-        .end_ns
-        .or_else(|| records.iter().map(|r| r.time.end_ns).max())
-        .unwrap_or(session.start_ns);
+impl Session {
+    /// The sources of the runs the report is of.
+    pub fn sources(&self) -> Vec<PathBuf> {
+        self.records.iter().filter_map(source).collect()
+    }
 
-    let sweep = sweep(records);
+    /// Fails when there are runs, but none in the scope. Returns the paths of
+    /// the scope that have no part in it.
+    pub fn check_scope(&self) -> Result<Vec<PathBuf>> {
+        let none = self.records.is_empty() && !self.others.is_empty();
+        if let Some(scope) = self.scope.named().filter(|_| none) {
+            bail!("no compiled source is in {scope} (gnumonic sources tells where they are)");
+        }
+        let others = self.others.iter().filter_map(|h| h.source.clone());
+        let sources: Vec<PathBuf> = self.sources().into_iter().chain(others).collect();
+        Ok(self.scope.without(&sources).map(Path::to_owned).collect())
+    }
+
+    /// The time of each record's run in the build (see `Sweep`).
+    pub fn sweep(&self) -> Sweep {
+        let record = |r: &Invocation| (r.time.start_ns, r.time.end_ns, r.memory.peak_rss_bytes);
+        let head = |h: &Head| (h.time.start_ns, h.time.end_ns, h.peak_rss_bytes);
+        let heads = self.others.iter().chain(&self.checks);
+        let runs: Vec<_> = self
+            .records
+            .iter()
+            .map(record)
+            .chain(heads.map(head))
+            .collect();
+        sweep(&runs)
+    }
+
+    /// Of the build command.
+    pub fn wall_ns(&self) -> u64 {
+        let ends = self.records.iter().map(|r| r.time.end_ns);
+        let end_ns = self
+            .info
+            .end_ns
+            .or_else(|| ends.chain(self.others.iter().map(|h| h.time.end_ns)).max());
+        end_ns.map_or(0, |end| end.saturating_sub(self.info.start_ns))
+    }
+
+    fn project(&self) -> Project {
+        let root = match self.scope.has_paths() {
+            true => self.scope.dir(&self.sources()),
+            false => sources_dir(&self.records),
+        };
+        // Paths that share no meaningful prefix: the build's directory.
+        let root = root.unwrap_or_else(|| self.info.cwd.clone().into());
+        Project::new(&root, self.scope.clone())
+    }
+}
+
+fn source(r: &Invocation) -> Option<PathBuf> {
+    source_path(&r.process.cwd, r.unit.main_input.as_deref())
+}
+
+pub fn summarize(session: &Session) -> Summary {
+    let project = session.project();
+    let records = session.records.as_slice();
+    let sweep = session.sweep();
 
     let mut units: Vec<UnitStats> = Vec::with_capacity(records.len());
     let mut phases = Phase::ALL.map(|p| (p, 0));
@@ -184,7 +305,7 @@ pub fn summarize(
         }
         units.push(UnitStats {
             index,
-            source: source_name(r, root),
+            source: source_name(r, &project),
             variant: None,
             wall_ns: r.time.wall_ns(),
             attributed_ns: sweep.attributed[index],
@@ -208,7 +329,7 @@ pub fn summarize(
     let sources: Vec<String> = units.iter().map(|u| u.source.clone()).collect();
     for (u, v) in units
         .iter_mut()
-        .zip(variant_labels(&sources, records, root))
+        .zip(variant_labels(&sources, records, &project))
     {
         u.variant = v;
     }
@@ -230,19 +351,15 @@ pub fn summarize(
 
     let compiler_wall_ns: u64 = records.iter().map(|r| r.time.wall_ns()).sum();
     let build = BuildStats {
-        wall_ns: end_ns.saturating_sub(session.start_ns),
-        cpus: session.host.cpus,
+        wall_ns: session.wall_ns(),
+        cpus: session.info.host.cpus,
         compiler_runs: records.len(),
         failed_runs: records.iter().filter(|r| r.status.errors).count(),
         compiler_wall_ns,
         compiler_cpu_ns: records.iter().map(|r| r.time.user_ns + r.time.sys_ns).sum(),
         gc_ns: records.iter().map(|r| r.gc.wall_ns).sum(),
         compiler_busy_ns: sweep.busy_ns,
-        average_parallelism: if sweep.busy_ns > 0 {
-            compiler_wall_ns as f64 / sweep.busy_ns as f64
-        } else {
-            0.0
-        },
+        average_parallelism: sweep.average_parallelism(),
         max_parallelism: sweep.max_parallelism,
         max_peak_rss_bytes: records
             .iter()
@@ -253,8 +370,9 @@ pub fn summarize(
     };
 
     Summary {
-        command: session.command.clone(),
-        exit: session.exit.clone(),
+        command: session.info.command.clone(),
+        scope: session.scope.named(),
+        exit: session.info.exit.clone(),
         build,
         units,
         phases: phases.to_vec(),
@@ -262,13 +380,14 @@ pub fn summarize(
         timevars,
         timevar_units,
         unread_timevars,
-        functions: functions::analyze(records, root),
-        headers: headers::analyze(records, root),
-        project_root,
-        unmeasured_compilers: session.unmeasured_compilers.clone(),
-        ccache: session.ccache,
-        left_out,
-        unreadable_records: unreadable,
+        functions: functions::analyze(records, &project),
+        headers: headers::analyze(records, &project),
+        project,
+        unmeasured_compilers: session.info.unmeasured_compilers.clone(),
+        ccache: session.info.ccache,
+        others: LeftOut::of(&session.others),
+        checks: LeftOut::of(&session.checks),
+        unreadable_records: session.unreadable.clone(),
     }
 }
 
@@ -276,7 +395,11 @@ pub fn summarize(
 /// it apart from the others: the options not shared by all of them, or, when
 /// some share the same options (one source in several targets), the parts of
 /// their dump directory (where the build puts the object) not shared by all.
-fn variant_labels(sources: &[String], records: &[Invocation], root: &Path) -> Vec<Option<String>> {
+fn variant_labels(
+    sources: &[String],
+    records: &[Invocation],
+    project: &Project,
+) -> Vec<Option<String>> {
     let mut out = vec![None; sources.len()];
     let mut by_source: HashMap<&str, Vec<usize>> = HashMap::new();
     for (i, s) in sources.iter().enumerate() {
@@ -285,7 +408,7 @@ fn variant_labels(sources: &[String], records: &[Invocation], root: &Path) -> Ve
     for indices in by_source.values().filter(|v| v.len() > 1) {
         let options: Vec<Vec<String>> = indices
             .iter()
-            .map(|&i| compile_options(&records[i], root))
+            .map(|&i| compile_options(&records[i], project))
             .collect();
         let mut labels = not_shared(&options, " ");
         if !all_distinct(&labels) {
@@ -350,7 +473,7 @@ fn dump_dir(r: &Invocation) -> Vec<String> {
 /// per-file paths (outputs, dump and dependency files, plugins). Options
 /// whose value is a separate argument are joined with it, and paths are
 /// shown relative to the project root.
-pub fn compile_options(r: &Invocation, root: &Path) -> Vec<String> {
+pub fn compile_options(r: &Invocation, project: &Project) -> Vec<String> {
     const SKIP_WITH_VALUE: &[&str] = &[
         "-o",
         "-MD",
@@ -376,7 +499,7 @@ pub fn compile_options(r: &Invocation, root: &Path) -> Vec<String> {
         "-iwithprefixbefore",
         "-isysroot",
     ];
-    let path = |p: &str| display_path(&r.process.cwd, p, root);
+    let path = |p: &str| project.display(&r.process.cwd, p);
     let mut out = Vec::new();
     let mut args = r.process.argv.iter().skip(1);
     while let Some(a) = args.next() {
@@ -404,38 +527,22 @@ pub fn compile_options(r: &Invocation, root: &Path) -> Vec<String> {
     out
 }
 
-/// The deepest directory that contains every unit's main input (but those of
-/// configure checks, which can be the build system's), so that a
-/// build directory outside the source tree (`../src/...`) still gives short
-/// names. Falls back to the build's directory when the sources share no
-/// meaningful prefix.
-fn project_root(records: &[Invocation], build_cwd: &Path) -> PathBuf {
-    let mut root: Option<PathBuf> = None;
-    for r in records.iter().filter(|r| !checks::is_check(r)) {
-        let Some(input) = r.unit.main_input.as_deref().filter(|s| !s.is_empty()) else {
-            continue;
-        };
-        let path = normalize(&Path::new(&r.process.cwd).join(input));
-        let Some(dir) = path.parent() else { continue };
-        root = Some(match root {
-            None => dir.to_path_buf(),
-            Some(current) => current
-                .components()
-                .zip(dir.components())
-                .take_while(|(a, b)| a == b)
-                .map(|(a, _)| a)
-                .collect(),
-        });
-    }
-    match root {
-        Some(root) if root.components().count() > 2 => root,
-        _ => normalize(build_cwd),
-    }
+/// The deepest directory that contains every unit's source (but those of
+/// configure checks, which can be the build system's), so that a build
+/// directory outside the source tree (`../src/...`) still gives short names.
+fn sources_dir<'a>(records: impl IntoIterator<Item = &'a Invocation>) -> Option<PathBuf> {
+    let sources: Vec<PathBuf> = records
+        .into_iter()
+        .filter(|r| !checks::is_check(&r.process.cwd))
+        .filter_map(source)
+        .collect();
+    // A directory in the root tells nothing.
+    common_dir(sources.iter().filter_map(|s| s.parent())).filter(|dir| dir.components().count() > 2)
 }
 
 /// The main input as given to the compiler, made relative to the project root
 /// when it lies below it.
-fn source_name(r: &Invocation, build_cwd: &Path) -> String {
+fn source_name(r: &Invocation, project: &Project) -> String {
     let Some(input) = r.unit.main_input.as_deref().filter(|s| !s.is_empty()) else {
         return format!(
             "<{} pid {}>",
@@ -443,28 +550,43 @@ fn source_name(r: &Invocation, build_cwd: &Path) -> String {
             r.process.pid
         );
     };
-    display_path(&r.process.cwd, input, build_cwd)
+    project.display(&r.process.cwd, input)
 }
 
-struct Sweep {
-    attributed: Vec<u64>,
-    busy_ns: u64,
-    max_parallelism: usize,
-    max_concurrent_rss: u64,
+/// The build's compiler runs over time.
+pub struct Sweep {
+    /// Of each run: its time with each instant shared equally among the runs
+    /// at that instant.
+    pub attributed: Vec<u64>,
+    pub busy_ns: u64,
+    pub max_parallelism: usize,
+    pub max_concurrent_rss: u64,
+    /// The runs' times, summed.
+    pub total_ns: u64,
 }
 
-/// Walk the compiler processes' start and end times in order. Each instant is
-/// shared equally among the processes running at that instant.
-fn sweep(records: &[Invocation]) -> Sweep {
-    let mut events: Vec<(u64, bool, usize)> = Vec::with_capacity(records.len() * 2);
-    for (i, r) in records.iter().enumerate() {
+impl Sweep {
+    fn average_parallelism(&self) -> f64 {
+        match self.busy_ns {
+            0 => 0.0,
+            busy => self.total_ns as f64 / busy as f64,
+        }
+    }
+}
+
+/// Walk the starts and ends of compiler runs (start, end, peak RSS) in order.
+pub fn sweep(runs: &[(u64, u64, u64)]) -> Sweep {
+    let mut events: Vec<(u64, bool, usize)> = Vec::with_capacity(runs.len() * 2);
+    let mut total_ns = 0;
+    for (i, &(start, end, _)) in runs.iter().enumerate() {
         // Ends sort before starts at the same instant.
-        events.push((r.time.start_ns, true, i));
-        events.push((r.time.end_ns.max(r.time.start_ns), false, i));
+        events.push((start, true, i));
+        events.push((end.max(start), false, i));
+        total_ns += end.saturating_sub(start);
     }
     events.sort_by_key(|&(t, is_start, i)| (t, is_start, i));
 
-    let mut attributed = vec![0f64; records.len()];
+    let mut attributed = vec![0f64; runs.len()];
     let mut active: Vec<usize> = Vec::new();
     let mut busy_ns = 0;
     let mut max_parallelism = 0;
@@ -483,10 +605,7 @@ fn sweep(records: &[Invocation]) -> Sweep {
         if is_start {
             active.push(i);
             max_parallelism = max_parallelism.max(active.len());
-            let rss: u64 = active
-                .iter()
-                .map(|&a| records[a].memory.peak_rss_bytes)
-                .sum();
+            let rss: u64 = active.iter().map(|&a| runs[a].2).sum();
             max_concurrent_rss = max_concurrent_rss.max(rss);
         } else if let Some(pos) = active.iter().position(|&a| a == i) {
             active.swap_remove(pos);
@@ -497,6 +616,7 @@ fn sweep(records: &[Invocation]) -> Sweep {
         busy_ns,
         max_parallelism,
         max_concurrent_rss,
+        total_ns,
     }
 }
 
@@ -523,7 +643,7 @@ pub fn latest_session(dir: &Path) -> Result<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::invocation::test_record;
 
@@ -539,39 +659,97 @@ mod tests {
     #[test]
     fn sweep_shares_overlapping_time() {
         // a: [0, 100), b: [50, 150), c: [200, 300)
-        let records = [record(0, 100, 10), record(50, 150, 20), record(200, 300, 5)];
-        let s = sweep(&records);
+        let s = sweep(&[(0, 100, 10), (50, 150, 20), (200, 300, 5)]);
         assert_eq!(s.attributed, [75, 75, 100]);
         assert_eq!(s.busy_ns, 250);
         assert_eq!(s.max_parallelism, 2);
         assert_eq!(s.max_concurrent_rss, 30);
+        assert_eq!(s.average_parallelism(), 300.0 / 250.0);
         assert_eq!(s.attributed.iter().sum::<u64>(), s.busy_ns);
     }
 
     #[test]
     fn back_to_back_runs_do_not_overlap() {
-        let records = [record(0, 100, 10), record(100, 200, 20)];
-        let s = sweep(&records);
+        let s = sweep(&[(0, 100, 10), (100, 200, 20)]);
         assert_eq!(s.max_parallelism, 1);
         assert_eq!(s.max_concurrent_rss, 20);
     }
 
     #[test]
-    fn project_root_is_the_common_source_directory() {
+    fn the_project_is_in_the_common_source_directory() {
         let mut a = record(0, 1, 0);
         a.unit.main_input = Some("/work/proj/src/a.cc".into());
         let mut b = record(0, 1, 0);
         b.unit.main_input = Some("/work/proj/test/b.cc".into());
-        assert_eq!(
-            project_root(&[a.clone(), b], Path::new("/work/build")),
-            PathBuf::from("/work/proj")
-        );
+        assert_eq!(sources_dir(&[a.clone(), b]), Some("/work/proj".into()));
         let mut c = record(0, 1, 0);
         c.unit.main_input = Some("/other/c.cc".into());
-        assert_eq!(
-            project_root(&[a, c], Path::new("/work/build")),
-            PathBuf::from("/work/build")
+        assert_eq!(sources_dir(&[a, c]), None);
+    }
+
+    pub(crate) fn head(source: &str, start_ns: u64, end_ns: u64) -> Head {
+        Head {
+            cwd: "/src/build".into(),
+            source: Some(source.into()),
+            time: record(start_ns, end_ns, 0).time,
+            peak_rss_bytes: 7,
+        }
+    }
+
+    pub(crate) fn session(paths: &[&str], records: Vec<Invocation>, others: Vec<Head>) -> Session {
+        let info = serde_json::json!({
+            "schema": crate::run::SESSION_SCHEMA, "command": ["make"], "cwd": "/src/build",
+            "start_ns": 0, "end_ns": 1000, "exit": {"code": 0}, "timevars": "auto",
+            "unmeasured_compilers": [], "ccache": false, "host": {"cpus": 4},
+        });
+        let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
+        Session {
+            info: serde_json::from_value(info).unwrap(),
+            scope: Scope::new(Path::new("/src"), &paths, &[]).unwrap(),
+            records,
+            others,
+            checks: Vec::new(),
+            unreadable: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn what_runs_at_once_is_told_of_all_runs() {
+        let records = vec![record(0, 100, 10)];
+        let mut session = session(&["a.cc"], records, vec![head("/src/b.cc", 50, 100)]);
+        session.checks = vec![head("/usr/c.cc", 100, 200)];
+        let s = summarize(&session);
+        assert_eq!((s.build.compiler_runs, s.build.compiler_wall_ns), (1, 100));
+        // Half of the time that the other run was running.
+        assert_eq!(s.units[0].attributed_ns, 75);
+        assert_eq!(s.units[0].source, "a.cc");
+        assert_eq!(s.build.max_parallelism, 2);
+        assert_eq!(s.build.compiler_busy_ns, 200);
+        assert_eq!(s.build.average_parallelism, 250.0 / 200.0);
+        assert_eq!(s.build.max_concurrent_rss_bytes, 17);
+        assert_eq!((s.others.runs, s.others.wall_ns), (1, 50));
+        assert_eq!((s.checks.runs, s.checks.wall_ns), (1, 100));
+        assert!(session.check_scope().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_scope_without_units() {
+        let others = || vec![head("/src/b.cc", 0, 1)];
+        let err = session(&["x"], Vec::new(), others())
+            .check_scope()
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("no compiled source is in x"),
+            "{err}"
         );
+        // Nothing was compiled at all.
+        assert!(
+            session(&["x"], Vec::new(), Vec::new())
+                .check_scope()
+                .is_ok()
+        );
+        let some = session(&["a.cc", "x"], vec![record(0, 1, 0)], others());
+        assert_eq!(some.check_scope().unwrap(), [PathBuf::from("x")]);
     }
 
     #[test]
@@ -581,17 +759,18 @@ mod tests {
         let mut check = record(0, 1, 0);
         check.process.cwd = "/work/proj/b/CMakeFiles/CMakeTmp".into();
         check.unit.main_input = Some("/usr/share/cmake/Modules/CMakeCXXCompilerABI.cpp".into());
-        assert_eq!(
-            project_root(&[check, a], Path::new("/work/build")),
-            PathBuf::from("/work/proj/src")
-        );
+        assert_eq!(sources_dir(&[check, a]), Some("/work/proj/src".into()));
     }
 
     #[test]
     fn source_names_are_relative_to_the_build() {
         let r = record(0, 1, 0);
-        assert_eq!(source_name(&r, Path::new("/src")), "a.cc");
-        assert_eq!(source_name(&r, Path::new("/other")), "/src/a.cc");
+        assert_eq!(source_name(&r, &project("/src")), "a.cc");
+        assert_eq!(source_name(&r, &project("/other")), "/src/a.cc");
+    }
+
+    fn project(root: &str) -> Project {
+        Project::new(Path::new(root), Scope::default())
     }
 
     fn compile(argv: &[&str]) -> Invocation {
@@ -609,7 +788,7 @@ mod tests {
         ];
         let sources = vec!["a.cc".to_string(); 3];
         assert_eq!(
-            variant_labels(&sources, &records, Path::new("/src")),
+            variant_labels(&sources, &records, &project("/src")),
             [
                 Some("-DA=1 -std=c++17".into()),
                 Some("-DA=2 -std=c++17".into()),
@@ -628,7 +807,7 @@ mod tests {
         ];
         let sources = vec!["a.cc".to_string(); 3];
         assert_eq!(
-            variant_labels(&sources, &records[..3], Path::new("/src")),
+            variant_labels(&sources, &records[..3], &project("/src")),
             [
                 Some("lib.dir/src".into()),
                 Some("test/t1.dir".into()),
@@ -638,12 +817,12 @@ mod tests {
         // Neither tells them apart: numbered.
         let same = [records[3].clone(), records[3].clone()];
         assert_eq!(
-            variant_labels(&sources[..2], &same, Path::new("/src")),
+            variant_labels(&sources[..2], &same, &project("/src")),
             [Some("#1".into()), Some("#2".into())]
         );
         // Compiled once: no label.
         assert_eq!(
-            variant_labels(&sources[..1], &records[..1], Path::new("/src")),
+            variant_labels(&sources[..1], &records[..1], &project("/src")),
             [None]
         );
     }
