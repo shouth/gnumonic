@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The embedded view data (gnumonic.view/6), as built by cli/src/view.rs.
+// The embedded view data (gnumonic.view/11), as built by cli/src/view.rs.
 // Columns are parallel arrays; strings are indices into `strings` (-1: none).
 
 export type Sid = number;
@@ -17,6 +17,8 @@ export interface FunctionPart {
   function_bodies: { key: number[]; ns: number[]; units: number[] };
   /** Those declared inline, also by being defined in a class or constexpr. */
   inline_functions: number[];
+  /** Where in the source instances came to be processed: the place most units have, how many those are, and how many places there are. */
+  origins: { key: number[]; place: Sid[]; units: number[]; places: number[] };
 }
 
 /** What only the pages of a unit and of its functions show, read when they do. */
@@ -70,6 +72,7 @@ export interface Main {
   /** The includes the project's files have: edges, and each unit's edges. */
   project_graph: { from: Sid[]; to: Sid[]; to_project: boolean[]; unit: number[]; edge: number[]; read: boolean[] };
   headers: Headers;
+  templates: Templates;
   timevars: Timevars;
 }
 
@@ -226,6 +229,61 @@ export interface Headers {
   below_files: number[];
   /** The same times in each unit whose includes lead to it (row in this). */
   by_unit: { row: number[]; unit: number[]; own_ns: number[]; below_ns: number[] };
+}
+
+/**
+ * Templates with what they make the front end process, by that time. It is of
+ * samples, and what several lead to is in the time of each.
+ */
+export interface Templates {
+  name: Sid[];
+  /** With all it requests, by what was being processed: functions, classes, matching of templates' arguments, variables. */
+  front: number[][];
+  /** Without what it requests. */
+  own_ns: number[];
+  samples: number[];
+  /** Units that instantiate it; 0 when it is only matched. */
+  units: number[];
+  /** What its instances are: 0 functions, 1 classes, 3 variables; 2 when it is only matched. */
+  kind: number[];
+  /** Where it is defined. */
+  file: Sid[];
+  line: number[];
+  /** Distinct instances of functions, classes and variables, known exactly. */
+  instances: number[];
+  /** The part of the front end's time in instances that several units have. */
+  several_ns: number[];
+  /** Left out for having few samples, and by the limit. */
+  few_samples: number;
+  omitted: number;
+  /** All of the front end's time with requests, and the samples that tell it. */
+  all_ns: number;
+  all_samples: number;
+}
+
+/** What only the page of a template shows, read when it does. */
+export interface TemplateDetails {
+  /** Its instances and what they request. */
+  down: RequestRows;
+  /** What requests it, by templates. */
+  up: RequestRows;
+  /** What names in the trees are in. */
+  strings: string[];
+}
+
+/** Nodes of a tree, parents before their children. */
+export interface RequestRows {
+  parent: number[];
+  /** 0 an instance (or a template), 1 a place in the source, 2 what is left out, 3 the arguments the template is matched with. */
+  what: number[];
+  /** An index into the details' strings (-1: the whole), or of what is left out how many it is. */
+  name: number[];
+  /** Of a function some unit optimizes: its number, -1 without one. */
+  key: number[];
+  ns: number[];
+  samples: number[];
+  /** The units that have it, where that is known exactly; -1 elsewhere. */
+  units: number[];
 }
 
 /** The timevars the reports list. */

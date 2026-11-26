@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use gnumonic::invocation::{BodyKind, Invocation, Phase, Timevar};
+use gnumonic::invocation::{BodyKind, Invocation, Phase, RequestItem, RequestKind, Timevar};
 
 const SAMPLE_CXX: &str = r#"
 #include <algorithm>
@@ -63,6 +63,15 @@ int main()
   return t_1_outer(1) + t_1_local(1) + C<int>{1}.t_1_used() + t_1_heavy<200000>() + t_2_twice(1) + t_2_twice(1L)
     + t_6_rec<5>() + plain(1) + Plain().in_class();
 }
+"#;
+
+// Requests on lines 5 and 6, all put off to the end of the unit.
+const REQUESTS_CXX: &str = r#"
+template <class T> struct Held { T v; Held(T t) : v(t) {} int get() const { return int(v); } };
+template <class T> int last(T t) { return Held<T>(t).get(); }
+template <class T> int middle(T t) { return last(t); }
+int first() { return middle(1); }
+int second() { return last(2L); }
 "#;
 
 // Errors in the middle of bodies.
@@ -143,6 +152,7 @@ impl Fixture {
         fs::write(dir.path().join("sample.c"), SAMPLE_C).unwrap();
         fs::write(dir.path().join("broken.cc"), BROKEN_CXX).unwrap();
         fs::write(dir.path().join("bodies.cc"), BODIES_CXX).unwrap();
+        fs::write(dir.path().join("requests.cc"), REQUESTS_CXX).unwrap();
         fs::write(dir.path().join("broken-bodies.cc"), BROKEN_BODIES_CXX).unwrap();
         Fixture {
             cxx: cxx.to_path_buf(),
@@ -346,6 +356,7 @@ fn check_compiler(cxx: &Path) {
         fs::read(f.path("r1.o")).unwrap()
     );
 
+    check_requests(&f, &tag);
     check_bodies(&f, &tag);
     check_includes(&f, &tag);
 }
@@ -656,6 +667,101 @@ fn check_bodies(f: &Fixture, tag: &str) {
 
 /// The coarse phases cover the whole process and agree with GCC's own phase
 /// timevars, which use nearly the same boundaries.
+/// Through which templates, and from where, functions came to be processed.
+fn check_requests(f: &Fixture, tag: &str) {
+    let mut identities = Vec::new();
+    for sampling in ["sampling=0", "sampling=1"] {
+        let without = f.compile("requests.cc", "plain-r.o", None, &[]);
+        let with = f.compile("requests.cc", "plugin-r.o", Some(&[sampling]), &[]);
+        assert_same_output(&with, &without, &format!("{tag} requests"));
+        assert_eq!(
+            fs::read(f.path("plugin-r.o")).unwrap(),
+            fs::read(f.path("plain-r.o")).unwrap(),
+            "{tag} requests: object files differ"
+        );
+        let r = &f.take_records()[0];
+        let req = r.requests.as_ref().expect("requests");
+        let way = |name: &str| -> Vec<String> {
+            let i = r.functions.list.iter().position(|f| f.name == name);
+            let mut at = i.map_or(-1, |i| r.functions.requests[i]);
+            let mut way = Vec::new();
+            while let Ok(n) = usize::try_from(at) {
+                let item = &req.items[req.nodes[n].1];
+                way.push(match (item.kind, usize::try_from(item.function)) {
+                    (RequestKind::Place, _) => {
+                        format!("{}:{}", req.files[item.file as usize], item.line)
+                    }
+                    (_, Ok(row)) => r.functions.list[row].name.clone(),
+                    _ => item.name.clone(),
+                });
+                at = req.nodes[n].0;
+            }
+            way
+        };
+        assert_eq!(
+            way("last<int>"),
+            ["last<int>", "middle<int>", "requests.cc:5"],
+            "{tag}"
+        );
+        assert_eq!(way("last<long int>"), ["last<long int>", "requests.cc:6"]);
+        let get = way("Held<int>::get");
+        assert_eq!(get[1..], ["last<int>", "middle<int>", "requests.cc:5"]);
+        assert!(way("first").is_empty(), "{tag}: no template is involved");
+        let place = |item: &RequestItem| item.kind == RequestKind::Place;
+        assert!(
+            req.items
+                .iter()
+                .all(|i| !place(i) || i.arguments.is_empty())
+        );
+        // All classes, whether or not a sample was taken in them.
+        let held: Vec<u64> = req
+            .classes
+            .iter()
+            .filter(|&&(of, _)| req.class_templates[of].0.starts_with("Held<"))
+            .map(|&(_, identity)| identity)
+            .collect();
+        assert!(held.len() == 2 && held[0] != held[1], "{tag}: {held:?}");
+        if sampling == "sampling=0" {
+            identities = held;
+        } else {
+            let sorted = |mut v: Vec<u64>| {
+                v.sort_unstable();
+                v
+            };
+            // The same in other compiles.
+            assert_eq!(sorted(held), sorted(identities.clone()), "{tag}");
+        }
+        if sampling == "sampling=0" {
+            assert_eq!(req.samples, 0, "{tag}");
+        }
+    }
+
+    // Most of the front end's time is in one template's instance.
+    f.compile("bodies.cc", "plugin-b.o", Some(&["sampling=1"]), &[]);
+    let r = &f.take_records()[0];
+    let req = r.requests.as_ref().expect("requests");
+    let phase = r
+        .phases()
+        .iter()
+        .find(|p| p.0 == Phase::Frontend)
+        .unwrap()
+        .1;
+    let sampled = req.lexing_ns + req.lost_ns + req.nodes.iter().map(|n| n.2).sum::<u64>();
+    assert!(req.samples > 10, "{tag}: {} samples", req.samples);
+    // The clocks of CPU and wall time can run at slightly different rates.
+    assert!(sampled <= phase + phase / 20, "{tag}: {sampled} of {phase}");
+    let heavy: u64 = req
+        .nodes
+        .iter()
+        .filter(|n| {
+            let function = usize::try_from(req.items[n.1].function).ok();
+            function.is_some_and(|i| r.functions.list[i].name.starts_with("t_1_heavy"))
+        })
+        .map(|n| n.2)
+        .sum();
+    assert!(heavy * 2 > sampled, "{tag}: {heavy} of {sampled}");
+}
+
 fn check_phases(tag: &str, rec: &Invocation, tv: &[Timevar]) {
     let phases = rec.phases();
     let total: u64 = phases.iter().map(|(_, ns)| ns).sum();

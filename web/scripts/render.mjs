@@ -54,12 +54,6 @@ async function checkTrees(server, m, wrong) {
   total("all units", all, V.build.compiler_wall_ns);
   walk("all units", all);
   for (const phase of all.children) total(`all units ${phase.label}`, phase, sum(units.map((u) => inPhase(u, phase.ref))));
-  for (const g of m.groups.slice(0, 300)) {
-    const t = F.groupTree(m, g);
-    total(`group ${m.str(g.group)}`, t, g.total + g.frontEnd);
-    walk(`group ${m.str(g.group)}`, t);
-  }
-  for (const g of m.groups.filter((x) => x.total === 0).slice(0, 100)) walk(`group ${m.str(g.group)}`, F.groupTree(m, g));
   for (const f of m.fns.slice(0, 300)) {
     const t = F.functionTree(m, f);
     total(`function ${m.str(f.name)}`, t, f.total + Math.max(f.bodies?.ns ?? 0, f.body));
@@ -72,6 +66,16 @@ async function checkTrees(server, m, wrong) {
       total(`pass ${n}`, t, sum([...m.passByUnit(n).values()]));
     }
   }
+  for (const t of m.templates) {
+    await m.readDetails([], t);
+    const d = m.templateDetails(t);
+    for (const way of ["up", "down"]) {
+      const tree = F.requestTree(m, d, way, m.str(t.name));
+      total(`template ${m.str(t.name)}`, tree, t.front);
+      walk(`template ${m.str(t.name)} ${way}`, tree);
+    }
+    if (t.several > t.front) wrong(`${m.str(t.name)}: more in several units than in all`);
+  }
   for (const file of [...m.headerMap.keys()].slice(0, 100)) {
     const t = F.fileTree(m, file);
     if (t) walk(`file ${m.str(file)}`, t);
@@ -82,13 +86,13 @@ async function checkTrees(server, m, wrong) {
 async function checkRoutes(server, wrong) {
   const { parse } = await server.ssrLoadModule("/src/route.ts");
   for (const [hash, page] of [
-    ["#/units/3", "unit"], ["#/units/-1", "units"], ["#/units/1.5", "units"], ["#/functions/1/2", "function"], ["#/functions/x", "functions"],
+    ["#/units/3", "unit"], ["#/units/-1", "units"], ["#/units/1.5", "units"], ["#/functions/1", "function"], ["#/functions/x", "functions"], ["#/functions/1/2", "functions"], ["#/templates/3", "template"], ["#/templates/x", "templates"],
     ["#/passes/3/units/2", "pass"], ["#/passes/-1/units/0", "passes"], ["#/passes/3/units/-1", "passes"], ["#/passes/3/units/x", "passes"], ["#/nowhere", "overview"],
   ])
     if (parse(hash).page !== page) wrong(`${hash} leads to ${parse(hash).page} instead of ${page}`);
 }
 
-const { view, loadUnit } = readReport(process.argv[2]);
+const { view, loadUnit, loadTemplate } = readReport(process.argv[2]);
 
 const server = await createServer({
   root: dirname(dirname(fileURLToPath(import.meta.url))),
@@ -102,12 +106,12 @@ let pages = 0;
 try {
   const { buildModel } = await server.ssrLoadModule("/src/data/model.ts");
   const { Report } = await server.ssrLoadModule("/src/App.tsx");
-  const m = buildModel(view, loadUnit);
-  const { detailsOf } = await server.ssrLoadModule("/src/App.tsx");
+  const m = buildModel(view, loadUnit, loadTemplate);
+  const { detailsOf, templateOf } = await server.ssrLoadModule("/src/App.tsx");
   const { parse } = await server.ssrLoadModule("/src/route.ts");
   const render = async (hash, found = true) => {
     globalThis.location = { hash };
-    await m.readDetails(detailsOf(m, parse(hash)));
+    await m.readDetails(detailsOf(m, parse(hash)), templateOf(m, parse(hash)));
     pages++;
     try {
       const out = renderToString(createElement(Report, { m }));
@@ -117,18 +121,16 @@ try {
       console.log("RENDER ERROR", hash, String(e.stack).split("\n").slice(0, 4).join(" | "));
     }
   };
-  for (const tab of ["", "units", "functions", "headers", "passes"]) await render("#/" + tab);
+  for (const tab of ["", "units", "functions", "templates", "headers", "passes"]) await render("#/" + tab);
   for (const u of m.units) await render(`#/units/${u}`);
-  for (const g of m.groups.slice(0, 20)) {
-    await render(`#/functions/${g.group}`);
-    for (const k of g.keys.slice(0, 2)) await render(`#/functions/${g.group}/${k}`);
-  }
+  for (const f of m.fns.slice(0, 60)) await render(`#/functions/${f.key}`);
+  for (const t of m.templates.slice(0, 60)) await render(`#/templates/${t.name}`);
   for (const f of [...m.headerMap.keys()].slice(0, 40)) await render(`#/headers/${f}`);
   for (const n of [...m.passSelf(null).keys()].slice(0, 20)) {
     await render(`#/passes/${n}`);
     await render(`#/passes/${n}/units/0`);
   }
-  for (const page of ["units", "functions", "headers", "passes"]) await render(`#/${page}/999999999`, false);
+  for (const page of ["units", "functions", "templates", "headers", "passes"]) await render(`#/${page}/999999999`, false);
   await m.readDetails(m.units);
   await checkTrees(server, m, (what) => {
     failures++;

@@ -4,7 +4,7 @@
 // defined as in the text reports (cli/src/summary.rs, functions.rs, headers.rs);
 // nothing here depends on GCC's details.
 
-import type { BodyRows, FunctionPasses, PassFunctionRows, Sid, UnitDetails, View } from "./types";
+import type { BodyRows, FunctionPasses, PassFunctionRows, Sid, TemplateDetails, UnitDetails, View } from "./types";
 
 /** Time per unit (unit index → ns). */
 export type PerUnit = Map<number, number>;
@@ -26,6 +26,8 @@ export interface FnEntry {
   bodies: { ns: number; units: number } | undefined;
   /** Declared inline, also by being defined in a class or constexpr. */
   inline: boolean;
+  /** Where in the source it came to be processed, of an instance: the place most units have. */
+  origin: { place: Sid; units: number; places: number } | undefined;
 }
 
 export interface GroupEntry {
@@ -43,6 +45,30 @@ export interface GroupEntry {
   allUnits: number;
   /** The front end's time in each unit, of one that no unit optimizes. */
   bodyUnits: Map<number, number> | undefined;
+}
+
+/** A template or function, with what it makes the front end process. */
+export interface TemplateEntry {
+  name: Sid;
+  /** Its row in the view. */
+  row: number;
+  /** The front end's time with what it requests, and the parts of it by what was being processed. */
+  front: number;
+  functions: number;
+  classes: number;
+  matching: number;
+  variables: number;
+  /** 0 a function, 1 a class, 3 a variable, 2 when it is only matched. */
+  kind: number;
+  file: Sid;
+  line: number;
+  /** Without what it requests. */
+  own: number;
+  samples: number;
+  units: number;
+  /** Distinct instances, and the part of the front end's time in those that several units have. */
+  instances: number;
+  several: number;
 }
 
 export interface TimevarEntry {
@@ -111,6 +137,10 @@ export interface Model {
   fnMap: Map<number, FnEntry>;
   groups: GroupEntry[];
   groupMap: Map<Sid, GroupEntry>;
+  templates: TemplateEntry[];
+  templateMap: Map<Sid, TemplateEntry>;
+  /** The header a place ("path:line") is in, when it has a page. */
+  headerOfPlace(place: string): Sid | undefined;
   timevars: TimevarEntry[];
   headers: HeaderEntry[];
   headerMap: Map<Sid, HeaderEntry>;
@@ -122,8 +152,10 @@ export interface Model {
   includeRows: Ranges;
   timevarRows: Ranges;
   /** Whether the details of these units were read; what says so below needs them. */
-  hasDetails(units: number[]): boolean;
-  readDetails(units: number[]): Promise<void>;
+  hasDetails(units: number[], template?: TemplateEntry): boolean;
+  readDetails(units: number[], template?: TemplateEntry): Promise<void>;
+  /** What was read of a template. */
+  templateDetails(t: TemplateEntry): TemplateDetails;
   /** A function's passes in a unit (details); undefined when the report does not have them. */
   passesOf(unit: number, key: number): FnPasses | undefined;
   /** Self time of each pass node in a unit, or summed over all units (null). */
@@ -262,6 +294,9 @@ function unitDetails(load: (unit: number) => Promise<UnitDetails>) {
   };
 }
 
+/** The front end's time in a function's body and that of its optimization. */
+export const timeOfFn = (f: FnEntry) => f.total + Math.max(f.bodies?.ns ?? 0, f.body);
+
 /** The front end's and optimization time of a function or template. */
 export const timeOf = (g: GroupEntry) => g.total + g.frontEnd;
 
@@ -271,8 +306,30 @@ function onlyByName(fns: Iterable<FnEntry>): Map<Sid, FnEntry> {
   return new Map([...byName].filter((e): e is [Sid, FnEntry] => e[1] !== null));
 }
 
-export function buildModel(view: View, loadUnit: (unit: number) => Promise<UnitDetails>): Model {
+/** The details of templates, as they are read. */
+function templateDetails(load: (row: number) => Promise<TemplateDetails>) {
+  const read = new Map<number, TemplateDetails>();
+  const reading = new Map<number, Promise<void>>();
+  return {
+    has: (t: TemplateEntry | undefined) => !t || read.has(t.row),
+    read: async (t: TemplateEntry | undefined) => {
+      if (t) await at(reading, t.row, async () => void read.set(t.row, await load(t.row)));
+    },
+    of: (t: TemplateEntry) => {
+      const d = read.get(t.row);
+      if (!d) throw new Error(`the details of template ${t.row} were not read`);
+      return d;
+    },
+  };
+}
+
+export function buildModel(
+  view: View,
+  loadUnit: (unit: number) => Promise<UnitDetails>,
+  loadTemplate: (row: number) => Promise<TemplateDetails>,
+): Model {
   const details = unitDetails(loadUnit);
+  const ofTemplates = templateDetails(loadTemplate);
   const S = view.strings;
   const U = view.units;
   const nUnits = U.source.length;
@@ -301,6 +358,8 @@ export function buildModel(view: View, loadUnit: (unit: number) => Promise<UnitD
   const inline = new Set(view.inline_functions);
   const FB = view.function_bodies;
   const fnBodies = new Map(FB.key.map((k, i) => [k, { ns: FB.ns[i], units: FB.units[i] }]));
+  const O = view.origins;
+  const origins = new Map(O.key.map((k, i) => [k, { place: O.place[i], units: O.units[i], places: O.places[i] }]));
   const F = view.functions;
   const fnMap = new Map<number, FnEntry>();
   for (let i = 0; i < F.unit.length; i++) {
@@ -310,7 +369,7 @@ export function buildModel(view: View, loadUnit: (unit: number) => Promise<UnitD
       g.keys.push(k);
       return {
         key: k, name: F.name[i], group: g.group, file: F.file[i], line: F.line[i],
-        total: 0, main: 0, units: new Map(), body: 0, bodies: fnBodies.get(k), inline: inline.has(k),
+        total: 0, main: 0, units: new Map(), body: 0, bodies: fnBodies.get(k), inline: inline.has(k), origin: origins.get(k),
       };
     });
     f.total += F.passes_ns[i];
@@ -329,6 +388,17 @@ export function buildModel(view: View, loadUnit: (unit: number) => Promise<UnitD
     e.units++;
   });
 
+  const P = view.templates;
+  const templates = P.name.map((name, row): TemplateEntry => {
+    const [functions, classes, matching, variables] = P.front.map((f) => f[row]);
+    return {
+      name, row, front: functions + classes + matching + variables, functions, classes, matching, variables,
+      own: P.own_ns[row], samples: P.samples[row], units: P.units[row],
+      kind: P.kind[row], file: P.file[row], line: P.line[row],
+      instances: P.instances[row], several: P.several_ns[row],
+    };
+  });
+
   const H = view.headers;
   const included: HeaderEntry[] = H.file.map((file, i) => ({
     file, source: H.source[i], fromProject: H.from_project[i], bytes: H.bytes[i],
@@ -338,6 +408,9 @@ export function buildModel(view: View, loadUnit: (unit: number) => Promise<UnitD
 
   const headers = included.filter((h) => !h.source);
   const groups = [...groupMap.values()].sort((a, b) => timeOf(b) - timeOf(a));
+  const templateMap = new Map(templates.map((t) => [t.name, t]));
+  const headerPaths = lazy(() => new Map([...headerMap.keys()].map((h) => [str(h), h])));
+  const headerMap = new Map(headers.map((h) => [h.file, h]));
   return {
     view, nUnits, str, unitName, passName, wall,
     phase: (p, u) => (u === null ? U.phases[p].reduce((a, b) => a + b, 0) : U.phases[p][u]),
@@ -360,9 +433,12 @@ export function buildModel(view: View, loadUnit: (unit: number) => Promise<UnitD
     })(),
     groups,
     groupMap,
+    templates,
+    templateMap,
+    headerOfPlace: (place) => headerPaths().get(place.slice(0, place.lastIndexOf(":"))),
     timevars: [...timevarMap.values()].sort((a, b) => b.wall - a.wall),
     headers: headers.filter((h) => h.fromProject),
-    headerMap: new Map(headers.map((h) => [h.file, h])),
+    headerMap,
     included: new Map(included.map((h) => [h.file, h])),
     preprocessing: (() => {
       const byUnit: PerUnit = new Map();
@@ -398,8 +474,9 @@ export function buildModel(view: View, loadUnit: (unit: number) => Promise<UnitD
       const all = lazy(() => indexPassFunctions(view.pass_functions));
       return (unit: number | null, node: number) => (unit === null ? all() : details.of(unit).functions()).get(node);
     })(),
-    hasDetails: details.has,
-    readDetails: details.read,
+    hasDetails: (units, template) => details.has(units) && ofTemplates.has(template),
+    readDetails: async (units, template) => void (await Promise.all([details.read(units), ofTemplates.read(template)])),
+    templateDetails: ofTemplates.of,
     passesOf: (unit, key) => details.of(unit).passes().get(key),
   };
 }

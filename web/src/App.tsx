@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useMemo, useState } from "react";
-import { buildModel, type Model } from "./data/model";
-import { loadUnit, loadView } from "./data/load";
+import { buildModel, type Model, type TemplateEntry } from "./data/model";
+import { loadTemplate, loadUnit, loadView } from "./data/load";
 import { WithDetails } from "./components/hooks";
 import { dur } from "./format";
 import { href, usePage, type Page } from "./route";
 import { Overview } from "./pages/Overview";
-import { FunctionsPage, HeadersPage, PassesPage, UnitsPage } from "./pages/Lists";
-import { FunctionPage, GroupPage, HeaderPage, UnitPage } from "./pages/Details";
+import { FunctionsPage, HeadersPage, PassesPage, TemplatesPage, UnitsPage } from "./pages/Lists";
+import { FunctionPage, HeaderPage, TemplatePage, UnitPage } from "./pages/Details";
 import { PassPage } from "./pages/PassPage";
 
 export function App() {
@@ -16,7 +16,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     loadView()
-      .then((v) => setM(buildModel(v, loadUnit)))
+      .then((v) => setM(buildModel(v, loadUnit, loadTemplate)))
       .catch((e) => setError(String(e)));
   }, []);
   if (error) return <div className="splash err">Cannot read the report data: {error}</div>;
@@ -27,7 +27,8 @@ export function App() {
 const NAV: { id: Page["page"]; label: string; href: string; owns: Page["page"][] }[] = [
   { id: "overview", label: "Overview", href: href.overview, owns: [] },
   { id: "units", label: "Units", href: href.units, owns: ["unit"] },
-  { id: "functions", label: "Functions", href: href.functions, owns: ["group", "function"] },
+  { id: "functions", label: "Functions", href: href.functions, owns: ["function"] },
+  { id: "templates", label: "Templates", href: href.templates, owns: ["template"] },
   { id: "headers", label: "Headers", href: href.headers, owns: ["header"] },
   { id: "passes", label: "Passes", href: href.passes, owns: [] },
 ];
@@ -72,7 +73,7 @@ export function Report({ m }: { m: Model }) {
         </div>
       </header>
       <main>
-        <WithDetails m={m} units={units}>{() => <Body m={m} page={page} />}</WithDetails>
+        <WithDetails m={m} units={units} template={templateOf(m, page)}>{() => <Body m={m} page={page} />}</WithDetails>
       </main>
     </>
   );
@@ -90,10 +91,14 @@ export function detailsOf(m: Model, page: Page): number[] {
   switch (page.page) {
     case "unit": return page.unit < m.nUnits ? [page.unit] : [];
     case "pass": return page.unit !== null && page.unit < m.nUnits ? [page.unit] : [];
-    case "group": return of(m.groupMap.get(page.group)?.units.keys());
     case "function": return of(m.fnMap.get(page.key)?.units.keys());
     default: return [];
   }
+}
+
+/** The template whose details a page shows. */
+export function templateOf(m: Model, page: Page): TemplateEntry | undefined {
+  return page.page === "template" ? m.templateMap.get(page.name) : undefined;
 }
 
 function Body({ m, page }: { m: Model; page: Page }) {
@@ -101,10 +106,11 @@ function Body({ m, page }: { m: Model; page: Page }) {
     case "overview": return <Overview m={m} />;
     case "units": return <UnitsPage m={m} />;
     case "functions": return <FunctionsPage m={m} />;
+    case "templates": return <TemplatesPage m={m} />;
     case "headers": return <HeadersPage m={m} />;
     case "unit": return <UnitPage key={page.unit} m={m} u={page.unit} />;
-    case "group": return <GroupPage key={page.group} m={m} g={page.group} />;
-    case "function": return <FunctionPage key={page.key} m={m} g={page.group} k={page.key} />;
+    case "function": return <FunctionPage key={page.key} m={m} k={page.key} />;
+    case "template": return <TemplatePage key={page.name} m={m} name={page.name} />;
     case "header": return <HeaderPage key={page.file} m={m} file={page.file} />;
     case "passes": return <PassesPage m={m} />;
     case "pass": return <PassPage key={`${page.node}:${page.unit}`} m={m} node={page.node} unit={page.unit} />;

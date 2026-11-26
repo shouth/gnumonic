@@ -66,6 +66,21 @@ pub const LISTS: &[List] = &[
         what: "functions under a template or a name several have, by their bodies",
         default: Limit::Count(5),
     },
+    List {
+        name: "templates",
+        what: "templates, with what they request",
+        default: Limit::Count(1000),
+    },
+    List {
+        name: "template-instances",
+        what: "instances of a template, the first level of its tree",
+        default: Limit::Count(20),
+    },
+    List {
+        name: "template-requests",
+        what: "requests at every further level of a template's trees; without \"all\" none below 1% of its time",
+        default: Limit::Count(8),
+    },
 ];
 
 #[derive(Debug, Clone, Default)]

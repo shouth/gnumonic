@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The per-compiler-process record written by the gnumonic plugin
-// (schema "gnumonic.invocation/2"), and normalization of GCC's timevar report.
+// (schema "gnumonic.invocation/6"), and normalization of GCC's timevar report.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -9,7 +9,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-pub const SCHEMA: &str = "gnumonic.invocation/2";
+pub const SCHEMA: &str = "gnumonic.invocation/6";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Invocation {
@@ -26,6 +26,8 @@ pub struct Invocation {
     pub passes: Vec<PassStat>,
     /// Every function that was parsed or optimized.
     pub functions: FunctionTable,
+    /// How templates came to be processed; absent but in C++.
+    pub requests: Option<Requests>,
     /// Include tree; absent for non-C-family compilers (e.g. lto1).
     pub includes: Option<Includes>,
     pub status: Status,
@@ -308,6 +310,97 @@ pub struct FunctionTable {
     pub passes: Vec<Vec<(usize, u64)>>,
     /// The front end's time in the function's body.
     pub bodies: Vec<Option<BodyRow>>,
+    /// How the function's body came to be processed (a node of the record's
+    /// requests), -1 when no template is involved.
+    pub requests: Vec<i64>,
+}
+
+/// How templates came to be processed, as GCC tells it in errors ("required
+/// from here"): trees of requests from places in the source, each of what the
+/// one above needed. Only the first to need an instance is told.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Requests {
+    pub items: Vec<RequestItem>,
+    pub files: Vec<String>,
+    /// (parent or -1, item, CPU ns of the samples taken there, how many those
+    /// are), parents first.
+    pub nodes: Vec<(i64, usize, u64, u64)>,
+    /// Templates of classes: (name, file, line).
+    pub class_templates: Vec<(String, String, i64)>,
+    /// All classes GCC instantiated in the unit, also those that no sample and
+    /// no chain tells of: (class template, what the class is told by in all
+    /// units, made from its template and arguments).
+    pub classes: Vec<(usize, u64)>,
+    /// Items that are variables GCC instantiated in the unit, all of them.
+    pub instances: Vec<usize>,
+    /// Samples taken, also while preprocessing.
+    pub samples: u64,
+    /// CPU time of the samples taken while preprocessing.
+    pub lexing_ns: u64,
+    /// CPU time of samples that were not kept.
+    pub lost_ns: u64,
+}
+
+/// What requests are of: [kind, row in the functions or -1, name of what has no
+/// row, file index or -1, line, the arguments of a template that is matched, the
+/// identity of a class or 0].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(from = "(u8, i64, String, i64, i64, String, u64)")]
+pub struct RequestItem {
+    pub kind: RequestKind,
+    pub function: i64,
+    pub name: String,
+    pub file: i64,
+    pub line: i64,
+    /// As far as they are known; "?" for one that is not.
+    pub arguments: String,
+    /// Of a class that is a template's instance: as in Requests::classes.
+    pub identity: u64,
+}
+
+impl From<(u8, i64, String, i64, i64, String, u64)> for RequestItem {
+    fn from(row: (u8, i64, String, i64, i64, String, u64)) -> Self {
+        let (kind, function, name, file, line, arguments, identity) = row;
+        RequestItem {
+            kind: RequestKind::from_code(kind),
+            function,
+            name,
+            file,
+            line,
+            arguments,
+            identity,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum RequestKind {
+    /// A function's body.
+    Function,
+    /// A class's definition.
+    Class,
+    /// Matching a template's arguments: overload resolution, partial
+    /// specializations, aliases.
+    Template,
+    /// A variable or a member's initializer.
+    Variable,
+    /// A place in the source, where requests start.
+    Place,
+    /// Not a request: a file the front end is in, of samples.
+    File,
+}
+
+impl RequestKind {
+    fn from_code(code: u8) -> Self {
+        match code {
+            0 => RequestKind::Function,
+            1 => RequestKind::Class,
+            2 => RequestKind::Template,
+            3 => RequestKind::Variable,
+            4 => RequestKind::Place,
+            _ => RequestKind::File,
+        }
+    }
 }
 
 /// One function of a unit.
@@ -467,13 +560,30 @@ impl Invocation {
         }
         let record: Invocation = serde_json::from_slice(data)?;
         let f = &record.functions;
-        let parallel = f.passes.len() == f.list.len() && f.bodies.len() == f.list.len();
+        let parallel = [f.passes.len(), f.bodies.len(), f.requests.len()] == [f.list.len(); 3];
         let named = record
             .includes
             .as_ref()
             .is_none_or(|i| i.directive_files.len() == i.directives.len());
         if !parallel || !named {
             bail!("columns of different lengths");
+        }
+        let nodes = record.requests.as_ref().map_or(&[][..], |r| &r.nodes);
+        let items = record.requests.as_ref().map_or(0, |r| r.items.len());
+        let ordered = nodes
+            .iter()
+            .enumerate()
+            .all(|(i, n)| n.0 < i as i64 && n.1 < items);
+        let instances = record.requests.iter().flat_map(|r| &r.instances);
+        let ordered = ordered && instances.into_iter().all(|&i| i < items);
+        let templates = record
+            .requests
+            .as_ref()
+            .map_or(0, |r| r.class_templates.len());
+        let mut classes = record.requests.iter().flat_map(|r| &r.classes);
+        let ordered = ordered && classes.all(|&(of, _)| of < templates);
+        if !ordered || f.requests.iter().any(|&n| n >= nodes.len() as i64) {
+            bail!("requests that refer to nothing");
         }
         Ok(record)
     }
@@ -661,7 +771,8 @@ pub(crate) fn test_value(fields: serde_json::Value) -> serde_json::Value {
         "phase_marks": {},
         "timevars": null,
         "passes": [],
-        "functions": {"list": [], "files": [], "passes": [], "bodies": []},
+        "functions": {"list": [], "files": [], "passes": [], "bodies": [], "requests": []},
+        "requests": null,
         "includes": null,
         "status": {"errors": false},
         "diagnostics": {"markers_without_pass": 0, "stale_pass_frames": 0, "bodies_unmatched": 0,

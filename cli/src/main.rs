@@ -30,6 +30,10 @@ struct Cli {
     #[arg(long, value_enum, default_value_t = TimevarsMode::Auto)]
     timevars: TimevarsMode,
 
+    /// Do not sample the C++ front end (by a timer's signal, every millisecond).
+    #[arg(long)]
+    no_sampling: bool,
+
     /// Compiler driver the build uses that is not on PATH or in a CMake cache
     /// (repeatable).
     #[arg(long = "compiler", value_name = "PATH")]
@@ -202,6 +206,7 @@ fn main() -> ExitCode {
             command: cli.build,
             out: cli.out,
             timevars: cli.timevars,
+            sampling: !cli.no_sampling,
             compilers: cli.compilers,
         })
         .map(|never| match never {}),

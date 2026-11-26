@@ -8,11 +8,12 @@ export type Page =
   | { page: "overview" }
   | { page: "units" }
   | { page: "functions" }
+  | { page: "templates" }
   | { page: "headers" }
   | { page: "passes" }
   | { page: "unit"; unit: number }
-  | { page: "group"; group: number }
-  | { page: "function"; group: number; key: number }
+  | { page: "function"; key: number }
+  | { page: "template"; name: number }
   | { page: "header"; file: number }
   /** A pass instance (pass tree node), over all units or in one. */
   | { page: "pass"; node: number; unit: number | null };
@@ -31,8 +32,9 @@ export function parse(hash: string): Page {
     case "units":
       return parts.length === 2 && ok ? { page: "unit", unit: n[0] } : { page: "units" };
     case "functions":
-      if (parts.length === 3 && ok) return { page: "function", group: n[0], key: n[1] };
-      return parts.length === 2 && ok ? { page: "group", group: n[0] } : { page: "functions" };
+      return parts.length === 2 && ok ? { page: "function", key: n[0] } : { page: "functions" };
+    case "templates":
+      return parts.length === 2 && ok ? { page: "template", name: n[0] } : { page: "templates" };
     case "headers":
       return parts.length === 2 && ok ? { page: "header", file: n[0] } : { page: "headers" };
     case "passes":
@@ -50,11 +52,12 @@ export const href = {
   overview: "#/",
   units: "#/units",
   functions: "#/functions",
+  templates: "#/templates",
   headers: "#/headers",
   passes: "#/passes",
   unit: (u: number) => `#/units/${u}`,
-  group: (g: number) => `#/functions/${g}`,
-  fn: (g: number, k: number) => `#/functions/${g}/${k}`,
+  fn: (key: number) => `#/functions/${key}`,
+  template: (name: number) => `#/templates/${name}`,
   header: (f: number) => `#/headers/${f}`,
   pass: (node: number, unit: number | null = null) => (unit === null ? `#/passes/${node}` : `#/passes/${node}/units/${unit}`),
 };

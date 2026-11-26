@@ -9,6 +9,17 @@ export function dur(ns: number): string {
   return Math.floor(s / 60) + "m " + String(s % 60).padStart(2, "0") + "s";
 }
 
+/** An estimated time: with no more digits than its samples tell. */
+export function estimate(ns: number, samples: number): string {
+  const digits = samples >= 2500 ? 3 : samples >= 100 ? 2 : 1;
+  const ms = ns / 1e6;
+  // toPrecision can go over to exponents, and may round up to the next unit.
+  const round = (x: number) => Number(x.toPrecision(digits));
+  if (round(ms) < 1000) return `≈ ${round(ms) < 1 ? "< 1" : round(ms)} ms`;
+  const s = round(ms / 1000);
+  return `≈ ${s.toFixed(Math.max(0, digits - 1 - Math.floor(Math.log10(s))))} s`;
+}
+
 export function bytes(n: number): string {
   const mib = n / 1048576;
   return mib >= 1024 ? (mib / 1024).toFixed(1) + " GiB" : mib.toFixed(0) + " MiB";

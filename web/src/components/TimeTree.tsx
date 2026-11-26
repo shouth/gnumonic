@@ -24,6 +24,13 @@ interface Props {
   chart?: boolean;
 }
 
+/** A template's page, or that of the only function of a name. */
+function groupLink(m: Model, name: number): string | undefined {
+  if (m.templateMap.has(name)) return href.template(name);
+  const keys = m.groupMap.get(name)?.keys ?? [];
+  return keys.length === 1 ? href.fn(keys[0]) : undefined;
+}
+
 const frontAndBack = (n: FlameNode) => n.ref === "frontend" || n.ref === "backend";
 
 export function TimeTree({ m, root, unit = null, facts, initiallyOpen = frontAndBack, chart = true }: Props) {
@@ -31,15 +38,16 @@ export function TimeTree({ m, root, unit = null, facts, initiallyOpen = frontAnd
   const linkOf = (n: FlameNode) => {
     if (typeof n.ref !== "number") return undefined;
     if (n.kind === "header" && m.headerMap.has(n.ref)) return href.header(n.ref);
-    if (n.kind === "group" && m.groupMap.has(n.ref)) return href.group(n.ref);
+    if (n.kind === "group") return groupLink(m, n.ref);
+    if (n.kind === "place") return href.header(n.ref);
     if (n.kind === "unit") return href.unit(n.ref);
     if (n.kind === "pass") {
       let u = unit;
       for (let a = n.parent; a && u === null; a = a.parent) if (a.kind === "unit" && typeof a.ref === "number") u = a.ref;
       return href.pass(n.ref, u);
     }
-    const f = n.kind === "fn" ? m.fnMap.get(n.ref) : undefined;
-    return f && href.fn(f.group, f.key);
+    const f = n.kind === "fn" || n.kind === "request" ? m.fnMap.get(n.ref) : undefined;
+    return f && href.fn(f.key);
   };
   return (
     <div className={chart ? "time-tree" : undefined}>

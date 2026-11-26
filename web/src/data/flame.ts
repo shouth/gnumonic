@@ -6,10 +6,10 @@
 // chart never suggests more is known than was measured.
 
 import { at, limitNote, once, rowsOf, type BodyNode, type FnEntry, type FnPasses, type GroupEntry, type Model, type PerUnit } from "./model";
-import type { Sid } from "./types";
+import type { Sid, TemplateDetails } from "./types";
 import { plural } from "../format";
 
-export type FlameKind = "root" | "phase" | "part" | "source" | "header" | "group" | "fn" | "pass" | "whole" | "unit" | "rest" | "omitted" | "gc";
+export type FlameKind = "root" | "phase" | "part" | "source" | "header" | "group" | "fn" | "pass" | "whole" | "unit" | "request" | "place" | "rest" | "omitted" | "gc";
 
 export interface FlameNode {
   label: string;
@@ -27,6 +27,8 @@ export interface FlameNode {
   name?: string;
   /** The value is a sum of times that can overlap. */
   summed?: boolean;
+  /** An estimate, of so many samples. */
+  samples?: number;
   /** How many units the value is of, when it is a sum over them or of merged trees. */
   unitCount?: number;
   /** Its children are in an order of their own, like the phases; else they are shown by time. */
@@ -139,7 +141,10 @@ function passNodes(m: Model, p: FnPasses | undefined, total: number): FlameNode[
 
 /** The name of an instance, without what all of its template begin with. */
 export function instanceLabel(group: string, name: string): string {
-  const shared = group.includes("<") ? group.slice(0, group.indexOf("<")) : "";
+  // Only where its arguments are all there is to tell it apart by: an earlier
+  // list of arguments would be cut in two.
+  const first = group.indexOf("<");
+  const shared = first >= 0 && group.indexOf("<...>") === first && first + 5 === group.length ? group.slice(0, first) : "";
   return shared !== "" && name.startsWith(shared) && name.length > shared.length ? "…" + name.slice(shared.length) : name;
 }
 
@@ -216,43 +221,6 @@ export function functionTree(m: Model, f: FnEntry): FlameNode {
   const front = unitsTogether(node("front end", "phase", body.value, "frontend", body.children), body.units);
   const back = unitsTogether(node("optimization", "phase", f.total, "backend", optimizedIn(m, f)), f.units.size);
   return frontAndBack(m.str(f.name), front, back);
-}
-
-/** The time of a template's instances, or of the functions of a name: each one's, in each unit. */
-export function groupTree(m: Model, g: GroupEntry): FlameNode {
-  const name = m.str(g.group);
-  const F = m.view.functions;
-  const rows = [...F.group.keys()].filter((i) => F.group[i] === g.group);
-  const byUnit = bodiesByUnit(m, rows);
-  const fns = g.keys.map((k) => m.fnMap.get(k)!);
-  const bodies = fns.map((f) => bodyOf(m, f, byUnit.get(f.key) ?? new Map()));
-  const known = bodies.reduce((a, b) => a + b.value, 0);
-  const several = g.isTemplate || g.keys.length > 1;
-  const front = node("front end", "phase", Math.max(g.frontEnd, known), "frontend");
-  if (known > 0) {
-    if (several) {
-      front.children = fns
-        .map((f, i) => unitsTogether(instanceNode(name, m.str(f.name), bodies[i].value, f.key, bodies[i].children), bodies[i].units))
-        .filter((n) => n.value > 0)
-        .sort(byValue);
-    } else {
-      unitsTogether(front, bodies[0].units).children = bodies[0].children;
-    }
-    if (front.value > known) {
-      const rest = node("where not optimized", "omitted", front.value - known);
-      rest.title = "Functions of this name that were not optimized, or that share their name, file and line with another";
-      front.children.push(rest);
-    }
-  }
-  if (g.bodyUnits) {
-    // No unit optimizes it: the front end's time in each unit.
-    unitsTogether(front, g.bodyUnits.size).children = inUnits(m, g.bodyUnits, () => []);
-    return frontAndBack(name, front, node("optimization", "phase", 0, "backend"));
-  }
-  const back = node("optimization", "phase", g.total, "backend");
-  if (several) back.children = fns.map((f) => unitsTogether(instanceNode(name, m.str(f.name), f.total, f.key, optimizedIn(m, f)), f.units.size)).sort(byValue);
-  else unitsTogether(back, fns[0].units.size).children = optimizedIn(m, fns[0]);
-  return frontAndBack(name, front, back);
 }
 
 /**
@@ -542,6 +510,40 @@ export function passFunctionsTree(m: Model, unit: number | null, n: number, tota
   if (total > listed) children.push(node("not attributed to any function", "rest", total - listed));
   const root = node(m.passName(n), "pass", total, undefined, children);
   return withParents(root);
+}
+
+/**
+ * A template's instances and what they request (down), or what requests it as
+ * far as places in the source (up): the front end's time.
+ */
+export function requestTree(m: Model, details: TemplateDetails, way: "up" | "down", name: string): FlameNode {
+  const rows = details[way];
+  const list = way === "down" ? "template-instances" : "template-requests";
+  const nodes: FlameNode[] = [];
+  rows.parent.forEach((parent, i) => {
+    const what = rows.what[i];
+    const label = i === 0 ? name : what === 2 ? plural(rows.name[i], "other") : what === 3 ? "matching" : details.strings[rows.name[i]];
+    const first = way === "down" && parent === 0 && i > 0 && what === 0;
+    const n = first ? instanceNode(name, label, rows.ns[i], undefined) : node(label, "request", rows.ns[i]);
+    n.kind = i === 0 ? "root" : what === 1 ? "place" : what === 2 ? "omitted" : what === 3 ? "part" : "request";
+    n.ref = what === 1 ? m.headerOfPlace(label) : rows.key[i] >= 0 ? rows.key[i] : undefined;
+    n.unitCount = i === 0 || rows.units[i] < 0 ? undefined : rows.units[i];
+    n.samples = rows.samples[i];
+    if (what === 1) n.title = "Where in the source it starts";
+    if (what === 2) n.title = "Each less than 1% of the whole, or more than this report keeps; " + limitNote(m.view, parent === 0 ? list : "template-requests", "of these, the largest first");
+    if (what === 3) n.title = "Matching its arguments without processing an instance: overload resolution, partial specializations, aliases";
+    nodes.push(n);
+    if (i > 0) nodes[parent].children.push(n);
+  });
+  if (way === "down") {
+    for (const n of nodes.slice(1)) {
+      const covered = n.children.reduce((a, c) => a + (c.samples ?? 0), 0);
+      const before = n.children.length;
+      withRest(n, "itself", "Without what it requests");
+      if (n.children.length > before) n.children[before].samples = (n.samples ?? 0) - covered;
+    }
+  }
+  return layout(nodes[0]);
 }
 
 /** Places children left to right inside their parent; scales them down if they overflow it. */

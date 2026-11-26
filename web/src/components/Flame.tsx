@@ -5,7 +5,7 @@
 
 import { useMemo } from "react";
 import type { FlameNode } from "../data/flame";
-import { dur, pct, plural } from "../format";
+import { dur, estimate, pct, plural } from "../format";
 import { Tooltip, usePointer, useWidth } from "./hooks";
 
 interface Props {
@@ -102,7 +102,7 @@ export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
         <Tooltip at={pointer.at} width={width} title={pointer.at.of.label}>
           {pointer.at.of.title && <div className="muted">{pointer.at.of.title}</div>}
           <div>
-            {dur(pointer.at.of.value)}
+            {pointer.at.of.samples === undefined ? dur(pointer.at.of.value) : estimate(pointer.at.of.value, pointer.at.of.samples)}
             {pointer.at.of.parent && <span className="muted"> · {pct(pointer.at.of.value, pointer.at.of.parent.value)} of {pointer.at.of.parent.label}</span>}
             {unitsOf(pointer.at.of) && <span className="muted"> · in {unitsOf(pointer.at.of)}</span>}
           </div>
@@ -142,6 +142,8 @@ export function colorClass(n: FlameNode): string {
     case "header": return "fl-h" + (hash(n.label) % 3);
     case "group":
     case "fn": return "fl-c" + (hash(n.label) % 3);
+    case "request":
+    case "place": return "fl-h" + (hash(n.label) % 3);
     case "source":
     case "unit": return "fl-unit";
     case "pass": return "fl-p" + (hash(n.label) % 3);

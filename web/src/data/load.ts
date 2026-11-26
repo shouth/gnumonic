@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { FunctionPart, Main, UnitDetails, View } from "./types";
+import type { FunctionPart, Main, TemplateDetails, UnitDetails, View } from "./types";
 
-const SCHEMA = "gnumonic.view/6";
+const SCHEMA = "gnumonic.view/11";
 
 /** What not every browser has; it takes a small part of the time. */
 const { fromBase64 } = Uint8Array as { fromBase64?: (text: string) => Uint8Array<ArrayBuffer> };
@@ -41,5 +41,7 @@ let view: Promise<View> | undefined;
 
 /** What every page needs. */
 export const loadView = () => (view ??= readView());
+
+export const loadTemplate = (row: number) => part<TemplateDetails>(`template-${row}`);
 
 export const loadUnit = (unit: number) => part<UnitDetails>(`unit-${unit}`);

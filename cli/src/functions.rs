@@ -274,21 +274,24 @@ fn bodies_of<P: std::hash::Hash + Eq>(
         .collect()
 }
 
-fn group_key(name: &str) -> (String, bool) {
+pub fn group_key(name: &str) -> (String, bool) {
     match template_key(name) {
         Some(key) => (key, true),
         None => (name.to_owned(), false),
     }
 }
 
-/// The same function in different units. Functions with internal linkage are
-/// distinct per definition site even when their mangled names are equal.
+/// The same function in different units. Those that every user compiles
+/// (inline functions, instances) are told by their mangled names; others by
+/// where they are defined, too: internal ones, and those of different programs
+/// (main).
 fn identity(f: &Function, file: Option<&str>) -> String {
     let base = match f.asm_name {
         Some(asm) => strip_clone_suffix(asm),
         None => strip_clone_suffix(f.name),
     };
-    if f.public || f.comdat {
+    // An instance that is instantiated explicitly is not COMDAT there.
+    if f.comdat || (f.public && template_key(f.name).is_some()) {
         base.to_owned()
     } else {
         format!("{base}@{}:{}", file.unwrap_or("?"), f.line)
@@ -371,7 +374,7 @@ mod tests {
                     .collect();
                 test_record(serde_json::json!({
                     "process": {"pid": 1, "ppid": 0, "cwd": "/p", "argv": []},
-                    "functions": {"list": list, "files": ["/p/a.h"], "passes": vec![[0; 0]; fns.len()], "bodies": bodies},
+                    "functions": {"list": list, "files": ["/p/a.h"], "passes": vec![[0; 0]; fns.len()], "bodies": bodies, "requests": vec![-1; fns.len()]},
                 }))
             })
             .collect();

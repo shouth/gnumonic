@@ -40,6 +40,8 @@ pub struct RunArgs {
     pub command: Vec<OsString>,
     pub out: Option<PathBuf>,
     pub timevars: TimevarsMode,
+    /// Whether to sample the C++ front end.
+    pub sampling: bool,
     pub compilers: Vec<PathBuf>,
 }
 
@@ -189,10 +191,16 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
         .env("GNUMONIC_SESSION", &session_dir)
         .env("GNUMONIC_PLUGIN_MAP", &plugin_map)
         .env("ASAN_OPTIONS", asan_options(env::var_os("ASAN_OPTIONS")));
-    match args.timevars {
-        TimevarsMode::Auto => cmd.env_remove("GNUMONIC_PLUGIN_ARGS"),
-        TimevarsMode::On => cmd.env("GNUMONIC_PLUGIN_ARGS", "timevars=1"),
-        TimevarsMode::Off => cmd.env("GNUMONIC_PLUGIN_ARGS", "timevars=0"),
+    let timevars = match args.timevars {
+        TimevarsMode::Auto => None,
+        TimevarsMode::On => Some("timevars=1"),
+        TimevarsMode::Off => Some("timevars=0"),
+    };
+    let sampling = (!args.sampling).then_some("sampling=0");
+    let plugin_args: Vec<&str> = timevars.into_iter().chain(sampling).collect();
+    match plugin_args.as_slice() {
+        [] => cmd.env_remove("GNUMONIC_PLUGIN_ARGS"),
+        plugin_args => cmd.env("GNUMONIC_PLUGIN_ARGS", plugin_args.join(" ")),
     };
 
     let waited = spawn_and_wait(&mut cmd);

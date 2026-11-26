@@ -24,6 +24,7 @@ pub mod plugin_cache;
 pub mod preload;
 pub mod records;
 pub mod report;
+pub mod requests;
 pub mod run;
 pub mod scope;
 pub mod setup;

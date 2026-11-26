@@ -13,6 +13,9 @@
 //   - every function whose body the front end processed or that was
 //     optimized: names, definition site, linkage, the front end's time in its
 //     body, and the self time of each optimization pass run on it
+//   - in C++, through which templates and from where in the source each
+//     function's body came to be processed, and samples of what the front end
+//     worked on, with the same for templates
 //   - the include tree of C-family translation units, and every #include
 //     directive (also those an include guard skips)
 //   - garbage collection: every collection's start and duration, and per pass
@@ -36,6 +39,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cinttypes>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -52,6 +56,7 @@
 #include <fcntl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #include <gcc-plugin.h>
@@ -96,6 +101,13 @@ extern struct cpp_dir *get_added_cpp_dirs(incpath_kind) __attribute__((weak));
 // DECL_CLONED_FUNCTION_P).
 extern struct saved_scope *scope_chain __attribute__((weak));
 extern tree cp_global_trees[CPTI_MAX] __attribute__((weak));
+extern struct tinst_level *current_instantiation(void) __attribute__((weak));
+extern const char *type_as_string(tree, int) __attribute__((weak));
+extern const char *expr_as_string(tree, int) __attribute__((weak));
+extern const char *decl_as_string(tree, int) __attribute__((weak));
+// Its parameter is not the same in all versions.
+extern decltype(most_general_template) most_general_template __attribute__((weak));
+extern void walk_specializations(bool, void (*)(bool, spec_entry *, void *), void *) __attribute__((weak));
 #if GCCPLUGIN_VERSION_MAJOR >= 14
 #include <json.h>
 #endif
@@ -104,7 +116,7 @@ int plugin_is_GPL_compatible;
 
 namespace {
 
-constexpr const char *kSchema = "gnumonic.invocation/2";
+constexpr const char *kSchema = "gnumonic.invocation/6";
 constexpr const char *kMarkerName = "*gnumonic_marker";
 
 std::uint64_t now_ns()
@@ -131,6 +143,7 @@ struct Config
   // GCC 15 they use clock_gettime and are cheap, so enable them by default only
   // there. Overridable with -fplugin-arg-gnumonic-timevars=0|1.
   bool timevars = GCCPLUGIN_VERSION_MAJOR >= 15;
+  bool sampling = true;
 };
 
 // One pass instance of the pipeline (a pass name can occur at several places:
@@ -192,6 +205,9 @@ struct FunctionStat
   std::vector<std::pair<std::size_t, std::uint64_t>> by_pass;
   bool has_body = false;
   Body body {};
+  // How its body came to be processed (index into requests), -1 when no
+  // template is involved.
+  long request = -1;
 };
 
 struct Frame
@@ -210,6 +226,7 @@ struct BodyFrame
   std::uint64_t start;
   // What is not this body's own time.
   std::uint64_t children_ns;
+  long request;
 };
 
 Config config;
@@ -224,6 +241,8 @@ std::unordered_map<const opt_pass *, std::size_t> pass_index_by_ptr;
 
 std::vector<Frame> pass_stack;
 std::unordered_map<unsigned, FunctionStat> function_stats;
+
+bool is_cxx;
 
 std::uint64_t markers_without_pass;
 
@@ -272,10 +291,11 @@ enum class Hook
   ParseStart,
   Include,
   FileChange,
-  DirectiveFiles
+  DirectiveFiles,
+  Samples
 };
 const char *const kHooks[] = { "pass_start", "pass_end", "body_start", "body_end", "parse_start", "include",
-  "file_change", "directive_files" };
+  "file_change", "directive_files", "samples" };
 constexpr std::size_t kHookCount = sizeof kHooks / sizeof *kHooks;
 
 struct HookStat
@@ -519,6 +539,766 @@ void update_linkage(FunctionStat &stat, tree decl)
 }
 
 // ---------------------------------------------------------------------------
+// Template requests
+//
+// Processing a template's instance makes the front end process others. GCC
+// keeps that chain (the "required from here" of its errors), also for instances
+// it puts off to the end of the unit, with the place in the source it starts
+// at. The chains of a unit are kept as a tree: a place, then the templates'
+// instances from the outermost one in. A function's body is at one node, that
+// of the first to need it; later ones leave no trace.
+//
+// Timed are the bodies of functions only. What else the front end does
+// (classes, overload resolution, declarations) is sampled: a timer's signal
+// notes the chain at that moment, and where no template is involved the file.
+
+enum class RequestKind
+{
+  // As numbered in the record.
+  Function,
+  Class,
+  // Matching or substituting arguments of a template (overload resolution,
+  // partial specializations, aliases...); told by the template, not by an instance.
+  Template,
+  Variable,
+  // A place in the source.
+  Place,
+  // A file, of samples without a chain.
+  File
+};
+
+// What is in a chain.
+struct RequestItem
+{
+  RequestKind kind;
+  // Kept from being collected until it has a name (see name_requests).
+  tree node;
+  unsigned uid;
+  std::string name;
+  std::string file;
+  int line;
+  // Of a template: its arguments as far as they are known (kept like the node).
+  std::vector<tree> arguments;
+  std::string arguments_name;
+  // Of a class: what it is told by in all units (see Identities).
+  std::uint64_t identity;
+};
+
+struct Request
+{
+  long parent;
+  std::size_t item;
+  // Samples at this node.
+  std::uint64_t cpu_ns;
+  std::uint64_t samples;
+};
+
+std::vector<RequestItem> request_items;
+std::unordered_map<const void *, std::size_t> request_item_of_tree;
+std::unordered_map<std::string, std::size_t> request_item_of_place;
+// By the bytes of the template and its arguments, which are kept.
+std::unordered_map<std::string, std::size_t> request_item_of_arguments;
+std::vector<Request> requests;
+std::unordered_map<std::uint64_t, long> request_index;
+
+long request_at(long parent, std::size_t item)
+{
+  std::uint64_t key = (static_cast<std::uint64_t>(parent + 1) << 32) | item;
+  auto inserted = request_index.emplace(key, static_cast<long>(requests.size()));
+  if (inserted.second) {
+    requests.push_back(Request { parent, item, 0, 0 });
+  }
+  return inserted.first->second;
+}
+
+std::unordered_map<std::uint64_t, std::size_t> request_item_of_location;
+
+std::size_t place_item_at(RequestKind kind, location_t loc)
+{
+  expanded_location place = expand_location(loc);
+  std::string file = place.file ? place.file : "";
+  int line = kind == RequestKind::Place ? place.line : 0;
+  std::string key = file + ':' + std::to_string(line) + (kind == RequestKind::Place ? "p" : "f");
+  auto inserted = request_item_of_place.emplace(std::move(key), request_items.size());
+  if (inserted.second) {
+    request_items.push_back(
+      RequestItem { kind, NULL_TREE, 0, std::string(), std::move(file), line, std::vector<tree>(), std::string(), 0 });
+  }
+  return inserted.first->second;
+}
+
+// Few places are asked for again and again.
+std::size_t place_item(RequestKind kind, location_t loc)
+{
+  std::uint64_t key = static_cast<std::uint64_t>(loc) * 2 + (kind == RequestKind::Place ? 1 : 0);
+  auto found = request_item_of_location.find(key);
+  if (found != request_item_of_location.end()) {
+    return found->second;
+  }
+  std::size_t item = place_item_at(kind, loc);
+  request_item_of_location.emplace(key, item);
+  return item;
+}
+
+// A level of a chain, noted as a run of words: what it is of, how many of a
+// template's arguments follow, and those. A level for matching names the
+// template, which it keeps with the arguments in one of two forms. While they
+// are deduced, some are not known yet.
+typedef std::uintptr_t Word;
+constexpr std::size_t kMaxArguments = 16;
+
+Word word(tree t) { return reinterpret_cast<Word>(t); }
+tree tree_of(Word w) { return reinterpret_cast<tree>(w); }
+
+// Writes the arguments from `at` on, as far as there is room; packs are
+// written as what they hold. Nothing is allocated (see on_sample).
+std::size_t note_arguments(tree arguments, Word *at, std::size_t room)
+{
+  std::size_t count = 0;
+  // Of the template itself, not of those around it.
+  while (arguments && TREE_CODE(arguments) == TREE_VEC && TREE_VEC_LENGTH(arguments) > 0) {
+    tree last = TREE_VEC_ELT(arguments, TREE_VEC_LENGTH(arguments) - 1);
+    if (!last || TREE_CODE(last) != TREE_VEC) {
+      break;
+    }
+    arguments = last;
+  }
+  if (!arguments || TREE_CODE(arguments) != TREE_VEC) {
+    return 0;
+  }
+  for (int i = 0; i < TREE_VEC_LENGTH(arguments); ++i) {
+    tree argument = TREE_VEC_ELT(arguments, i);
+    tree pack = argument && ARGUMENT_PACK_P(argument) ? ARGUMENT_PACK_ARGS(argument) : NULL_TREE;
+    int length = pack && TREE_CODE(pack) == TREE_VEC ? TREE_VEC_LENGTH(pack) : 1;
+    for (int k = 0; k < length; ++k) {
+      if (count == room) {
+        return count;
+      }
+      at[count++] = word(pack ? TREE_VEC_ELT(pack, k) : argument);
+    }
+  }
+  return count;
+}
+
+// Words for one level; 0 when there is no room.
+std::size_t note_level(const tinst_level *level, Word *at, std::size_t room)
+{
+  if (room < 2 + kMaxArguments) {
+    return 0;
+  }
+  tree node = level->tldcl;
+  tree arguments = level->targs;
+  if (!arguments && node && TREE_CODE(node) == TREE_LIST) {
+    arguments = TREE_VALUE(node);
+    node = TREE_PURPOSE(node);
+  }
+  at[0] = word(node);
+  at[1] = node && TREE_CODE(node) == TEMPLATE_DECL ? note_arguments(arguments, at + 2, kMaxArguments) : 0;
+  return 2 + at[1];
+}
+
+// False for what is not followed (constraints, say).
+bool request_kind(tree node, RequestKind &kind)
+{
+  if (!node) {
+    return false;
+  }
+  if (TYPE_P(node)) {
+    kind = RequestKind::Class;
+    return CLASS_TYPE_P(node);
+  }
+  switch (TREE_CODE(node)) {
+  case FUNCTION_DECL:
+    kind = RequestKind::Function;
+    return true;
+  case TEMPLATE_DECL:
+    kind = RequestKind::Template;
+    return true;
+  case VAR_DECL:
+  case FIELD_DECL:
+    kind = RequestKind::Variable;
+    return true;
+  default:
+    return false;
+  }
+}
+
+// The item of what a level is of.
+std::size_t request_item(RequestKind kind, tree node, const Word *arguments, std::size_t count)
+{
+  std::pair<std::unordered_map<std::string, std::size_t>::iterator, bool> of_arguments;
+  if (count > 0) {
+    std::string key(reinterpret_cast<const char *>(&node), sizeof node);
+    key.append(reinterpret_cast<const char *>(arguments), count * sizeof *arguments);
+    of_arguments = request_item_of_arguments.emplace(std::move(key), request_items.size());
+    if (!of_arguments.second) {
+      return of_arguments.first->second;
+    }
+  } else {
+    auto inserted = request_item_of_tree.emplace(node, request_items.size());
+    if (!inserted.second) {
+      return inserted.first->second;
+    }
+  }
+  unsigned uid = DECL_P(node) ? DECL_UID(node) : 0;
+  std::vector<tree> list;
+  for (std::size_t i = 0; i < count; ++i) {
+    list.push_back(tree_of(arguments[i]));
+  }
+  request_items.push_back(
+    RequestItem { kind, node, uid, std::string(), std::string(), 0, std::move(list), std::string(), 0 });
+  return request_items.size() - 1;
+}
+
+// The node of `node` under `parent`, which is `parent` itself when that is of
+// the same or it is not followed.
+long request_of(long parent, tree node, const Word *arguments, std::size_t count)
+{
+  RequestKind kind;
+  if (!request_kind(node, kind)) {
+    return parent;
+  }
+  std::size_t item = request_item(kind, node, arguments, count);
+  if (parent >= 0 && requests[parent].item == item) {
+    return parent;
+  }
+  return request_at(parent, item);
+}
+
+// A chain from the innermost level out, and the place its outermost level is
+// at. Most chains begin as the one before, from the outside.
+long request_of_chain(const Word *words, std::size_t count, location_t place)
+{
+  struct Level
+  {
+    std::vector<Word> words;
+    long request;
+  };
+  static std::vector<Level> last;
+  static std::size_t last_count;
+  static location_t last_place;
+  static long last_start = -1;
+  static std::vector<std::size_t> levels;
+  levels.clear();
+  for (std::size_t at = 0; at < count; at += 2 + words[at + 1]) {
+    levels.push_back(at);
+  }
+  bool same = last_start >= 0 && place == last_place;
+  if (!same) {
+    last_start = request_at(-1, place_item(RequestKind::Place, place));
+    last_place = place;
+  }
+  long request = last_start;
+  std::size_t depth = 0;
+  for (; !levels.empty(); ++depth) {
+    const Word *level = words + levels.back();
+    std::size_t length = 2 + level[1];
+    levels.pop_back();
+    same = same && depth < last_count && last[depth].words.size() == length
+      && std::equal(level, level + length, last[depth].words.begin());
+    if (same) {
+      request = last[depth].request;
+      continue;
+    }
+    request = request_of(request, tree_of(level[0]), level + 2, level[1]);
+    if (depth == last.size()) {
+      last.emplace_back();
+    }
+    last[depth].words.assign(level, level + length);
+    last[depth].request = request;
+  }
+  last_count = depth;
+  return request;
+}
+
+// How the body of a function that starts now came to be processed.
+long current_request(tree decl)
+{
+  static std::vector<Word> words;
+  std::size_t count = 0;
+  location_t place = UNKNOWN_LOCATION;
+  for (const tinst_level *level = current_instantiation(); level; level = level->next) {
+    words.resize(std::max(words.size(), count + 2 + kMaxArguments));
+    count += note_level(level, words.data() + count, words.size() - count);
+    place = level->locus;
+  }
+  if (count == 0) {
+    return -1;
+  }
+  return request_of(request_of_chain(words.data(), count, place), decl, nullptr, 0);
+}
+
+// Samples are taken in a signal handler, which can only note what GCC's
+// variables hold; they are put into the tree at the next function body or
+// garbage collection, while the trees they refer to are still there.
+
+struct Sample
+{
+  std::uint64_t cpu_ns;
+  // Of its chain, or where the front end is when it has none.
+  location_t place;
+  // How many words its chain is.
+  std::uint32_t words;
+};
+
+constexpr long kSampleNs = 1000000;
+constexpr std::size_t kMaxSamples = 1 << 16;
+constexpr std::size_t kMaxSampleWords = 1 << 21;
+Sample *samples;
+Word *sample_words;
+volatile std::size_t sample_count;
+volatile std::size_t sample_word_count;
+volatile sig_atomic_t sampling;
+int sample_timer;
+std::uint64_t sample_cpu;
+// Of samples taken while the source was preprocessed, which C++ does before all else.
+std::uint64_t samples_lexing_ns;
+// Of those there was no room for.
+std::uint64_t samples_lost_ns;
+std::uint64_t samples_taken;
+
+std::uint64_t thread_cpu_ns()
+{
+  timespec ts;
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+  return static_cast<std::uint64_t>(ts.tv_sec) * 1000000000u + static_cast<std::uint64_t>(ts.tv_nsec);
+}
+
+void on_sample(int, siginfo_t *, void *)
+{
+  if (!sampling) {
+    return;
+  }
+  int saved_errno = errno;
+  std::uint64_t cpu = thread_cpu_ns();
+  std::uint64_t ns = cpu - sample_cpu;
+  sample_cpu = cpu;
+  // The plugin's own work and garbage collections are known exactly.
+  if (own_depth == 0 && !gc_start) {
+    std::size_t n = sample_count;
+    std::size_t first = sample_word_count;
+    std::size_t at = first;
+    location_t place = input_location;
+    const tinst_level *level = current_instantiation();
+    while (level) {
+      std::size_t words = note_level(level, sample_words + at, kMaxSampleWords - at);
+      if (words == 0) {
+        break;
+      }
+      at += words;
+      place = level->locus;
+      level = level->next;
+    }
+    if (n < kMaxSamples && !level) {
+      samples[n] = Sample { ns, place, static_cast<std::uint32_t>(at - first) };
+      sample_word_count = at;
+      sample_count = n + 1;
+    } else {
+      samples_lost_ns += ns;
+    }
+  }
+  errno = saved_errno;
+}
+
+// Keeps the handler away while the samples are read.
+class SamplesHeld
+{
+public:
+  SamplesHeld()
+  {
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGPROF);
+    sigprocmask(SIG_BLOCK, &set, &m_previous);
+  }
+  SamplesHeld(const SamplesHeld &) = delete;
+  SamplesHeld &operator=(const SamplesHeld &) = delete;
+  ~SamplesHeld()
+  {
+    sample_count = 0;
+    sample_word_count = 0;
+    sigprocmask(SIG_SETMASK, &m_previous, nullptr);
+  }
+
+private:
+  sigset_t m_previous;
+};
+
+void collect_samples()
+{
+  if (sample_count == 0) {
+    return;
+  }
+  OwnTime own(Hook::Samples);
+  SamplesHeld held;
+  const Word *words = sample_words;
+  for (std::size_t i = 0; i < sample_count; ++i) {
+    const Sample &s = samples[i];
+    long request = s.words > 0 ? request_of_chain(words, s.words, s.place)
+                               : request_at(-1, place_item(RequestKind::File, s.place));
+    words += s.words;
+    requests[request].cpu_ns += s.cpu_ns;
+    ++requests[request].samples;
+    ++samples_taken;
+  }
+}
+
+// Samples since the last file change, when there is another one.
+void samples_were_lexing()
+{
+  if (sample_count == 0) {
+    return;
+  }
+  SamplesHeld held;
+  for (std::size_t i = 0; i < sample_count; ++i) {
+    samples_lexing_ns += samples[i].cpu_ns;
+    ++samples_taken;
+  }
+}
+
+// Without librt, which the timer functions of older glibcs are in and which
+// GCC need not have loaded.
+void start_sampling()
+{
+#if defined(__linux__) && defined(__LP64__) && defined(SYS_timer_create)
+  struct sigaction previous;
+  if (!config.sampling || !is_cxx || &current_instantiation == nullptr
+    || sigaction(SIGPROF, nullptr, &previous) != 0 || (previous.sa_flags & SA_SIGINFO)
+    || previous.sa_handler != SIG_DFL) {
+    return;
+  }
+  samples = XNEWVEC(Sample, kMaxSamples);
+  sample_words = XNEWVEC(Word, kMaxSampleWords);
+  struct sigaction action {};
+  action.sa_sigaction = on_sample;
+  action.sa_flags = SA_SIGINFO | SA_RESTART;
+  sigemptyset(&action.sa_mask);
+  // It stays, as a signal can still be on its way when the timer is gone.
+  if (sigaction(SIGPROF, &action, nullptr) != 0) {
+    return;
+  }
+  sigevent event {};
+  event.sigev_notify = SIGEV_SIGNAL;
+  event.sigev_signo = SIGPROF;
+  if (syscall(SYS_timer_create, CLOCK_MONOTONIC, &event, &sample_timer) != 0) {
+    return;
+  }
+  itimerspec interval {};
+  interval.it_interval.tv_nsec = kSampleNs;
+  interval.it_value = interval.it_interval;
+  sample_cpu = thread_cpu_ns();
+  sampling = 1;
+  syscall(SYS_timer_settime, sample_timer, 0, &interval, nullptr);
+#endif
+}
+
+// Numbers for types that are the same in all units, without writing out the
+// names of all classes, which takes a good part of the time that their
+// instantiation does: a class is told by its template and the numbers of its
+// arguments. What types are made of in other ways is told by its name.
+class Identities
+{
+public:
+  std::uint64_t of_class(tree type)
+  {
+    auto found = m_of_class.find(type);
+    if (found != m_of_class.end()) {
+      return found->second;
+    }
+    tree info = CLASSTYPE_TEMPLATE_INFO(type);
+    std::uint64_t id = combine(of_template(most_general_template(TI_TEMPLATE(info))), of_arguments(TI_ARGS(info)));
+    m_of_class.emplace(type, id);
+    return id;
+  }
+
+private:
+  static std::uint64_t combine(std::uint64_t a, std::uint64_t b)
+  {
+    a ^= b + 0x9e3779b97f4a7c15u + (a << 6) + (a >> 2);
+    a *= 0xff51afd7ed558ccdu;
+    return a ^ (a >> 32);
+  }
+
+  static std::uint64_t of_string(const char *s)
+  {
+    std::uint64_t id = 0xcbf29ce484222325u;
+    for (; *s; ++s) {
+      id = (id ^ static_cast<unsigned char>(*s)) * 0x100000001b3u;
+    }
+    return id;
+  }
+
+  // By its name with its scope; where it is declared first is not the same in
+  // all units. What is in an anonymous namespace is another in each.
+  std::uint64_t of_template(tree tmpl)
+  {
+    auto found = m_of_template.find(tmpl);
+    if (found != m_of_template.end()) {
+      return found->second;
+    }
+    tree result = DECL_TEMPLATE_RESULT(tmpl);
+    // GCC numbers unnamed ones.
+    // Not TYPE_UNNAMED_P, which calls into the C++ front end in GCC 16.
+    tree type_name = TYPE_NAME(TREE_TYPE(tmpl));
+    bool unnamed = type_name && DECL_NAME(type_name) && IDENTIFIER_ANON_P(DECL_NAME(type_name));
+    const char *name = unnamed ? type_as_string(TREE_TYPE(tmpl), 0) : lang_hooks.decl_printable_name(result, 1);
+    std::uint64_t id = of_string(name);
+    // Neither these nor local ones, whose function is not in the name, are
+    // declared more than once.
+    if (unnamed || decl_function_context(result)) {
+      id = combine(id, static_cast<std::uint64_t>(expand_location(DECL_SOURCE_LOCATION(tmpl)).line));
+    }
+    if (std::strstr(name, "{anonymous}")) {
+      id = combine(id, of_string(main_input_filename ? main_input_filename : ""));
+    }
+    m_of_template.emplace(tmpl, id);
+    return id;
+  }
+
+  std::uint64_t of_arguments(tree arguments)
+  {
+    std::uint64_t id = 1;
+    for (int i = 0; arguments && i < TREE_VEC_LENGTH(arguments); ++i) {
+      id = combine(id, of_argument(TREE_VEC_ELT(arguments, i)));
+    }
+    return id;
+  }
+
+  std::uint64_t of_argument(tree t)
+  {
+    if (!t) {
+      return 2;
+    }
+    if (TREE_CODE(t) == TREE_VEC) {
+      return combine(3, of_arguments(t));
+    }
+    if (ARGUMENT_PACK_P(t)) {
+      return combine(4, of_arguments(ARGUMENT_PACK_ARGS(t)));
+    }
+    auto found = m_of_argument.find(t);
+    if (found != m_of_argument.end()) {
+      return found->second;
+    }
+    std::uint64_t id = made_of(t);
+    m_of_argument.emplace(t, id);
+    return id;
+  }
+
+  std::uint64_t made_of(tree t)
+  {
+    if (!TYPE_P(t)) {
+      return of_string(DECL_P(t) ? decl_as_string(t, 0) : expr_as_string(t, 0));
+    }
+    // Aliases are what they name.
+    tree type = TYPE_CANONICAL(t) ? TYPE_CANONICAL(t) : t;
+    // Arrays have those of their elements.
+    int quals = TYPE_QUALS(strip_array_types(type));
+    std::uint64_t id;
+    if (TYPE_REF_P(type) || TYPE_PTR_P(type)) {
+      bool rvalue = TYPE_REF_P(type) && TYPE_REF_IS_RVALUE(type);
+      id = combine(TYPE_PTR_P(type) ? 5 : rvalue ? 7
+                                                 : 6,
+        of_argument(TREE_TYPE(type)));
+    } else if (CLASS_TYPE_P(type) && CLASSTYPE_TEMPLATE_INFO(type) && CLASSTYPE_TEMPLATE_INSTANTIATION(type)
+      && !LAMBDA_TYPE_P(type)) {
+      id = of_class(TYPE_MAIN_VARIANT(type));
+    } else {
+      id = of_string(type_as_string(TYPE_MAIN_VARIANT(type), 0));
+    }
+    return combine(id, static_cast<std::uint64_t>(quals));
+  }
+
+  std::unordered_map<const void *, std::uint64_t> m_of_class;
+  std::unordered_map<const void *, std::uint64_t> m_of_template;
+  std::unordered_map<const void *, std::uint64_t> m_of_argument;
+};
+
+// What GCC instantiated in this unit, whether or not a sample or a chain tells
+// of it: its classes and variables, which have no body (the functions with one
+// are those of templates' instances). It keeps them in tables; what is there
+// from a precompiled header is of another unit.
+struct ClassInstance
+{
+  // Index into class_templates.
+  std::size_t of;
+  std::uint64_t identity;
+};
+
+struct ClassTemplate
+{
+  std::string name;
+  std::string file;
+  int line;
+};
+
+std::vector<std::size_t> request_instances;
+std::vector<ClassInstance> class_instances;
+std::vector<ClassTemplate> class_templates;
+std::unordered_map<const void *, std::size_t> class_template_index;
+Identities *identities;
+std::unordered_set<unsigned> precompiled_types;
+std::unordered_set<unsigned> precompiled_variables;
+void (*previous_read_pch)(cpp_reader *, const char *, int, const char *);
+
+// The type or variable of an entry, if GCC instantiated it.
+tree instance_of(bool decls, const spec_entry *entry)
+{
+  tree spec = entry->spec;
+  if (!spec) {
+    return NULL_TREE;
+  }
+  if (decls) {
+    return TREE_CODE(spec) == VAR_DECL && DECL_TEMPLATE_INSTANTIATED(spec) ? spec : NULL_TREE;
+  }
+  // Those of alias templates are in the table, too, by the type they name.
+  if (!CLASS_TYPE_P(spec) || DECL_ALIAS_TEMPLATE_P(entry->tmpl) || !CLASSTYPE_TEMPLATE_INFO(spec)) {
+    return NULL_TREE;
+  }
+  return CLASSTYPE_TEMPLATE_INSTANTIATION(spec) && COMPLETE_TYPE_P(spec) ? spec : NULL_TREE;
+}
+
+void note_precompiled(bool decls, spec_entry *entry, void *)
+{
+  if (tree instance = instance_of(decls, entry)) {
+    if (decls) {
+      precompiled_variables.insert(DECL_UID(instance));
+    } else {
+      precompiled_types.insert(TYPE_UID(instance));
+    }
+  }
+}
+
+void on_read_pch(cpp_reader *reader, const char *name, int fd, const char *orig)
+{
+  previous_read_pch(reader, name, fd, orig);
+  OwnTime own(Hook::Samples);
+  walk_specializations(false, note_precompiled, nullptr);
+  walk_specializations(true, note_precompiled, nullptr);
+}
+
+std::size_t class_template(tree tmpl)
+{
+  auto inserted = class_template_index.emplace(tmpl, class_templates.size());
+  if (inserted.second) {
+    expanded_location place = expand_location(DECL_SOURCE_LOCATION(DECL_TEMPLATE_RESULT(tmpl)));
+    class_templates.push_back(
+      ClassTemplate { type_as_string(TREE_TYPE(tmpl), 0), place.file ? place.file : "", place.line });
+  }
+  return inserted.first->second;
+}
+
+void note_instance(bool decls, spec_entry *entry, void *)
+{
+  tree instance = instance_of(decls, entry);
+  if (!instance
+    || (decls ? precompiled_variables.count(DECL_UID(instance)) : precompiled_types.count(TYPE_UID(instance)))) {
+    return;
+  }
+  if (decls) {
+    request_instances.push_back(request_item(RequestKind::Variable, instance, nullptr, 0));
+  } else {
+    class_instances.push_back(ClassInstance { class_template(entry->tmpl), identities->of_class(instance) });
+  }
+}
+
+void note_instances()
+{
+  if (is_cxx && &walk_specializations) {
+    identities = new Identities;
+    walk_specializations(false, note_instance, nullptr);
+    walk_specializations(true, note_instance, nullptr);
+  }
+}
+
+// Names what is in the chains, all at once and before passes run, so that the
+// same thing has the same name and what the front end knows is still there.
+void name_requests()
+{
+  for (RequestItem &item : request_items) {
+    tree node = item.node;
+    item.node = NULL_TREE;
+    if (!node) {
+      continue;
+    }
+    for (tree argument : item.arguments) {
+      item.arguments_name += item.arguments_name.empty() ? "" : ", ";
+      item.arguments_name += !argument ? "?" : TYPE_P(argument) ? type_as_string(argument, 0)
+                                                                : expr_as_string(argument, 0);
+    }
+    item.arguments.clear();
+    tree decl = node;
+    if (item.kind == RequestKind::Class) {
+      item.name = type_as_string(node, 0);
+      if (identities && CLASSTYPE_TEMPLATE_INFO(node)) {
+        item.identity = identities->of_class(node);
+      }
+      decl = TYPE_NAME(node);
+    } else if (item.kind == RequestKind::Template) {
+      tree result = DECL_TEMPLATE_RESULT(node);
+      if (result && TREE_CODE(result) == TYPE_DECL && CLASS_TYPE_P(TREE_TYPE(node)) && DECL_CLASS_TEMPLATE_P(node)) {
+        item.name = type_as_string(TREE_TYPE(node), 0);
+      } else {
+        item.name = lang_hooks.decl_printable_name(result ? result : node, 1);
+        // As its instances are named; arguments that are only parameters are
+        // not always told.
+        const char *id = DECL_NAME(node) ? IDENTIFIER_POINTER(DECL_NAME(node)) : "";
+        std::size_t length = std::strlen(id);
+        bool bare = item.name.size() >= length && item.name.compare(item.name.size() - length, length, id) == 0;
+        if (PRIMARY_TEMPLATE_P(node) && (bare || item.name.empty() || item.name.back() != '>')) {
+          item.name += bare && length > 0 && id[length - 1] == '<' ? " <...>" : "<...>";
+        }
+      }
+    } else if (item.kind == RequestKind::Variable || !function_stats.count(item.uid)) {
+      item.name = lang_hooks.decl_printable_name(node, 1);
+    }
+    if (decl && DECL_P(decl)) {
+      expanded_location loc = expand_location(DECL_SOURCE_LOCATION(decl));
+      item.file = loc.file ? loc.file : "";
+      item.line = loc.line;
+    }
+  }
+  request_item_of_tree.clear();
+  request_item_of_arguments.clear();
+  request_item_of_location.clear();
+  delete identities;
+  identities = nullptr;
+}
+
+bool front_end_done;
+
+void end_front_end()
+{
+  if (front_end_done) {
+    return;
+  }
+  front_end_done = true;
+  if (sampling) {
+    collect_samples();
+    sampling = 0;
+#if defined(__linux__) && defined(__LP64__) && defined(SYS_timer_delete)
+    syscall(SYS_timer_delete, sample_timer);
+#endif
+  }
+  OwnTime own(Hook::Samples);
+  note_instances();
+  name_requests();
+}
+
+void on_ggc_marking(void *, void *)
+{
+  for (const RequestItem &item : request_items) {
+    if (item.node) {
+      gt_ggc_mx_tree_node(item.node);
+    }
+    for (tree argument : item.arguments) {
+      if (argument) {
+        gt_ggc_mx_tree_node(argument);
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Include tree
 //
 // LC_ENTER / LC_LEAVE line map changes from the preprocessor. In C++ the
@@ -589,6 +1369,7 @@ void on_file_change(cpp_reader *reader, const line_map_ordinary *map)
 {
   if (map && (map->reason == LC_ENTER || map->reason == LC_LEAVE)) {
     OwnTime own(Hook::FileChange);
+    samples_were_lexing();
     if (map->reason == LC_ENTER) {
       std::size_t file = include_file(ORDINARY_MAP_FILE_NAME(map));
       int parent = include_stack.empty() ? -1 : include_stack.back();
@@ -746,6 +1527,10 @@ void hook_preprocessor()
     previous_include = callbacks->include;
     callbacks->include = on_include;
   }
+  if (is_cxx && &walk_specializations && callbacks && callbacks->read_pch && callbacks->read_pch != on_read_pch) {
+    previous_read_pch = callbacks->read_pch;
+    callbacks->read_pch = on_read_pch;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -803,6 +1588,7 @@ void drop_stale_frames(function *fn, std::uint64_t t)
 
 void on_pass_execution(void *gcc_data, void *)
 {
+  end_front_end();
   OwnTime own(Hook::PassStart);
   auto *pass = static_cast<opt_pass *>(gcc_data);
   std::uint64_t t = own.compiler_time();
@@ -846,7 +1632,6 @@ std::vector<BodyFrame> body_stack;
 std::unordered_set<unsigned> finished_bodies;
 // Functions PLUGIN_START_PARSE_FUNCTION was reported for.
 std::unordered_set<unsigned> started_by_parser;
-bool is_cxx;
 void (*previous_set_current_function)(tree);
 
 // Ends without a start; starts given up because an enclosing body ended first,
@@ -890,7 +1675,12 @@ void on_set_current_function(tree decl)
       return;
     }
   }
-  body_stack.push_back(BodyFrame { uid, classify_body(decl), own.compiler_time(), 0 });
+  collect_samples();
+  BodyKind kind = classify_body(decl);
+  // Naming the requests can make the front end process more.
+  bool requested = !front_end_done && (kind == BodyKind::Instance || kind == BodyKind::Other);
+  long request = requested && is_cxx && &current_instantiation ? current_request(decl) : -1;
+  body_stack.push_back(BodyFrame { uid, kind, own.compiler_time(), 0, request });
 }
 
 void on_start_parse_function(void *gcc_data, void *)
@@ -911,6 +1701,7 @@ void on_finish_parse_function(void *gcc_data, void *)
   if (!previous_set_current_function || !decl || TREE_CODE(decl) != FUNCTION_DECL) {
     return;
   }
+  collect_samples();
   unsigned uid = DECL_UID(decl);
   std::size_t i = body_stack.size();
   while (i > 0 && body_stack[i - 1].uid != uid) {
@@ -941,6 +1732,7 @@ void on_finish_parse_function(void *gcc_data, void *)
   FunctionStat &stat = function_stat(decl);
   stat.has_body = true;
   stat.body = body;
+  stat.request = body_stack[i].request;
   body_stack.resize(i);
   if (!body_stack.empty()) {
     body_stack.back().children_ns += body.inclusive_ns;
@@ -966,7 +1758,11 @@ void hook_bodies()
 // a child of the running pass instead, which removes it from that pass's self
 // time, and report it separately.
 
-void on_ggc_start(void *, void *) { gc_start = now_ns(); }
+void on_ggc_start(void *, void *)
+{
+  collect_samples();
+  gc_start = now_ns();
+}
 
 void on_ggc_end(void *, void *)
 {
@@ -997,6 +1793,7 @@ void on_start_unit(void *, void *)
 {
   set_once(marks.start_unit, now_ns());
   hook_preprocessor();
+  start_sampling();
 }
 void on_all_ipa_passes_start(void *, void *) { set_once(marks.ipa_start, now_ns()); }
 void on_all_ipa_passes_end(void *, void *) { marks.ipa_end = now_ns(); }
@@ -1005,6 +1802,7 @@ void on_all_passes_start(void *, void *) { set_once(marks.first_all_passes, now_
 void on_all_passes_end(void *, void *) { marks.last_all_passes_end = now_ns(); }
 void on_finish_unit(void *, void *)
 {
+  end_front_end();
   marks.finish_unit = now_ns();
   OwnTime own(Hook::DirectiveFiles);
   find_directive_files();
@@ -1081,17 +1879,25 @@ public:
   JsonWriter &value(std::uint64_t n)
   {
     value_prefix();
-    char buf[32];
-    std::snprintf(buf, sizeof buf, "%" PRIu64, n);
-    out_ += buf;
+    char buf[20];
+    char *end = buf + sizeof buf;
+    char *at = end;
+    do {
+      *--at = static_cast<char>('0' + n % 10);
+      n /= 10;
+    } while (n);
+    out_.append(at, static_cast<std::size_t>(end - at));
     return *this;
   }
 
   JsonWriter &value(std::int64_t n)
   {
-    value_prefix();
+    if (n >= 0) {
+      return value(static_cast<std::uint64_t>(n));
+    }
     char buf[32];
-    std::snprintf(buf, sizeof buf, "%" PRId64, n);
+    std::snprintf(buf, sizeof buf, "%" PRIi64, n);
+    value_prefix();
     out_ += buf;
     return *this;
   }
@@ -1149,6 +1955,15 @@ private:
   {
     out_ += '"';
     for (; *s; ++s) {
+      // Most of a string needs no escape.
+      const char *run = s;
+      while (static_cast<unsigned char>(*s) >= 0x20 && *s != '"' && *s != '\\') {
+        ++s;
+      }
+      out_.append(run, static_cast<std::size_t>(s - run));
+      if (!*s) {
+        break;
+      }
       unsigned char c = static_cast<unsigned char>(*s);
       switch (c) {
       case '"':
@@ -1350,12 +2165,13 @@ bool write_file_atomically(const std::string &path, const std::string &contents)
 // Every function, in a compact form: file paths are listed once, and each
 // function is [name, assembler name or null, file index or -1, line,
 // passes_ns, flags] with flags 1 = comdat, 2 = public, 4 = declared inline.
-void write_functions(JsonWriter &w)
+void write_functions(JsonWriter &w, std::unordered_map<unsigned, std::size_t> &row_of_uid)
 {
-  // The three lists are parallel.
+  // The lists are parallel.
   std::vector<const FunctionStat *> functions;
   functions.reserve(function_stats.size());
   for (const auto &entry : function_stats) {
+    row_of_uid.emplace(entry.first, functions.size());
     functions.push_back(&entry.second);
   }
   std::vector<std::string> files;
@@ -1403,6 +2219,13 @@ void write_functions(JsonWriter &w)
     w.end_array();
   }
   w.end_array();
+  // Parallel to "list": how the function's body came to be processed, a row of
+  // the record's "requests", -1 when no template is involved.
+  w.key("requests").begin_array();
+  for (const FunctionStat *stat : functions) {
+    w.value(static_cast<std::int64_t>(stat->request));
+  }
+  w.end_array();
   // Parallel to "list": the front end's time in the function's body as [kind
   // (a BodyKind), 1 for a clone, inclusive ns, self ns], null without one.
   w.key("bodies").begin_array();
@@ -1420,6 +2243,82 @@ void write_functions(JsonWriter &w)
     w.end_array();
   }
   w.end_array();
+  w.end_object();
+}
+
+// How templates came to be processed (see "Template requests"), null but in C++.
+void write_requests(JsonWriter &w, const std::unordered_map<unsigned, std::size_t> &row_of_uid)
+{
+  w.key("requests");
+  if (!is_cxx) {
+    w.null();
+    return;
+  }
+  std::vector<std::string> files;
+  std::unordered_map<std::string, std::size_t> file_index;
+  w.begin_object();
+  // [kind (a RequestKind), row in "functions" or -1, name (of what has no row),
+  // file index or -1, line, the arguments of a template that is matched, identity of a class or 0]
+  w.key("items").begin_array();
+  for (const RequestItem &item : request_items) {
+    w.begin_array();
+    w.value(static_cast<int>(item.kind));
+    auto row = item.kind == RequestKind::Function ? row_of_uid.find(item.uid) : row_of_uid.end();
+    w.value(row == row_of_uid.end() ? static_cast<std::int64_t>(-1) : static_cast<std::int64_t>(row->second));
+    w.value(row == row_of_uid.end() ? item.name : std::string());
+    if (item.file.empty()) {
+      w.value(-1);
+    } else {
+      auto it = file_index.find(item.file);
+      if (it == file_index.end()) {
+        it = file_index.emplace(item.file, files.size()).first;
+        files.push_back(item.file);
+      }
+      w.value(static_cast<std::uint64_t>(it->second));
+    }
+    w.value(item.line);
+    w.value(item.arguments_name);
+    w.value(item.identity);
+    w.end_array();
+  }
+  w.end_array();
+  w.key("files").begin_array();
+  for (const std::string &file : files) {
+    w.value(file);
+  }
+  w.end_array();
+  // [parent or -1, item, CPU ns of the samples here, how many they are], parents first
+  w.key("nodes").begin_array();
+  for (const Request &r : requests) {
+    w.begin_array();
+    w.value(static_cast<std::int64_t>(r.parent));
+    w.value(static_cast<std::uint64_t>(r.item));
+    w.value(r.cpu_ns);
+    w.value(r.samples);
+    w.end_array();
+  }
+  w.end_array();
+  // Templates of classes: [name, file, line].
+  w.key("class_templates").begin_array();
+  for (const ClassTemplate &t : class_templates) {
+    w.begin_array().value(t.name).value(t.file).value(t.line).end_array();
+  }
+  w.end_array();
+  // The classes GCC instantiated in this unit: [index into "class_templates", identity].
+  w.key("classes").begin_array();
+  for (const ClassInstance &c : class_instances) {
+    w.begin_array().value(static_cast<std::uint64_t>(c.of)).value(c.identity).end_array();
+  }
+  w.end_array();
+  // Items that are variables GCC instantiated in this unit.
+  w.key("instances").begin_array();
+  for (std::size_t item : request_instances) {
+    w.value(static_cast<std::uint64_t>(item));
+  }
+  w.end_array();
+  w.field("samples", samples_taken);
+  w.field("lexing_ns", samples_lexing_ns);
+  w.field("lost_ns", samples_lost_ns);
   w.end_object();
 }
 
@@ -1480,6 +2379,7 @@ void write_includes(JsonWriter &w)
 
 void on_finish(void *, void *)
 {
+  end_front_end();
   std::uint64_t finish_start = now_ns();
   while (!pass_stack.empty()) {
     close_frame(finish_start - own_ns);
@@ -1584,7 +2484,9 @@ void on_finish(void *, void *)
   }
   w.end_array();
 
-  write_functions(w);
+  std::unordered_map<unsigned, std::size_t> row_of_uid;
+  write_functions(w, row_of_uid);
+  write_requests(w, row_of_uid);
   write_includes(w);
 
   w.key("status").begin_object();
@@ -1625,6 +2527,9 @@ bool parse_args(const plugin_name_args *args)
     } else if (std::strcmp(arg.key, "timevars") == 0 && arg.value
       && (std::strcmp(arg.value, "0") == 0 || std::strcmp(arg.value, "1") == 0)) {
       config.timevars = arg.value[0] == '1';
+    } else if (std::strcmp(arg.key, "sampling") == 0 && arg.value
+      && (std::strcmp(arg.value, "0") == 0 || std::strcmp(arg.value, "1") == 0)) {
+      config.sampling = arg.value[0] == '1';
     } else if (std::strcmp(arg.key, "disable-version-check") == 0 && !arg.value) {
       config.version_check = false;
     } else {
@@ -1695,6 +2600,7 @@ int plugin_init(plugin_name_args *args, plugin_gcc_version *version)
   register_callback(name, PLUGIN_START_PARSE_FUNCTION, on_start_parse_function, nullptr);
   register_callback(name, PLUGIN_FINISH_PARSE_FUNCTION, on_finish_parse_function, nullptr);
   register_callback(name, PLUGIN_GGC_START, on_ggc_start, nullptr);
+  register_callback(name, PLUGIN_GGC_MARKING, on_ggc_marking, nullptr);
   register_callback(name, PLUGIN_GGC_END, on_ggc_end, nullptr);
   register_callback(name, PLUGIN_START_UNIT, on_start_unit, nullptr);
   register_callback(name, PLUGIN_ALL_IPA_PASSES_START, on_all_ipa_passes_start, nullptr);

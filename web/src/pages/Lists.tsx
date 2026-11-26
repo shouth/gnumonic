@@ -3,8 +3,8 @@
 // Every item of a kind, in one table.
 
 import { useMemo } from "react";
-import { timeOf, type GroupEntry, type HeaderEntry, type Model } from "../data/model";
-import { abbreviate, bytes, dur, functionParts, pathParts, pct } from "../format";
+import { timeOfFn, type FnEntry, type HeaderEntry, type Model, type TemplateEntry } from "../data/model";
+import { abbreviate, bytes, dur, estimate, functionParts, pathParts, pct, plural } from "../format";
 import { href } from "../route";
 import { Table } from "../components/Table";
 import { Name, PageHead } from "../components/ui";
@@ -14,14 +14,6 @@ export function UnitName({ m, u }: { m: Model; u: number }) {
     <span className="mono" title={m.unitName(u)}>
       <Name parts={pathParts(m.unitName(u))} />
       {m.view.units.errors[u] && <span className="err"> errors</span>}
-    </span>
-  );
-}
-
-export function GroupName({ m, g }: { m: Model; g: GroupEntry }) {
-  return (
-    <span className="mono" title={m.str(g.group)}>
-      <Name parts={functionParts(abbreviate(m.str(g.group)))} />
     </span>
   );
 }
@@ -52,30 +44,79 @@ export function UnitsPage({ m }: { m: Model }) {
   );
 }
 
+const unitsOfFn = (f: FnEntry) => Math.max(f.units.size, f.bodies?.units ?? 0);
+
 export function FunctionsPage({ m }: { m: Model }) {
+  // What is of no function that some unit optimizes: it is in no row.
+  const rest = useMemo(() => {
+    const all = m.groups.reduce((a, g) => a + g.total + g.frontEnd, 0);
+    return all - m.fns.reduce((a, f) => a + timeOfFn(f), 0);
+  }, [m]);
   return (
     <div className="page">
       <PageHead title="Functions" />
-      <Table<GroupEntry>
-        rows={m.groups}
-        rowKey={(g) => g.group}
-        href={(g) => href.group(g.group)}
+      <Table<FnEntry>
+        rows={m.fns}
+        rowKey={(f) => f.key}
+        href={(f) => href.fn(f.key)}
         noun="functions"
         sort="time"
-        search={(g) => m.str(g.group)}
+        search={(f) => m.str(f.name)}
         columns={[
-          { id: "name", label: "Function", value: (g) => m.str(g.group), render: (g) => <GroupName m={m} g={g} /> },
+          { id: "name", label: "Function", value: (f) => m.str(f.name), render: (f) => <span className="mono" title={m.str(f.name)}><Name parts={functionParts(m.str(f.name))} /></span> },
           {
             id: "time", label: "Time", num: true, bar: true,
-            title: "The front end's time in its body (blue) and optimization (orange), summed over units; of a template, of its instances",
-            value: timeOf,
-            parts: (g) => [{ value: g.frontEnd, tone: "front" }, { value: g.total, tone: "back" }],
-            render: (g) => dur(timeOf(g)),
+            title: "The front end's time in its body (blue) and optimization (orange), summed over units",
+            value: timeOfFn,
+            parts: (f) => [{ value: timeOfFn(f) - f.total, tone: "front" }, { value: f.total, tone: "back" }],
+            render: (f) => dur(timeOfFn(f)),
           },
-          { id: "units", label: "Units", num: true, title: "Units with it", value: (g) => g.allUnits },
-          { id: "several", label: "Several units", num: true, title: "The time of its functions that several units process", value: (g) => g.inSeveral, render: (g) => (g.inSeveral ? dur(g.inSeveral) : "–") },
+          { id: "units", label: "Units", num: true, title: "Units that process it", value: unitsOfFn },
         ]}
       />
+      {rest > 0 && (
+        <div className="notes">
+          <p className="note">Not in these: {dur(rest)} of the front end in functions that no unit optimizes, or that cannot be told apart.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export const TEMPLATE_KINDS = ["function template", "class template", "template", "variable template"];
+
+export function TemplatesPage({ m }: { m: Model }) {
+  const T = m.view.templates;
+  return (
+    <div className="page">
+      <PageHead title="Templates" />
+      <Table<TemplateEntry>
+        rows={m.templates}
+        rowKey={(t) => t.name}
+        href={(t) => href.template(t.name)}
+        noun="templates"
+        sort="front"
+        search={(t) => m.str(t.name)}
+        columns={[
+          { id: "name", label: "Template", value: (t) => m.str(t.name), render: (t) => <span className="mono" title={m.str(t.name)}><Name parts={functionParts(abbreviate(m.str(t.name)))} /></span> },
+          {
+            id: "front", label: "With requests", num: true, bar: true, tone: "front", overlaps: true,
+            title: "The front end's time processing its instances and all they request (what they need others for), estimated from samples, summed over units; templates request the same others",
+            value: (t) => t.front, render: (t) => estimate(t.front, t.samples),
+          },
+          { id: "instances", label: "Instances", num: true, title: "Distinct instances (with which arguments) that units instantiate; – when it is only matched", value: (t) => t.instances, render: (t) => t.instances || "–" },
+          { id: "units", label: "Units", num: true, title: "Units that instantiate it; – when it is only matched", value: (t) => t.units, render: (t) => t.units || "–" },
+        ]}
+      />
+      {T.few_samples + T.omitted > 0 && (
+        <div className="notes">
+          <p className="note">
+            Of {T.all_samples.toLocaleString("en-US")} samples of requested templates ({dur(T.all_ns)}).
+            {T.few_samples > 0 && ` ${plural(T.few_samples, "other")} with too few samples to tell their time.`}
+            {T.omitted > 0 && ` ${plural(T.omitted, "other")} not in this report (--limit templates=all keeps them).`}
+          </p>
+        </div>
+      )}
     </div>
   );
 }

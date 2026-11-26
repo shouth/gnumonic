@@ -10,5 +10,5 @@ export function readReport(file) {
   const part = (name) => JSON.parse(gunzipSync(Buffer.from(parts.get(name), "base64")).toString("utf8"));
   const main = part("main");
   const strings = [...Array(main.string_parts).keys()].flatMap((i) => part(`strings-${i}`));
-  return { view: { ...main, ...part("functions"), strings }, loadUnit: async (u) => part(`unit-${u}`) };
+  return { view: { ...main, ...part("functions"), strings }, loadUnit: async (u) => part(`unit-${u}`), loadTemplate: async (t) => part(`template-${t}`) };
 }

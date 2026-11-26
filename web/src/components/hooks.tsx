@@ -3,7 +3,7 @@
 // What the charts share: their width, and a tooltip at the pointer; and waiting
 // for what a page shows.
 
-import type { Model } from "../data/model";
+import type { Model, TemplateEntry } from "../data/model";
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 
 /** The width of an element, as it changes. */
@@ -42,22 +42,22 @@ export function Tooltip({ at, width, title, children }: { at: { x: number; y: nu
   );
 }
 
-/** What shows the details of some units, once they are read. */
-export function WithDetails({ m, units, children }: { m: Model; units: number[]; children: () => ReactNode }) {
+/** What shows the details of some units and a template, once they are read. */
+export function WithDetails({ m, units, template, children }: { m: Model; units: number[]; template: TemplateEntry | undefined; children: () => ReactNode }) {
   const [, setRead] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const ready = m.hasDetails(units);
+  const ready = m.hasDetails(units, template);
   useEffect(() => {
     if (ready) return;
     let shown = true;
-    m.readDetails(units).then(
+    m.readDetails(units, template).then(
       () => shown && setRead((n) => n + 1),
       (e) => shown && setError(String(e)),
     );
     return () => {
       shown = false;
     };
-  }, [m, units, ready]);
+  }, [m, units, template, ready]);
   if (ready) return children();
   return error ? <div className="splash err">Cannot read the report data: {error}</div> : <div className="splash loading muted">Loading…</div>;
 }

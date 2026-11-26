@@ -7,7 +7,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { FlameNode } from "../data/flame";
-import { dur, functionParts, pathParts, pct } from "../format";
+import { dur, estimate, functionParts, pathParts, pct, plural } from "../format";
 import { colorClass, unitsOf } from "./Flame";
 import { Fact, Icon, Name, SelectionBar } from "./ui";
 
@@ -45,9 +45,23 @@ export interface Tree extends TreeState {
   select: (n: FlameNode, from?: "chart") => void;
 }
 
+/** The rows open at first, as far down as all above are. */
+function openFrom(root: FlameNode, open: (n: FlameNode) => boolean): Set<FlameNode> {
+  const rows = new Set<FlameNode>();
+  const walk = (n: FlameNode) => {
+    for (const c of n.children) {
+      if (!open(c)) continue;
+      rows.add(c);
+      walk(c);
+    }
+  };
+  walk(root);
+  return rows;
+}
+
 /** The state of a tree, which starts anew with another root. */
 export function useTree(root: FlameNode, initiallyOpen: (n: FlameNode) => boolean = () => false): Tree {
-  const initial = (): TreeState => ({ root, open: new Set(root.children.filter(initiallyOpen)), shown: new Map(), selected: root, hovered: null, reveal: null });
+  const initial = (): TreeState => ({ root, open: openFrom(root, initiallyOpen), shown: new Map(), selected: root, hovered: null, reveal: null });
   const [held, setHeld] = useState(initial);
   const state = held.root === root ? held : initial();
   const set = (change: Partial<TreeState>) => setHeld({ ...state, ...change });
@@ -76,7 +90,7 @@ interface Props {
   partition?: boolean;
 }
 
-type Row = { kind: "node"; n: FlameNode; depth: number } | { kind: "more"; parent: FlameNode; depth: number; count: number; value: number };
+type Row = { kind: "node"; n: FlameNode; depth: number } | { kind: "more"; parent: FlameNode; depth: number; count: number; value: number; samples: number | undefined };
 
 const INDENT = 16;
 
@@ -96,7 +110,7 @@ export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
     const limit = shown.get(n) ?? STEP;
     kids.slice(0, limit).forEach((c) => walk(c, depth + 1));
     const more = kids.slice(limit);
-    if (more.length) rows.push({ kind: "more", parent: n, depth: depth + 1, count: more.length, value: more.reduce((a, c) => a + c.value, 0) });
+    if (more.length) rows.push({ kind: "more", parent: n, depth: depth + 1, count: more.length, value: more.reduce((a, c) => a + c.value, 0), samples: more.every((c) => c.samples !== undefined) ? more.reduce((a, c) => a + c.samples!, 0) : undefined });
     unattributed.forEach((c) => walk(c, depth + 1));
   };
   walk(root, 0);
@@ -107,6 +121,8 @@ export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
     tree.set({ open: next });
   };
   const show = (n: FlameNode, count: number) => tree.set({ shown: new Map(shown).set(n, count) });
+  // What is written after the longest bar.
+  const reserve = rows.some((r) => r.kind === "node" && unitsOf(r.n) && !r.n.summed) ? 190 : 130;
   const share = (v: number) => Math.min(v / Math.max(root.value, 1), 1);
 
   return (
@@ -134,7 +150,7 @@ export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
                 <span className="bt-bars">
                   {partition && (
                     <span className="bt-value muted">
-                      {dur(r.value)}
+                      {r.samples === undefined ? dur(r.value) : estimate(r.value, r.samples)}
                       <span className="muted">{pct(r.value, root.value)}</span>
                     </span>
                   )}
@@ -146,7 +162,7 @@ export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
           // The whole is always open.
           const has = n.children.length > 0 && n !== root;
           const open = n === root || openRows.has(n);
-          const label = "bt-label" + (n.kind === "header" || n.kind === "group" || n.kind === "fn" || n.kind === "pass" || n.kind === "unit" ? " mono" : "");
+          const label = "bt-label" + (n.kind === "header" || n.kind === "group" || n.kind === "fn" || n.kind === "pass" || n.kind === "unit" || n.kind === "request" || n.kind === "place" ? " mono" : "");
           const link = linkOf(n);
           const text = nameOf(n);
           return (
@@ -192,13 +208,13 @@ export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
                 {n.gloss && <span className="bt-gloss">{n.gloss}</span>}
               </span>
               <span className="bt-bars">
-                <span className={"bt-bar" + (n.overlaps ? " hatched" : "")} style={{ width: `calc((100% - 130px) * ${share(n.value)})` }} />
+                <span className={"bt-bar" + (n.overlaps ? " hatched" : "")} style={{ width: `calc((100% - ${reserve}px) * ${share(n.value)})` }} />
                 <span className="bt-value">
-                  {dur(n.value)}
+                  {timeOfNode(n)}
                   {n.summed ? (
                     <span className="muted">{unitsOf(n) ? `in ${unitsOf(n)}` : "in all"}</span>
                   ) : (
-                    <span className="muted">{pct(n.value, root.value)}{unitsOf(n) && ` in ${unitsOf(n)}`}</span>
+                    <span className="muted">{pct(n.value, root.value)}{unitsOf(n) && ` in ${unitsOf(n)}`}{few(n) && ` · ${few(n)}`}</span>
                   )}
                 </span>
               </span>
@@ -210,19 +226,31 @@ export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
   );
 }
 
+/** The time of a row, as an estimate if it is one. */
+function timeOfNode(n: FlameNode): string {
+  return n.samples === undefined ? dur(n.value) : estimate(n.value, n.samples);
+}
+
+/** How many samples an estimate is of, when it is few. */
+function few(n: FlameNode): string | undefined {
+  return n.samples !== undefined && n.samples < 100 ? plural(n.samples, "sample") : undefined;
+}
+
 function nameOf(n: FlameNode, name = n.label) {
   if (n.parent === undefined) return name;
   switch (n.kind) {
     case "header":
+    case "place":
     case "unit": return <Name parts={pathParts(name)} />;
     case "group":
+    case "request":
     case "fn": return <Name parts={functionParts(name)} />;
     case "pass": return <Name parts={["", name, ""]} />;
     default: return name;
   }
 }
 
-const KINDS: Partial<Record<FlameNode["kind"], string>> = { header: "header", group: "function", fn: "function", pass: "pass", unit: "unit" };
+const KINDS: Partial<Record<FlameNode["kind"], string>> = { header: "header", group: "function", request: "template", place: "place", fn: "function", pass: "pass", unit: "unit" };
 
 /** The selected row: its name, its time, and the way to its page. While nothing is selected, the whole and what the tree does not tell of it. */
 function Selected({ n, root, facts, link, onClose }: { n: FlameNode; root: FlameNode; facts: ReactNode; link?: string; onClose: () => void }) {
@@ -252,7 +280,7 @@ function Selected({ n, root, facts, link, onClose }: { n: FlameNode; root: Flame
       }
       onClose={onClose}
     >
-      <Fact value={dur(n.value)} />
+      <Fact value={timeOfNode(n)} title={n.samples === undefined ? undefined : `Estimated, of ${plural(n.samples, "sample")}`} />
       {!n.summed && <Fact value={pct(n.value, root.value)} />}
       {n.gloss && <span className="im-fact">{n.gloss}</span>}
       {unitsOf(n) && (

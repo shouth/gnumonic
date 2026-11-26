@@ -24,11 +24,12 @@ use crate::invocation::{Invocation, Phase, Timevar};
 use crate::limits::{Limit, Limits};
 use crate::pass_tree::{FunctionPasses, Largest, PassFunctions, PassTree, Times, UnitPasses};
 use crate::records::in_parallel;
+use crate::requests::{self, OriginColumns, RequestColumns, TemplateDetails};
 use crate::scope;
 use crate::strings::{Sid, Strings};
 use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/6";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/11";
 
 /// The parts of the view.
 pub struct View<'a> {
@@ -36,6 +37,7 @@ pub struct View<'a> {
     functions: FunctionPart,
     strings: Vec<String>,
     units: Vec<UnitDetails>,
+    templates: Vec<TemplateDetails>,
 }
 
 /// About the characters of a part of the strings.
@@ -59,7 +61,7 @@ mod erased {
 
 impl View<'_> {
     /// `main` has the number of parts that the strings are in; a unit's
-    /// details are `unit-<index>`.
+    /// details are `unit-<index>`, those of a template `template-<row>`.
     pub fn parts(&self) -> Vec<Part<'_>> {
         let mut parts: Vec<Part> = vec![
             ("main".to_owned(), Box::new(&self.main)),
@@ -70,6 +72,9 @@ impl View<'_> {
         }
         for (u, details) in self.units.iter().enumerate() {
             parts.push((format!("unit-{u}"), Box::new(details)));
+        }
+        for (t, details) in self.templates.iter().enumerate() {
+            parts.push((format!("template-{t}"), Box::new(details)));
         }
         parts
     }
@@ -108,6 +113,8 @@ struct Main<'a> {
     /// The includes the project's files have.
     project_graph: ProjectGraphColumns,
     headers: HeaderColumns,
+    /// Templates, with what they make the front end process.
+    templates: RequestColumns,
     timevars: TimevarColumns,
     /// The limits the report was made with, by list (null: all).
     limits: Vec<(&'static str, Limit)>,
@@ -120,6 +127,8 @@ struct FunctionPart {
     function_bodies: FunctionBodyColumns,
     /// Those declared inline, also by being defined in a class or constexpr.
     inline_functions: Vec<Sid>,
+    /// Where in the source instances came to be processed.
+    origins: OriginColumns,
 }
 
 /// What only the pages of a unit and of its functions show.
@@ -329,6 +338,8 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
     let b = &summary.build;
     let (body_tree, unit_bodies) = body_trees(records, functions, limits, &mut strings);
     let (passes, unit_passes) = passes(records, functions, limits, &mut strings);
+    let requests = requests::analyze(records, functions, &summary.project);
+    let (templates, template_details) = requests.columns(limits, &mut strings);
     let mut main = Main {
         schema: VIEW_SCHEMA,
         build: BuildView {
@@ -369,6 +380,7 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         includes: includes(records, summary, &mut strings),
         project_graph: project_graph(records, summary, &mut strings),
         headers: headers(&summary.headers, &mut strings),
+        templates,
         timevars: timevars(records, &mut strings),
         limits: limits.resolved(),
     };
@@ -376,12 +388,14 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         functions: optimized_functions(records, functions, &mut strings),
         function_bodies: function_bodies(functions),
         inline_functions: inline_functions(records, functions),
+        origins: requests.origins(&mut strings),
     };
     main.string_parts = string_parts(&strings.table).len();
     View {
         main,
         functions,
         strings: strings.table,
+        templates: template_details,
         units: std::iter::zip(unit_passes, unit_bodies)
             .map(
                 |((function_passes, pass_functions), body_tree)| UnitDetails {

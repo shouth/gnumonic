@@ -2,9 +2,10 @@
 //
 // One unit, one function or template, one header.
 
-import { useMemo, type ReactNode } from "react";
-import { rowsOf, type Model, type PerUnit } from "../data/model";
-import { abbreviate, bytes, dur, pct, size } from "../format";
+import { useMemo } from "react";
+import { rowsOf, type Model } from "../data/model";
+import { TEMPLATE_KINDS } from "./Lists";
+import { abbreviate, bytes, dur, estimate, pct, plural, size } from "../format";
 import { href } from "../route";
 import { Table } from "../components/Table";
 import { IncludeMap } from "../components/IncludeMap";
@@ -13,8 +14,9 @@ import { Timeline } from "../components/Timeline";
 import { Fact, FoldedSection, NotFound, PageHead, Section } from "../components/ui";
 import { UnitBars } from "../components/UnitBars";
 import { TimeTree } from "../components/TimeTree";
-import { fileTree, functionTree, groupTree, unitTree, type FlameNode } from "../data/flame";
+import { fileTree, functionTree, requestTree, unitTree } from "../data/flame";
 import { Timevars } from "../components/Timevars";
+
 
 export function UnitPage({ m, u }: { m: Model; u: number }) {
   // The tree's blocks are what is open and selected: keep them across renders.
@@ -89,80 +91,93 @@ function DefinedIn({ m, file, line }: { m: Model; file: number; line?: number })
   return m.headerMap.has(file) ? <a className="mono" href={href.header(file)}>{text}</a> : <span className="mono">{text}</span>;
 }
 
-export function GroupPage({ m, g }: { m: Model; g: number }) {
-  const grp = m.groupMap.get(g);
-  const tree = useMemo(() => (grp ? groupTree(m, grp) : null), [m, grp]);
-  if (!grp) return <NotFound />;
-  // A function that is the only one of its name has no separate instance page.
-  const single = !grp.isTemplate && grp.keys.length === 1 ? m.fnMap.get(grp.keys[0])! : null;
+export function FunctionPage({ m, k }: { m: Model; k: number }) {
+  const f = m.fnMap.get(k);
+  const tree = useMemo(() => (f ? functionTree(m, f) : null), [m, f]);
+  if (!f) return <NotFound />;
+  const header = f.origin && m.headerOfPlace(m.str(f.origin.place));
   return (
     <div className="page">
-      <PageHead kind={grp.isTemplate ? "template" : "function"} title={m.str(grp.group)} mono sub={
+      <PageHead kind="function" title={m.str(f.name)} mono sub={
         <>
-        <DefinedIn m={m} file={grp.file} line={single?.line} />
-        {grp.isTemplate && grp.keys.length > 0 && <> · {grp.keys.length} instance{grp.keys.length === 1 ? "" : "s"}</>}
-        <Inline m={m} keys={grp.keys} />
+          <DefinedIn m={m} file={f.file} line={f.line} />
+          {m.templateMap.has(f.group) && <> · instance of <a className="mono" href={href.template(f.group)}>{abbreviate(m.str(f.group), 60)}</a></>}
+          <Inline m={m} keys={[k]} />
         </>
       } />
+      {f.origin && (
+        <p className="origin" title="Where in the source the first to need it starts, as GCC tells it; not who else uses it">
+          Requested from{" "}
+          {header !== undefined ? <a className="mono" href={href.header(header)}>{m.str(f.origin.place)}</a> : <span className="mono">{m.str(f.origin.place)}</span>}
+          <span className="muted">
+            {" "}in {plural(f.origin.units, "unit")}
+            {f.origin.places > 1 && ` (and ${plural(f.origin.places - 1, "other place")} in others)`}
+          </span>
+        </p>
+      )}
       {tree && (
-        <TimeOf
-          m={m}
-          root={tree}
-          facts={<Share m={m} total={grp.total} inSeveral={single ? 0 : grp.inSeveral} units={grp.units} all={grp.allUnits} several={!single} main={grp.keys.reduce((a, k) => a + m.fnMap.get(k)!.main, 0)} />}
-        />
+        <Section
+          title="Front end and optimization"
+          aside={<span className="head-value" title="The front end's time in its body, and the time of the optimization passes, summed over units">{dur(tree.value)}</span>}
+        >
+          <TimeTree
+            m={m}
+            root={tree}
+            facts={
+              <>
+                {f.total > 0 && <Fact value={pct(f.total, m.view.build.compiler_wall_ns)} label="optimizing" title="The time optimizing it, of the wall time of all compiler runs" />}
+                {f.main > 0 && <Fact value={dur(f.main)} label="all_passes" title="Optimizing it and generating its code, after GCC looked at the whole unit (GCC's list all_passes)" />}
+              </>
+            }
+          />
+        </Section>
       )}
     </div>
   );
 }
 
-/** What a function or the functions of a group took, as a part of the tree of all time. */
-function TimeOf({ m, root, facts }: { m: Model; root: FlameNode; facts: ReactNode }) {
-  if (root.children.length === 0) return null;
-  return (
-    <Section
-      title="Front end and optimization"
-      aside={<span className="head-value" title="The front end's time in the bodies, and the time of the optimization passes, summed over units">{dur(root.value)}</span>}
-    >
-      <TimeTree m={m} root={root} facts={facts} />
-    </Section>
+export function TemplatePage({ m, name }: { m: Model; name: number }) {
+  const t = m.templateMap.get(name);
+  const details = t && m.templateDetails(t);
+  const trees = useMemo(
+    () => details && { up: requestTree(m, details, "up", m.str(name)), down: requestTree(m, details, "down", m.str(name)) },
+    [m, details, name],
   );
-}
-
-/** How much of the build the optimization of a function or template is, and how often it is done. */
-function Share({ m, total, inSeveral, units, all, several, main }: { m: Model; total: number; inSeveral: number; units: PerUnit; all: number; several: boolean; main: number }) {
-  // Of one function the tree tells the units.
-  return (
-    <>
-      {several && <Fact value={`${all} of ${m.nUnits}`} label="units" title="Units with it" />}
-      {total > 0 && <Fact value={pct(total, m.view.build.compiler_wall_ns)} label="optimizing" title="The time optimizing it, of the wall time of all compiler runs" />}
-      {several && total > 0 && <Fact value={dur(Math.max(0, ...units.values()))} label="max per unit" title="The most optimization time in one unit" />}
-      {main > 0 && <Fact value={dur(main)} label="all_passes" title="Optimizing it and generating its code, after GCC looked at the whole unit (GCC's list all_passes)" />}
-      {inSeveral > 0 && <Fact value={dur(inSeveral)} label="in several units" title="The time of its functions that several units process" />}
-    </>
-  );
-}
-
-export function FunctionPage({ m, g, k }: { m: Model; g: number; k: number }) {
-  const f = m.fnMap.get(k);
-  const grp = m.groupMap.get(g);
-  const tree = useMemo(() => (f ? functionTree(m, f) : null), [m, f]);
-  if (!f || !grp) return <NotFound />;
+  if (!t || !trees) return <NotFound />;
+  // Estimated, of a part of the samples.
+  const part = (ns: number) => estimate(ns, (t.samples * ns) / t.front);
   return (
     <div className="page">
-      <PageHead kind="function" title={m.str(f.name)} mono sub={
+      <PageHead kind={TEMPLATE_KINDS[t.kind]} title={m.str(name)} mono sub={
         <>
-        <DefinedIn m={m} file={f.file} line={f.line} />
-        {(grp.isTemplate || grp.keys.length > 1) && (
-          <>
-            {" · "}
-            {grp.isTemplate ? "instance of" : "one of the functions named"}{" "}
-            <a className="mono" href={href.group(grp.group)}>{abbreviate(m.str(grp.group), 60)}</a>
-          </>
-        )}
-        <Inline m={m} keys={[k]} />
+          <DefinedIn m={m} file={t.file} line={t.line || undefined} />
         </>
       } />
-      {tree && <TimeOf m={m} root={tree} facts={<Share m={m} total={f.total} inSeveral={0} units={f.units} all={0} several={false} main={f.main} />} />}
+      <Section
+        title="Instances and what they request"
+        aside={<span className="head-value" title={`The front end's time processing its instances and all they request, estimated from ${t.samples.toLocaleString("en-US")} samples, summed over units`}>{estimate(t.front, t.samples)}</span>}
+      >
+        <TimeTree
+          m={m}
+          root={trees.down}
+          initiallyOpen={() => false}
+          facts={
+            <>
+              {t.units > 0 && <Fact value={`${t.units} of ${m.nUnits}`} label="units" title="Units that instantiate it" />}
+              {t.instances > 0 && <Fact value={t.instances} label={t.instances === 1 ? "instance" : "instances"} title="Distinct instances (with which arguments) that units instantiate" />}
+              {t.several > 0 && <Fact value={part(t.several)} label="in several units" title="The time of instances that several units have (the same arguments)" />}
+              <Fact value={part(t.own)} label="itself" title="Without what it requests" />
+              {t.functions > 0 && <Fact value={part(t.functions)} label="functions" title="Processing functions, of it and what it requests" />}
+              {t.classes > 0 && <Fact value={part(t.classes)} label="classes" title="Processing classes, of it and what it requests" />}
+              {t.matching > 0 && <Fact value={part(t.matching)} label="matching" title="Matching and substituting templates' arguments (overload resolution, partial specializations, aliases), of it and what it requests" />}
+              {t.variables > 0 && <Fact value={part(t.variables)} label="variables" title="Processing variables and members' initializers, of it and what it requests" />}
+            </>
+          }
+        />
+      </Section>
+      <Section title="Requested by">
+        <TimeTree m={m} root={trees.up} initiallyOpen={(n) => n.value >= t.front / 4} chart={false} facts={<Fact value={t.samples.toLocaleString("en-US")} label="samples" title="The samples that its time is of" />} />
+      </Section>
     </div>
   );
 }

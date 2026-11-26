@@ -34,10 +34,18 @@ with `configure_check` for such units.
 `gnumonic report --html` writes a single self-contained HTML file
 (`report.html` in the session directory) to explore the same data:
 when each compiler ran, what compile time went to, how the project's headers
-get into its units, and lists of units, functions and templates, headers and
-passes with a page for each. The time of functions is that of the front end and
-of optimization, also of those no unit optimizes. Bars that are hatched are
-times that overlap, and do not add up. It needs a browser with
+get into its units, and lists of units, functions, templates, headers and passes with
+a page for each. The time of functions is that of the front end and
+of optimization, of those that some unit optimizes. Bars that are hatched are
+times that overlap, and do not add up. Functions are
+single ones, of templates their instances with arguments, with their measured time and
+where in the source they came to be processed. Templates are listed with what they
+request: what their instances need others for, as GCC tells it in errors ("required
+from here"), down from each instance and up to the places in the source it starts at.
+Their times are estimates (≈), of samples of the front end taken every millisecond of
+wall time; those with few samples are left out. Which instances there are, and in which
+units, is known exactly. What several templates request is in the time of
+each, and GCC tells only the first to need an instance. It needs a browser with
 `DecompressionStream` (any current one) and loads nothing from the network.
 The session keeps every measurement; the report embeds as much as `--limit`
 allows (`--limit 20` keeps up to 20 items per parent in every list, `--limit
@@ -100,6 +108,8 @@ Options:
 - `--timevars auto|on|off`: collect GCC's `-ftime-report` data. `auto` (the
   default) enables it from GCC 15, where it is cheap; with GCC 14 and earlier
   it roughly doubles compile times
+- `--no-sampling`: do not sample the C++ front end, which a timer's signal
+  (`SIGPROF`) interrupts in the compiler for it
 - `--compiler PATH`: a compiler driver the build uses that is neither on `PATH`
   nor recorded in a `CMakeCache.txt`
 
