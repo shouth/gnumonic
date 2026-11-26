@@ -24,7 +24,8 @@ const STEP = 10;
 function orderedChildren(n: FlameNode): { parts: FlameNode[]; kids: FlameNode[]; unattributed: FlameNode[] } {
   if (n.inOrder) return { parts: [], kids: n.children, unattributed: [] };
   const last = (c: FlameNode) => c.kind === "whole" || c.kind === "rest" || c.kind === "omitted" || c.kind === "gc";
-  const part = (c: FlameNode) => c.kind === "part";
+  // Lists of items come after the kinds of work, in their order.
+  const part = (c: FlameNode) => c.kind === "part" || c.kind === "list";
   return {
     parts: n.children.filter(part),
     kids: n.children.filter((c) => !last(c) && !part(c)).sort((a, b) => b.value - a.value),

@@ -385,8 +385,8 @@ function filesOf(m: Model, f: UnitFrontEnd): FlameNode[] {
       n = node(plural(t.name[i], "other"), "omitted", value);
       n.title = "Each less than 1% of the front end and not among the largest few of a large part, or more than this report keeps; " + limitNote(m.view, "unit-front-end", "under each, the largest first");
     } else if (what === 12) {
-      n = node("headers from outside", "part", value);
-      n.title = "What is done for the files from outside of the project, but reading them: their functions' bodies, what they declare and what their lines request. Through which includes they come is on the Headers tab";
+      n = node("files from outside", "list", value);
+      n.title = "Files from outside of the project, like the standard library's: what is done for them but reading them. Listed by time; those that are small or many are counted together";
     } else if (what === 11 && t.name[i] < 0) {
       n = node("outside of functions", "part", value);
       n.title = "In no function's body: what lines in class definitions, default arguments or at namespace scope request, and functions with no lines known (like implicit members)";
@@ -428,7 +428,7 @@ function filesOf(m: Model, f: UnitFrontEnd): FlameNode[] {
  * their own: the kinds of work are told whatever their time, the items by time.
  */
 function listed(n: FlameNode) {
-  const apart = (c: FlameNode) => c.kind === "part" || c.kind === "whole" || c.kind === "rest" || c.kind === "gc";
+  const apart = (c: FlameNode) => c.kind === "part" || c.kind === "list" || c.kind === "whole" || c.kind === "rest" || c.kind === "gc";
   const items = n.children.filter((c) => !apart(c));
   if (items.length === n.children.length || !items.some((c) => c.kind !== "omitted")) return;
   const kinds = [...new Set(items.flatMap((c) => (c.listOf ? [c.listOf] : [])))];
@@ -436,7 +436,8 @@ function listed(n: FlameNode) {
   list.title = "Listed by time; those that are small or many are counted together";
   const samples = items.map((c) => c.samples);
   if (samples.every((s) => s !== undefined)) list.samples = samples.reduce((a, s) => a + s!, 0);
-  n.children = [...n.children.filter(apart), list];
+  // Before other lists, like the files from outside.
+  n.children = [...n.children.filter((c) => apart(c) && c.kind !== "list"), list, ...n.children.filter((c) => c.kind === "list")];
 }
 
 /** The time of reading the project's files and those from outside, each file's own, over all units. */
