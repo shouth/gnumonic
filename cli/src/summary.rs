@@ -60,6 +60,8 @@ pub struct SessionInfo {
     pub cwd: String,
     pub start_ns: u64,
     pub end_ns: Option<u64>,
+    /// Seconds since the Unix epoch.
+    pub started_at: u64,
     pub exit: Option<SessionExit>,
     pub timevars: String,
     pub unmeasured_compilers: Vec<UnmeasuredCompiler>,
@@ -719,7 +721,7 @@ pub(crate) mod tests {
     pub(crate) fn session(paths: &[&str], records: Vec<Invocation>, others: Vec<Head>) -> Session {
         let info = serde_json::json!({
             "schema": crate::run::SESSION_SCHEMA, "command": ["make"], "cwd": "/src/build",
-            "start_ns": 0, "end_ns": 1000, "exit": {"code": 0}, "timevars": "auto",
+            "start_ns": 0, "end_ns": 1000, "started_at": 0, "exit": {"code": 0}, "timevars": "auto",
             "unmeasured_compilers": [], "ccache": false, "host": {"cpus": 4},
         });
         let paths: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();

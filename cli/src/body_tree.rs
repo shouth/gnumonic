@@ -236,6 +236,7 @@ mod tests {
                 clone: false,
                 inclusive_ns: self_ns,
                 self_ns,
+                end_line: 0,
             }),
             comdat: false,
             public: false,

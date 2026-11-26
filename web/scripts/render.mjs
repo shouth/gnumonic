@@ -46,6 +46,8 @@ async function checkTrees(server, m, wrong) {
     const part = (kind) => sum(front.children.filter((c) => c.kind === kind).map((c) => c.value));
     const pre = front.children.find((c) => c.label === "preprocessing");
     if (pre) total(`${what} preprocessing`, pre, read);
+    // Units by files have their bodies elsewhere; their total is checked above.
+    if (unit !== null && m.frontEndOf(unit)) return;
     if (part("part") - (pre?.value ?? 0) !== bodies) wrong(`${what}: bodies are ${part("part") - (pre?.value ?? 0)} instead of ${bodies}`);
   };
   for (const u of units) measured(`unit ${u}`, F.unitTree(m, u), u);

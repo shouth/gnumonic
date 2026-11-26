@@ -116,7 +116,7 @@ int plugin_is_GPL_compatible;
 
 namespace {
 
-constexpr const char *kSchema = "gnumonic.invocation/6";
+constexpr const char *kSchema = "gnumonic.invocation/8";
 constexpr const char *kMarkerName = "*gnumonic_marker";
 
 std::uint64_t now_ns()
@@ -183,6 +183,8 @@ struct Body
   std::uint64_t inclusive_ns;
   // Without the bodies processed while this one was, and garbage collection.
   std::uint64_t self_ns;
+  // Where it ends (of a template's instance, the template's body), 0 if not known.
+  int end_line;
 };
 
 struct FunctionStat
@@ -591,6 +593,9 @@ struct Request
   // Samples at this node.
   std::uint64_t cpu_ns;
   std::uint64_t samples;
+  // Those of them taken while no function body was being processed.
+  std::uint64_t outside_ns;
+  std::uint64_t outside_samples;
 };
 
 std::vector<RequestItem> request_items;
@@ -606,7 +611,7 @@ long request_at(long parent, std::size_t item)
   std::uint64_t key = (static_cast<std::uint64_t>(parent + 1) << 32) | item;
   auto inserted = request_index.emplace(key, static_cast<long>(requests.size()));
   if (inserted.second) {
-    requests.push_back(Request { parent, item, 0, 0 });
+    requests.push_back(Request { parent, item, 0, 0, 0, 0 });
   }
   return inserted.first->second;
 }
@@ -839,6 +844,8 @@ struct Sample
   location_t place;
   // How many words its chain is.
   std::uint32_t words;
+  // Taken while no function body was being processed.
+  bool outside;
 };
 
 constexpr long kSampleNs = 1000000;
@@ -849,6 +856,8 @@ Word *sample_words;
 volatile std::size_t sample_count;
 volatile std::size_t sample_word_count;
 volatile sig_atomic_t sampling;
+// How many function bodies are being processed, for the signal handler.
+volatile sig_atomic_t bodies_open_now;
 int sample_timer;
 std::uint64_t sample_cpu;
 // Of samples taken while the source was preprocessed, which C++ does before all else.
@@ -890,7 +899,7 @@ void on_sample(int, siginfo_t *, void *)
       level = level->next;
     }
     if (n < kMaxSamples && !level) {
-      samples[n] = Sample { ns, place, static_cast<std::uint32_t>(at - first) };
+      samples[n] = Sample { ns, place, static_cast<std::uint32_t>(at - first), bodies_open_now == 0 };
       sample_word_count = at;
       sample_count = n + 1;
     } else {
@@ -937,8 +946,13 @@ void collect_samples()
     long request = s.words > 0 ? request_of_chain(words, s.words, s.place)
                                : request_at(-1, place_item(RequestKind::File, s.place));
     words += s.words;
-    requests[request].cpu_ns += s.cpu_ns;
-    ++requests[request].samples;
+    Request &r = requests[request];
+    r.cpu_ns += s.cpu_ns;
+    ++r.samples;
+    if (s.outside) {
+      r.outside_ns += s.cpu_ns;
+      ++r.outside_samples;
+    }
     ++samples_taken;
   }
 }
@@ -1681,6 +1695,7 @@ void on_set_current_function(tree decl)
   bool requested = !front_end_done && (kind == BodyKind::Instance || kind == BodyKind::Other);
   long request = requested && is_cxx && &current_instantiation ? current_request(decl) : -1;
   body_stack.push_back(BodyFrame { uid, kind, own.compiler_time(), 0, request });
+  bodies_open_now = static_cast<sig_atomic_t>(body_stack.size());
 }
 
 void on_start_parse_function(void *gcc_data, void *)
@@ -1726,6 +1741,8 @@ void on_finish_parse_function(void *gcc_data, void *)
   body.clone = is_cxx && DECL_LANG_SPECIFIC(decl) && DECL_CLONED_FUNCTION_P(decl);
   body.inclusive_ns = t - body_stack[i].start;
   body.self_ns = body.inclusive_ns - std::min(body.inclusive_ns, body_stack[i].children_ns);
+  function *fn = DECL_STRUCT_FUNCTION(decl);
+  body.end_line = fn ? expand_location(fn->function_end_locus).line : 0;
   finished_bodies.insert(uid);
   // Looking up the name can make the front end process another body, which
   // takes none of the compiler's time.
@@ -1734,6 +1751,7 @@ void on_finish_parse_function(void *gcc_data, void *)
   stat.body = body;
   stat.request = body_stack[i].request;
   body_stack.resize(i);
+  bodies_open_now = static_cast<sig_atomic_t>(body_stack.size());
   if (!body_stack.empty()) {
     body_stack.back().children_ns += body.inclusive_ns;
   }
@@ -2227,7 +2245,8 @@ void write_functions(JsonWriter &w, std::unordered_map<unsigned, std::size_t> &r
   }
   w.end_array();
   // Parallel to "list": the front end's time in the function's body as [kind
-  // (a BodyKind), 1 for a clone, inclusive ns, self ns], null without one.
+  // (a BodyKind), 1 for a clone, inclusive ns, self ns, the line it ends at or
+  // 0], null without one.
   w.key("bodies").begin_array();
   for (const FunctionStat *stat : functions) {
     const FunctionStat &f = *stat;
@@ -2240,6 +2259,7 @@ void write_functions(JsonWriter &w, std::unordered_map<unsigned, std::size_t> &r
     w.value(f.body.clone ? 1 : 0);
     w.value(f.body.inclusive_ns);
     w.value(f.body.self_ns);
+    w.value(f.body.end_line);
     w.end_array();
   }
   w.end_array();
@@ -2287,7 +2307,8 @@ void write_requests(JsonWriter &w, const std::unordered_map<unsigned, std::size_
     w.value(file);
   }
   w.end_array();
-  // [parent or -1, item, CPU ns of the samples here, how many they are], parents first
+  // [parent or -1, item, CPU ns of the samples here, how many they are, the same
+  // of those taken while no function body was being processed], parents first
   w.key("nodes").begin_array();
   for (const Request &r : requests) {
     w.begin_array();
@@ -2295,6 +2316,8 @@ void write_requests(JsonWriter &w, const std::unordered_map<unsigned, std::size_
     w.value(static_cast<std::uint64_t>(r.item));
     w.value(r.cpu_ns);
     w.value(r.samples);
+    w.value(r.outside_ns);
+    w.value(r.outside_samples);
     w.end_array();
   }
   w.end_array();

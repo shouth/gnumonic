@@ -205,7 +205,7 @@ export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
                 ) : (
                   <span className={label}>{text}</span>
                 )}
-                {n.gloss && <span className="bt-gloss">{n.gloss}</span>}
+                {n.gloss && <span className={"bt-gloss" + (n.kind === "place" ? " mono" : "")}>{n.gloss}</span>}
               </span>
               <span className="bt-bars">
                 <span className={"bt-bar" + (n.overlaps ? " hatched" : "")} style={{ width: `calc((100% - ${reserve}px) * ${share(n.value)})` }} />

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The embedded view data (gnumonic.view/11), as built by cli/src/view.rs.
+// The embedded view data (gnumonic.view/14), as built by cli/src/view.rs.
 // Columns are parallel arrays; strings are indices into `strings` (-1: none).
 
 export type Sid = number;
@@ -29,6 +29,27 @@ export interface UnitDetails {
   pass_functions: PassFunctionRows;
   /** The front end's time in function bodies, from kinds down. */
   body_tree: BodyRows;
+  /** What its front end does outside of function bodies, in C++ units with samples. */
+  front_end: UnitFrontEnd | null;
+}
+
+/**
+ * A unit's front end but for preprocessing, by the files it is for: the bodies
+ * of the functions defined in it, the declarations in it, and what its lines
+ * request.
+ */
+export interface UnitFrontEnd {
+  /** What is left without preprocessing, function bodies, garbage collection and gnumonic's own; measured, divided by samples. */
+  rest_ns: number;
+  /**
+   * what: 0 an instance, 2 what is left out, 4 a file (a Sid), 5 declarations,
+   * 6 a line, 8 functions of a kind (its number in body_tree.kinds), 9 a
+   * function, 10 what samples do not tell of, 11 the function whose body
+   * lines are in (-1: none).
+   */
+  tree: RequestRows;
+  /** The names of instances. */
+  strings: string[];
 }
 
 /** For each pass node, the functions with the most time in it (inclusive). */
@@ -280,7 +301,13 @@ export interface RequestRows {
   name: number[];
   /** Of a function some unit optimizes: its number, -1 without one. */
   key: number[];
+  /** Of a line, or of a function a line is in: the line, else 0. */
+  line: number[];
+  /** Of a line: what is written there, as the file is now (an index into the details' strings); -1 when not known. */
+  text: number[];
   ns: number[];
+  /** The part of it that is estimated from samples, and how many those are. */
+  estimated_ns: number[];
   samples: number[];
   /** The units that have it, where that is known exactly; -1 elsewhere. */
   units: number[];

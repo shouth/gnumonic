@@ -4,7 +4,7 @@
 // defined as in the text reports (cli/src/summary.rs, functions.rs, headers.rs);
 // nothing here depends on GCC's details.
 
-import type { BodyRows, FunctionPasses, PassFunctionRows, Sid, TemplateDetails, UnitDetails, View } from "./types";
+import type { BodyRows, FunctionPasses, PassFunctionRows, Sid, TemplateDetails, UnitDetails, UnitFrontEnd, View } from "./types";
 
 /** Time per unit (unit index → ns). */
 export type PerUnit = Map<number, number>;
@@ -168,6 +168,8 @@ export interface Model {
   passRuns(): Map<number, number>;
   /** The front end's time in function bodies by kind, in a unit (details) or over all units (null). */
   bodiesOf(unit: number | null): BodyNode[];
+  /** What a unit's front end does outside of function bodies (details); null without samples. */
+  frontEndOf(unit: number): UnitFrontEnd | null;
   /** The same over all units for the functions defined in a file. */
   bodiesIn(file: Sid): BodyNode[];
   /** A function by its printed name, when no other has that (names have no parameters). */
@@ -278,6 +280,7 @@ function unitDetails(load: (unit: number) => Promise<UnitDetails>) {
     passes: lazy(() => indexFunctionPasses(d.function_passes)),
     functions: lazy(() => indexPassFunctions(d.pass_functions)),
     bodies: lazy(() => bodyNodes(d.body_tree)),
+    frontEnd: d.front_end,
   });
   const read = new Map<number, ReturnType<typeof index>>();
   const reading = new Map<number, Promise<void>>();
@@ -427,6 +430,7 @@ export function buildModel(
       const all = lazy(() => bodyNodes(view.body_tree.all));
       return (unit: number | null) => (unit === null ? all() : details.of(unit).bodies());
     })(),
+    frontEndOf: (unit) => details.of(unit).frontEnd,
     bodiesIn: (() => {
       const index = lazy(() => new Map(bodyNodes(view.body_tree.files).map((n) => [n.name, n.children])));
       return (file: Sid) => index().get(file) ?? [];

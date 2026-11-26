@@ -29,7 +29,7 @@ use crate::scope;
 use crate::strings::{Sid, Strings};
 use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/11";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/14";
 
 /// The parts of the view.
 pub struct View<'a> {
@@ -142,6 +142,8 @@ struct UnitDetails {
     pass_functions: PassFunctions,
     /// The front end's time in function bodies, from kinds down.
     body_tree: body_tree::Rows,
+    /// Its front end by the files it is for, in C++ units.
+    front_end: Option<requests::UnitFrontEnd>,
 }
 
 #[derive(Serialize)]
@@ -340,6 +342,11 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
     let (passes, unit_passes) = passes(records, functions, limits, &mut strings);
     let requests = requests::analyze(records, functions, &summary.project);
     let (templates, template_details) = requests.columns(limits, &mut strings);
+    // What is written on lines, as long as the files are as the build had them.
+    let since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(session.info.started_at);
+    let mut sources = requests::Sources::new(summary.project.root(), Some(since));
+    let front_ends =
+        requests.unit_front_ends(records, functions, limits, &mut sources, &mut strings);
     let mut main = Main {
         schema: VIEW_SCHEMA,
         build: BuildView {
@@ -396,12 +403,13 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         functions,
         strings: strings.table,
         templates: template_details,
-        units: std::iter::zip(unit_passes, unit_bodies)
+        units: std::iter::zip(std::iter::zip(unit_passes, unit_bodies), front_ends)
             .map(
-                |((function_passes, pass_functions), body_tree)| UnitDetails {
+                |(((function_passes, pass_functions), body_tree), front_end)| UnitDetails {
                     function_passes,
                     pass_functions,
                     body_tree,
+                    front_end,
                 },
             )
             .collect(),

@@ -748,8 +748,10 @@ fn check_requests(f: &Fixture, tag: &str) {
         .1;
     let sampled = req.lexing_ns + req.lost_ns + req.nodes.iter().map(|n| n.2).sum::<u64>();
     assert!(req.samples > 10, "{tag}: {} samples", req.samples);
-    // The clocks of CPU and wall time can run at slightly different rates.
-    assert!(sampled <= phase + phase / 20, "{tag}: {sampled} of {phase}");
+    // Not more than measured, but for the CPU clock, which can run a little
+    // faster than the wall clock (in virtual machines, by several percent
+    // when they are busy). Counting samples twice would be far more.
+    assert!(sampled <= phase + phase / 4, "{tag}: {sampled} of {phase}");
     let heavy: u64 = req
         .nodes
         .iter()

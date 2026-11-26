@@ -370,7 +370,7 @@ mod tests {
                     .collect();
                 let bodies: Vec<_> = fns
                     .iter()
-                    .map(|f| f.4.map(|(kind, ns)| (kind, 0, ns, ns)))
+                    .map(|f| f.4.map(|(kind, ns)| (kind, 0, ns, ns, 0)))
                     .collect();
                 test_record(serde_json::json!({
                     "process": {"pid": 1, "ppid": 0, "cwd": "/p", "argv": []},

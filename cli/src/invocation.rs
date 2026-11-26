@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The per-compiler-process record written by the gnumonic plugin
-// (schema "gnumonic.invocation/6"), and normalization of GCC's timevar report.
+// (schema "gnumonic.invocation/8"), and normalization of GCC's timevar report.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -9,7 +9,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-pub const SCHEMA: &str = "gnumonic.invocation/6";
+pub const SCHEMA: &str = "gnumonic.invocation/8";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Invocation {
@@ -282,8 +282,8 @@ impl BodyKind {
 }
 
 /// [kind (0 instance, 1 template, 2 source, 3 other), 1 for a clone,
-/// inclusive ns, self ns]
-pub type BodyRow = (u8, u8, u64, u64);
+/// inclusive ns, self ns, the line it ends at or 0]
+pub type BodyRow = (u8, u8, u64, u64, i64);
 
 /// The front end's time in a function's body, with what it does while in it
 /// (like instantiating classes the body needs).
@@ -297,6 +297,9 @@ pub struct Body {
     pub inclusive_ns: u64,
     /// Without those bodies and garbage collection.
     pub self_ns: u64,
+    /// The line it ends at (of a template's instance, its template's body), 0
+    /// if not known; it begins at the function's line.
+    pub end_line: i64,
 }
 
 /// Functions as written by the plugin: file paths once, then one row per
@@ -323,8 +326,9 @@ pub struct Requests {
     pub items: Vec<RequestItem>,
     pub files: Vec<String>,
     /// (parent or -1, item, CPU ns of the samples taken there, how many those
-    /// are), parents first.
-    pub nodes: Vec<(i64, usize, u64, u64)>,
+    /// are, the same of those taken while no function body was being
+    /// processed), parents first.
+    pub nodes: Vec<(i64, usize, u64, u64, u64, u64)>,
     /// Templates of classes: (name, file, line).
     pub class_templates: Vec<(String, String, i64)>,
     /// All classes GCC instantiated in the unit, also those that no sample and
@@ -442,11 +446,12 @@ impl FunctionTable {
             line: f.line,
             passes_ns: f.passes_ns,
             pass_times: &self.passes[i],
-            body: self.bodies[i].map(|(kind, clone, inclusive_ns, self_ns)| Body {
+            body: self.bodies[i].map(|(kind, clone, inclusive_ns, self_ns, end_line)| Body {
                 kind: BodyKind::from_code(kind),
                 clone: clone != 0,
                 inclusive_ns,
                 self_ns,
+                end_line,
             }),
             comdat: f.flags & 1 != 0,
             public: f.flags & 2 != 0,

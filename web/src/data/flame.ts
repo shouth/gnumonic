@@ -6,7 +6,7 @@
 // chart never suggests more is known than was measured.
 
 import { at, limitNote, once, rowsOf, type BodyNode, type FnEntry, type FnPasses, type GroupEntry, type Model, type PerUnit } from "./model";
-import type { Sid, TemplateDetails } from "./types";
+import type { Sid, TemplateDetails, UnitFrontEnd } from "./types";
 import { plural } from "../format";
 
 export type FlameKind = "root" | "phase" | "part" | "source" | "header" | "group" | "fn" | "pass" | "whole" | "unit" | "request" | "place" | "rest" | "omitted" | "gc";
@@ -337,9 +337,83 @@ function frontEnd(m: Model, unit: number | null, value: number): FlameNode {
   pre.title = "Reading the included files: preprocessing and lexing (in C, also parsing them)";
   pre.children = unit !== null ? includes(m, unit) : origins(m);
   if (pre.value > 0) front.children.push(pre);
-  // By kind, then function or template, then function.
-  front.children.push(...m.bodiesOf(unit).map((b) => bodyNode(m, unit, b)), ...apart(m, unit, [frontEndPhase(m)]));
+  const byFile = unit !== null ? m.frontEndOf(unit) : null;
+  if (!byFile) {
+    // By kind, then function or template, then function.
+    front.children.push(...m.bodiesOf(unit).map((b) => bodyNode(m, unit, b)), ...apart(m, unit, [frontEndPhase(m)]));
+  } else {
+    // The rest by the files it is for.
+    const files = filesOf(m, byFile);
+    front.children.push(...files, ...apart(m, unit, [frontEndPhase(m)]));
+    // What rounding the samples' parts loses goes to the largest file.
+    const left = front.value - front.children.reduce((a, c) => a + c.value, 0);
+    const largest = files.reduce((a: FlameNode | undefined, c) => (!a || c.value > a.value ? c : a), undefined);
+    if (largest && Math.abs(left) * 1000 < front.value) largest.value += left;
+    return withRest(front, "not attributed", "What is not told apart");
+  }
   return withRest(front, "everything else", "What is left of the front end: declarations, classes, variables, and what comes before and after a function body");
+}
+
+/**
+ * A unit's front end by the files it is for. What is mostly estimated from
+ * samples is marked so; the rest is measured.
+ */
+function filesOf(m: Model, f: UnitFrontEnd): FlameNode[] {
+  const t = f.tree;
+  const nodes: FlameNode[] = [];
+  t.parent.forEach((parent, i) => {
+    const what = t.what[i];
+    const value = t.ns[i];
+    let n: FlameNode;
+    if (i === 0) n = node("", "part", value);
+    else if (what === 4 && m.str(t.name[i]) === "?") {
+      n = node("no place in the source", "part", value);
+      n.title = "Where GCC tells no place: what it does at the end of the unit, say";
+    } else if (what === 4) {
+      n = node(m.str(t.name[i]), "header", value, m.headerMap.has(t.name[i]) ? t.name[i] : undefined);
+      n.title = "What is done for this file, but reading it: its functions' bodies, what it declares, and what its lines request";
+    } else if (what === 8) {
+      const kind = m.view.body_tree.kinds[t.name[i]];
+      const [label, title] = BODY_KINDS[kind] ?? [kind, undefined];
+      n = node(kind === "instance" ? "instances requested from no place" : label, "part", value);
+      n.title = title;
+    } else if (what === 5) {
+      n = node("declarations", "part", value);
+      n.title = "Parsing what the file declares and defines, outside of function bodies";
+    } else if (what === 2) {
+      n = node(plural(t.name[i], "other"), "omitted", value);
+      n.title = "Each less than 1% of the front end and not among the largest few of a large part, or more than this report keeps; " + limitNote(m.view, "unit-front-end", "under each, the largest first");
+    } else if (what === 11 && t.name[i] < 0) {
+      n = node("outside of functions", "part", value);
+      n.title = "Requests from lines in no function's body: in class definitions, default arguments, at namespace scope";
+    } else if (what === 11) {
+      // The front end's: its color, not optimization's.
+      n = node(f.strings[t.name[i]], "request", value, t.key[i] >= 0 ? t.key[i] : undefined);
+      n.gloss = `line ${t.line[i]}`;
+      n.title = "What lines in its body request: instances of templates, and what they need";
+    } else if (what === 6) {
+      n = node(`line ${t.line[i]}`, "place", value);
+      if (t.text[i] >= 0) n.gloss = f.strings[t.text[i]];
+      n.title = t.text[i] >= 0 ? "What this line requests" : "What this line requests (the file changed since the build, or cannot be read)";
+    } else if (what === 10) {
+      n = node("not divided", "rest", value);
+      n.title = "What is left of the front end without preprocessing and function bodies; no samples tell what it is";
+    } else {
+      n = node(f.strings[t.name[i]], "request", value, t.key[i] >= 0 ? t.key[i] : undefined);
+    }
+    // An estimate when most of it is.
+    if (t.estimated_ns[i] * 2 > value) n.samples = t.samples[i];
+    nodes.push(n);
+    if (i > 0) nodes[parent].children.push(n);
+  });
+  for (const n of nodes) {
+    if (n.kind !== "request" && n.kind !== "place") continue;
+    const covered = n.children.reduce((a, c) => a + (c.samples ?? 0), 0);
+    const before = n.children.length;
+    withRest(n, "itself", "Without what it requests");
+    if (n.children.length > before && n.samples !== undefined) n.children[before].samples = n.samples - covered;
+  }
+  return nodes[0].children;
 }
 
 /** The time of reading the project's files and those from outside, each file's own, over all units. */
@@ -530,7 +604,7 @@ export function requestTree(m: Model, details: TemplateDetails, way: "up" | "dow
     n.unitCount = i === 0 || rows.units[i] < 0 ? undefined : rows.units[i];
     n.samples = rows.samples[i];
     if (what === 1) n.title = "Where in the source it starts";
-    if (what === 2) n.title = "Each less than 1% of the whole, or more than this report keeps; " + limitNote(m.view, parent === 0 ? list : "template-requests", "of these, the largest first");
+    if (what === 2) n.title = "Each less than 1% of the whole and not among the largest few of a large part, or more than this report keeps; " + limitNote(m.view, parent === 0 ? list : "template-requests", "of these, the largest first");
     if (what === 3) n.title = "Matching its arguments without processing an instance: overload resolution, partial specializations, aliases";
     nodes.push(n);
     if (i > 0) nodes[parent].children.push(n);

@@ -77,8 +77,13 @@ pub const LISTS: &[List] = &[
         default: Limit::Count(20),
     },
     List {
+        name: "unit-front-end",
+        what: "files, lines and requests at every level of what a unit's front end does outside of function bodies; without \"all\" none below 1% of it but the largest five of a part over 5%",
+        default: Limit::Count(10),
+    },
+    List {
         name: "template-requests",
-        what: "requests at every further level of a template's trees; without \"all\" none below 1% of its time",
+        what: "requests at every further level of a template's trees; without \"all\" none below 1% of its time but the largest five of a part over 5%",
         default: Limit::Count(8),
     },
 ];

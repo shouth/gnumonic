@@ -23,7 +23,7 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
-use crate::functions::{Functions, group_key};
+use crate::functions::{Functions, Row as FunctionRow, group_key};
 use crate::invocation::{BodyKind, Invocation, Phase, RequestKind};
 use crate::limits::{Limit, Limits};
 use crate::paths::Project;
@@ -34,6 +34,9 @@ use crate::strings::{Sid, Strings};
 const MIN_SAMPLES: u64 = 30;
 /// Parts of a tree smaller than this share of the whole are counted together.
 const MIN_SHARE: u64 = 100;
+/// But for the few largest of a part this many times as large as that.
+const LARGE_PART: u64 = 5;
+const FEW: usize = 5;
 
 /// Kinds that samples are told by: what was being processed.
 const KINDS: usize = 4;
@@ -129,8 +132,15 @@ pub struct TreeColumns {
     name: Vec<Sid>,
     /// Of a function that some unit optimizes: its number, -1 without one.
     key: Vec<Sid>,
-    /// The front end's time, with what is below, and the samples it is of.
+    /// Of a line, or of a function a line is in: the line, else 0.
+    line: Vec<i64>,
+    /// Of a line: what is written there (an index into the details' strings),
+    /// else -1.
+    text: Vec<Sid>,
+    /// The front end's time, with what is below; the part of it that is
+    /// estimated from samples, and how many those are.
     ns: Vec<u64>,
+    estimated_ns: Vec<u64>,
     samples: Vec<u64>,
     /// The units that have it, where that is known exactly; -1 elsewhere.
     units: Vec<i64>,
@@ -195,6 +205,8 @@ pub struct TemplateDetails {
 /// A tree of the parts of a template's time.
 struct Part<T> {
     ns: u64,
+    /// The part of it estimated from samples, and how many those are.
+    estimated_ns: u64,
     samples: u64,
     units: Units,
     children: HashMap<T, Part<T>>,
@@ -204,10 +216,145 @@ impl<T> Default for Part<T> {
     fn default() -> Self {
         Part {
             ns: 0,
+            estimated_ns: 0,
             samples: 0,
             units: Units::default(),
             children: HashMap::new(),
         }
+    }
+}
+
+/// A unit's front end but for preprocessing, by the files it is for: the bodies
+/// of the functions defined in it, the declarations in it (estimated), and what
+/// its lines request, which is the bodies of templates' instances and what is
+/// needed for them outside of bodies (estimated). Preprocessing, garbage
+/// collection and gnumonic's own time are apart.
+#[derive(Debug, Default, Serialize)]
+pub struct UnitFrontEnd {
+    /// What is left of the front end's time without preprocessing, function
+    /// bodies, garbage collection and gnumonic's own; measured, and divided as
+    /// the samples outside of bodies tell.
+    rest_ns: u64,
+    /// FILE (a name of the report's strings), DEFINED (functions of a
+    /// kind, the name a BodyKind's number), FUNCTION, DECLARATIONS, WITHIN (the
+    /// function whose body lines are in, -1 when they are in none), LINE,
+    /// INSTANCE, LEFT_OUT, UNDIVIDED (what samples do not tell of); the names
+    /// of functions and instances are of `strings`.
+    tree: TreeColumns,
+    strings: Vec<String>,
+}
+
+const FILE: u8 = 4;
+const DECLARATIONS: u8 = 5;
+const DEFINED: u8 = 8;
+const FUNCTION: u8 = 9;
+const UNDIVIDED: u8 = 10;
+/// The function a line is in (with its line), or none.
+const WITHIN: u8 = 11;
+const LINE: u8 = 6;
+
+/// A part of a unit's front end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Here {
+    /// Of the unit's own table of files.
+    File(u32),
+    Defined(u8),
+    /// A function's name in Functions, and its number.
+    Function(u32, Sid),
+    Declarations,
+    /// The function whose body a place is in (its row in the unit's
+    /// functions), or none.
+    Within(Option<u32>),
+    Line(i64),
+    Instance(u32),
+    Undivided,
+}
+
+/// Where the bodies of a unit's functions are: by file, (first line, last line,
+/// row in `rows`).
+struct Bodies {
+    by_file: HashMap<u32, Vec<(i64, i64, u32)>>,
+    /// (name in Functions, number, first line).
+    rows: Vec<(u32, Sid, i64)>,
+}
+
+impl Bodies {
+    fn of(
+        r: &Invocation,
+        rows: &[FunctionRow],
+        functions: &Functions,
+        files: &mut Strings,
+    ) -> Self {
+        let mut bodies = Bodies {
+            by_file: HashMap::new(),
+            rows: Vec::new(),
+        };
+        let mut seen: std::collections::HashSet<(u32, i64, i64)> = Default::default();
+        for (f, row) in r.functions.iter().zip(rows) {
+            let (Some(body), Some(file)) = (f.body, row.file) else {
+                continue;
+            };
+            if body.end_line < f.line {
+                continue;
+            }
+            let file = files.number(&functions.files[file as usize]);
+            // Instances of a template have its body's lines.
+            if !seen.insert((file, f.line, body.end_line)) {
+                continue;
+            }
+            let key = row.key.map_or(-1, Sid::from);
+            let ranges = bodies.by_file.entry(file).or_default();
+            ranges.push((f.line, body.end_line, bodies.rows.len() as u32));
+            bodies.rows.push((row.name, key, f.line));
+        }
+        bodies
+    }
+
+    /// The innermost function whose body a line is in.
+    fn within(&self, file: u32, line: i64) -> Option<u32> {
+        let ranges = self.by_file.get(&file)?;
+        let around = ranges.iter().filter(|r| r.0 <= line && line <= r.1);
+        around.min_by_key(|r| r.1 - r.0).map(|r| r.2)
+    }
+}
+
+/// The lines of source files as they are now, for what a report shows of
+/// them; none of a file that changed since the build started.
+pub struct Sources {
+    root: std::path::PathBuf,
+    since: Option<std::time::SystemTime>,
+    files: HashMap<String, Option<Vec<String>>>,
+}
+
+impl Sources {
+    pub fn new(root: &std::path::Path, since: Option<std::time::SystemTime>) -> Self {
+        Sources {
+            root: root.to_owned(),
+            since,
+            files: HashMap::new(),
+        }
+    }
+
+    /// A line, without the space around it and cut to a length.
+    fn line(&mut self, path: &str, line: i64) -> Option<String> {
+        const LONGEST: usize = 120;
+        let root = &self.root;
+        let since = self.since;
+        let lines = self.files.entry(path.to_owned()).or_insert_with(|| {
+            let path = root.join(path);
+            let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?;
+            if since.is_none_or(|since| modified > since) {
+                return None;
+            }
+            let text = std::fs::read_to_string(&path).ok()?;
+            Some(text.lines().map(str::to_owned).collect())
+        });
+        let index = usize::try_from(line).ok()?.checked_sub(1)?;
+        let text = lines.as_ref()?.get(index)?.trim();
+        Some(match text.char_indices().nth(LONGEST) {
+            Some((at, _)) => format!("{}…", &text[..at]),
+            None => text.to_owned(),
+        })
     }
 }
 
@@ -344,7 +491,11 @@ impl Instances {
 
 /// A record's requests, with what its items are.
 struct UnitRequests<'a> {
-    nodes: &'a [(i64, usize, u64, u64)],
+    /// Its index in the records.
+    record: usize,
+    nodes: &'a [(i64, usize, u64, u64, u64, u64)],
+    /// The file and line of each place or file.
+    places: Vec<Option<(Option<u32>, i64)>>,
     /// Instance or place of each item.
     items: Vec<Option<Of>>,
     scale: f64,
@@ -505,8 +656,19 @@ pub fn analyze<'a>(
             }
         }
         let scale = scale(r);
+        let places = req
+            .items
+            .iter()
+            .map(|item| {
+                let place = matches!(item.kind, RequestKind::Place | RequestKind::File);
+                let file = usize::try_from(item.file).ok().map(|f| paths[f]);
+                place.then_some((file, item.line))
+            })
+            .collect();
         let of_unit = UnitRequests {
+            record: unit,
             nodes: &req.nodes,
+            places,
             items,
             scale,
             unit: of_unit,
@@ -514,7 +676,7 @@ pub fn analyze<'a>(
 
         let mut nodes: Vec<Option<u32>> = Vec::with_capacity(req.nodes.len());
         let mut way = Vec::new();
-        for (n, &(parent, item, _, samples)) in req.nodes.iter().enumerate() {
+        for (n, &(parent, item, _, samples, ..)) in req.nodes.iter().enumerate() {
             let parent = usize::try_from(parent).ok().and_then(|p| nodes[p]);
             let at = of_unit.items[item].map(|of| {
                 let template = match of {
@@ -584,6 +746,30 @@ fn scale(r: &Invocation) -> f64 {
         0 => 0.0,
         _ => front as f64 / sampled as f64,
     }
+}
+
+/// What is left of a unit's front end: without preprocessing, function bodies,
+/// garbage collection and gnumonic's own time. As the HTML report's tree has it.
+fn rest_ns(r: &Invocation) -> u64 {
+    let of = |times: [(Phase, u64); 8]| {
+        let found = times.iter().find(|(p, _)| *p == Phase::Frontend);
+        found.map_or(0, |t| t.1)
+    };
+    let preprocessing: u64 = r
+        .includes
+        .iter()
+        .flat_map(|i| &i.nodes)
+        .filter(|n| n.1 < 0)
+        .map(|n| n.2)
+        .sum();
+    let bodies: u64 = r
+        .functions
+        .iter()
+        .filter_map(|f| f.body)
+        .map(|b| b.self_ns)
+        .sum();
+    let known = of(r.gc_by_phase()) + of(r.own_by_phase()) + preprocessing + bodies;
+    of(r.phases()).saturating_sub(known)
 }
 
 /// What a template or function adds up to.
@@ -781,6 +967,164 @@ impl Analysis<'_> {
         (c, details)
     }
 
+    /// Each unit's front end but for preprocessing, by files, by records: none
+    /// of those without requests (C, say).
+    pub fn unit_front_ends(
+        &self,
+        records: &[Invocation],
+        functions: &Functions,
+        limits: &Limits,
+        sources: &mut Sources,
+        strings: &mut Strings,
+    ) -> Vec<Option<UnitFrontEnd>> {
+        let limit = limits.get("unit-front-end");
+        let trees = in_parallel(&self.units, |unit| {
+            let r = &records[unit.record];
+            let rows = &functions.rows[unit.record];
+            let mut files: Strings = Strings::default();
+            let bodies = Bodies::of(r, rows, functions, &mut files);
+            let none = Units::default();
+            let mut part = Part::default();
+            let mut path = Vec::new();
+            let mut way = Vec::new();
+            // Bodies: those of instances where they are requested, the others
+            // where they are defined.
+            for ((f, row), &request) in r.functions.iter().zip(rows).zip(&r.functions.requests) {
+                let Some(body) = f.body else { continue };
+                path.clear();
+                if let Ok(request) = usize::try_from(request) {
+                    self.requested_at(unit, request, &mut files, &bodies, &mut way, &mut path);
+                } else {
+                    let file = row
+                        .file
+                        .map_or("?", |f| functions.files[f as usize].as_str());
+                    path.push(Here::File(files.number(file)));
+                    path.push(Here::Defined(body.kind as u8));
+                    let key = row.key.map_or(-1, Sid::from);
+                    path.push(Here::Function(row.name, key));
+                }
+                part.add(path.iter(), body.self_ns, 0, &none);
+            }
+            // The rest, as the samples outside of bodies tell.
+            let rest = rest_ns(r);
+            let sampled: u64 = unit.nodes.iter().map(|n| n.4).sum();
+            if sampled == 0 {
+                part.add([Here::Undivided].iter(), rest, 0, &none);
+            }
+            let scale = rest as f64 / sampled.max(1) as f64;
+            for (n, node) in unit.nodes.iter().enumerate() {
+                if node.5 == 0 {
+                    continue;
+                }
+                path.clear();
+                self.requested_at(unit, n, &mut files, &bodies, &mut way, &mut path);
+                if path.len() == 1 {
+                    path.push(Here::Declarations);
+                }
+                let ns = (node.4 as f64 * scale) as u64;
+                part.add(path.iter(), ns, node.5, &none);
+            }
+            (
+                unit.record,
+                rest,
+                files.table,
+                part.rows(limit, limit, false),
+                bodies.rows,
+            )
+        });
+        let mut out: Vec<Option<UnitFrontEnd>> = (0..records.len()).map(|_| None).collect();
+        for (record, rest, files, rows, within) in trees {
+            let mut local = Strings::default();
+            let mut c = TreeColumns::default();
+            // The file each row is of.
+            let mut file_at: Vec<Option<u32>> = Vec::with_capacity(rows.len());
+            for row in rows {
+                let (what, name, key, line) = match row.item {
+                    Some(Here::File(file)) => (FILE, strings.id(&files[file as usize]), -1, 0),
+                    Some(Here::Defined(kind)) => (DEFINED, Sid::from(kind), -1, 0),
+                    Some(Here::Function(name, key)) => {
+                        (FUNCTION, local.id(&functions.names[name as usize]), key, 0)
+                    }
+                    Some(Here::Declarations) => (DECLARATIONS, -1, -1, 0),
+                    Some(Here::Within(Some(f))) => {
+                        let (name, key, line) = within[f as usize];
+                        (WITHIN, local.id(&functions.names[name as usize]), key, line)
+                    }
+                    Some(Here::Within(None)) => (WITHIN, -1, -1, 0),
+                    Some(Here::Line(line)) => (LINE, -1, -1, line),
+                    Some(Here::Instance(i)) => {
+                        let instance = &self.instances[i as usize];
+                        let name = local.id(self.instance_names.of(instance.key.name));
+                        (INSTANCE, name, instance.key(), 0)
+                    }
+                    Some(Here::Undivided) => (UNDIVIDED, -1, -1, 0),
+                    None => {
+                        let (what, name) = unnamed(&row);
+                        (what, name, -1, 0)
+                    }
+                };
+                let file = match row.item {
+                    Some(Here::File(file)) => Some(file),
+                    _ => row.parent.and_then(|p| file_at[p]),
+                };
+                file_at.push(file);
+                // A line has its text, as the file is now.
+                let text = match (row.item, file) {
+                    (Some(Here::Line(line)), Some(file)) => sources
+                        .line(&files[file as usize], line)
+                        .map(|t| local.id(&t)),
+                    _ => None,
+                };
+                c.push(&row, what, name, key, None);
+                *c.text.last_mut().unwrap() = text.unwrap_or(-1);
+                *c.line.last_mut().unwrap() = line;
+            }
+            out[record] = Some(UnitFrontEnd {
+                rest_ns: rest,
+                tree: c,
+                strings: local.table,
+            });
+        }
+        out
+    }
+
+    /// Where a node of a unit's requests is: the file and line its way starts
+    /// at, and the instances on it from the outside in; or a file alone, of a
+    /// sample without a way.
+    fn requested_at(
+        &self,
+        unit: &UnitRequests,
+        node: usize,
+        files: &mut Strings,
+        bodies: &Bodies,
+        way: &mut Vec<Of>,
+        path: &mut Vec<Here>,
+    ) {
+        let root = self.root_item(unit, node);
+        let (file, line) = unit.places[root].unwrap_or((None, 0));
+        let file = files.number(file.map_or("?", |f| self.files[f as usize].as_str()));
+        path.push(Here::File(file));
+        unit.way_up(node, way);
+        way.dedup();
+        if way.iter().any(|of| matches!(of, Of::Instance(_))) {
+            path.push(Here::Within(bodies.within(file, line)));
+            path.push(Here::Line(line));
+            path.extend(way.iter().rev().filter_map(|of| match of {
+                Of::Instance(i) => Some(Here::Instance(*i)),
+                Of::Place(_) => None,
+            }));
+        }
+    }
+
+    /// The item at the top of a node's way.
+    fn root_item(&self, unit: &UnitRequests, node: usize) -> usize {
+        let mut at = node;
+        while let Ok(parent) = usize::try_from(unit.nodes[at].0) {
+            at = parent;
+        }
+        unit.nodes[at].1
+    }
+
     /// Where functions came to be processed.
     pub fn origins(&self, strings: &mut Strings) -> OriginColumns {
         let mut c = OriginColumns::default();
@@ -973,7 +1317,10 @@ impl TreeColumns {
         self.what.push(what);
         self.name.push(name);
         self.key.push(key);
+        self.line.push(0);
+        self.text.push(-1);
         self.ns.push(row.ns);
+        self.estimated_ns.push(row.estimated_ns);
         self.samples.push(row.samples);
         self.units.push(units.map_or(-1, i64::from));
     }
@@ -986,6 +1333,7 @@ struct Row<T> {
     /// How many children of the parent are left out, of the row that counts them.
     left_out: usize,
     ns: u64,
+    estimated_ns: u64,
     samples: u64,
     units: u32,
 }
@@ -998,6 +1346,9 @@ impl<T: Copy + Eq + std::hash::Hash + Ord> Part<T> {
         let mut part = self;
         let here = |part: &mut Part<T>| {
             part.ns += ns;
+            if samples > 0 {
+                part.estimated_ns += ns;
+            }
             part.samples += samples;
             part.units.add(units);
         };
@@ -1032,6 +1383,7 @@ impl<T: Copy + Eq + std::hash::Hash + Ord> Part<T> {
             item: None,
             left_out: 0,
             ns: self.ns,
+            estimated_ns: self.estimated_ns,
             samples: self.samples,
             units: self.units.count(),
         }];
@@ -1051,7 +1403,12 @@ impl<T: Copy + Eq + std::hash::Hash + Ord> Part<T> {
     ) {
         let mut list: Vec<(&T, &Part<T>)> = self.children.iter().collect();
         list.sort_by_key(|(item, part)| (std::cmp::Reverse(part.ns), **item));
-        let large = list.iter().take_while(|(_, p)| p.ns >= least).count();
+        let mut large = list.iter().take_while(|(_, p)| p.ns >= least).count();
+        // Of a large part, the largest few are told however small: they can be
+        // many alike (the lines of one function, say).
+        if least > 0 && self.ns >= least * LARGE_PART {
+            large = large.max(list.len().min(FEW));
+        }
         let large = match limit {
             Limit::All => list.len(),
             Limit::Count(_) => limit.keep(large),
@@ -1063,6 +1420,7 @@ impl<T: Copy + Eq + std::hash::Hash + Ord> Part<T> {
                 item: Some(**item),
                 left_out: 0,
                 ns: part.ns,
+                estimated_ns: part.estimated_ns,
                 samples: part.samples,
                 units: part.units.count(),
             });
@@ -1081,6 +1439,7 @@ impl<T: Copy + Eq + std::hash::Hash + Ord> Part<T> {
                 item: None,
                 left_out: left.len(),
                 ns: left.iter().map(|(_, p)| p.ns).sum(),
+                estimated_ns: left.iter().map(|(_, p)| p.estimated_ns).sum(),
                 samples: left.iter().map(|(_, p)| p.samples).sum(),
                 units: units.count(),
             });
@@ -1110,23 +1469,26 @@ mod tests {
                 "list": [["outer<int>", "_Zo", 0, 1, 70, 1], ["helper<int>", "_Zh", 0, 2, 30, 1],
                          ["helper<int>.isra", "_Zh.isra.0", 0, 2, 5, 1]],
                 "files": ["/p/a.h"], "passes": [[], [], []],
-                "bodies": [[0, 0, 1, 1], [0, 0, 1, 1], null], "requests": [1, 3, -1]
+                "bodies": [[0, 0, 1, 1, 1], [0, 0, 1, 1, 2], null], "requests": [1, 3, -1]
             },
             "requests": {
                 "items": [[4, -1, "", 0, 3, "", 0], [0, 0, "", -1, 0, "", 0], [1, -1, "Box<int>", -1, 0, "", 7],
                           [0, 1, "", -1, 0, "", 0], [4, -1, "", 0, 9, "", 0], [5, -1, "", 0, 0, "", 0]],
                 "files": ["/p/main.cc"],
-                "class_templates": [["Box<T>", "/p/a.h", 5]], "classes": [[0, 7]], "instances": [], "nodes": [[-1, 0, 0, 0], [0, 1, 40 * MS, 40], [1, 2, 40 * MS, 40],
-                          [2, 3, 40 * MS, 40], [-1, 4, 0, 0], [4, 3, 40 * MS, 40], [-1, 5, 20 * MS, 20]],
+                "class_templates": [["Box<T>", "/p/a.h", 5]], "classes": [[0, 7]], "instances": [], "nodes": [[-1, 0, 0, 0, 0, 0], [0, 1, 40 * MS, 40, 40 * MS, 40], [1, 2, 40 * MS, 40, 40 * MS, 40],
+                          [2, 3, 40 * MS, 40, 40 * MS, 40], [-1, 4, 0, 0, 0, 0], [4, 3, 40 * MS, 40, 40 * MS, 40], [-1, 5, 20 * MS, 20, 20 * MS, 20]],
                 "samples": 200, "lexing_ns": 20 * MS, "lost_ns": 0
             },
         }))
     }
 
     fn analysis(records: &[Invocation]) -> Analysis<'_> {
-        let project = Project::new(std::path::Path::new("/p"), Default::default());
-        let functions = Box::leak(Box::new(functions::analyze(records, &project)));
-        analyze(records, functions, &project)
+        let project = Box::leak(Box::new(Project::new(
+            std::path::Path::new("/p"),
+            Default::default(),
+        )));
+        let functions = Box::leak(Box::new(functions::analyze(records, project)));
+        analyze(records, functions, project)
     }
 
     #[test]
@@ -1248,7 +1610,9 @@ mod tests {
     fn units_are_those_that_have_a_part() {
         let mut other = value(2);
         for node in other["requests"]["nodes"].as_array_mut().unwrap() {
-            (node[2], node[3]) = (0.into(), 0.into());
+            for i in 2..6 {
+                node[i] = 0.into();
+            }
         }
         // Still something to tell the front end's time by.
         other["requests"]["lexing_ns"] = 1_000_000.into();
@@ -1268,10 +1632,109 @@ mod tests {
     }
 
     #[test]
+    fn a_unit_by_the_files_it_is_for() {
+        const MS: u64 = 1_000_000;
+        let records = [record(1)];
+        let mut strings = Strings::default();
+        let a = analysis(&records);
+        let project = Project::new(std::path::Path::new("/p"), Default::default());
+        let functions = functions::analyze(&records, &project);
+        let mut sources = Sources::new(std::path::Path::new("/nowhere"), None);
+        let front = a.unit_front_ends(
+            &records,
+            &functions,
+            &Limits::default(),
+            &mut sources,
+            &mut strings,
+        );
+        let front = front[0].as_ref().unwrap();
+        // 400 ms of front end; the two bodies take a nanosecond each.
+        assert_eq!(front.rest_ns, 400 * MS - 2);
+        let t = &front.tree;
+        let told: Vec<(i64, u8, String)> = (1..t.what.len())
+            .map(|i| {
+                let name = match t.what[i] {
+                    FILE => strings.table[t.name[i] as usize].clone(),
+                    INSTANCE | FUNCTION => front.strings[t.name[i] as usize].clone(),
+                    _ => t.name[i].to_string(),
+                };
+                (t.parent[i], t.what[i], name)
+            })
+            .collect();
+        let at = |what: u8, name: &str| {
+            told.iter()
+                .position(|t| t.1 == what && t.2 == name)
+                .unwrap()
+                + 1
+        };
+        assert_eq!(told[0], (0, FILE, "main.cc".to_owned()));
+        // In no function's body: the bodies are in a.h.
+        assert_eq!((t.what[2], t.name[2]), (WITHIN, -1));
+        let line = |n: i64| {
+            (1..t.what.len())
+                .find(|&i| t.what[i] == LINE && t.line[i] == n)
+                .unwrap()
+        };
+        let outer = at(INSTANCE, "outer<int>");
+        assert_eq!((t.parent[outer], t.parent[line(3)]), (line(3) as i64, 2));
+        assert_eq!(t.parent[line(9)], 2);
+        // All of the front end, as there is no preprocessing; the bodies
+        // measured. Less what rounding the samples' parts loses.
+        assert!(t.ns[0] <= 400 * MS && t.ns[0] + 10 >= 400 * MS);
+        // Its body and that of helper<int>, which it requests.
+        assert_eq!(t.ns[outer] - t.estimated_ns[outer], 2);
+        // 120 of 180 samples outside of bodies, from line 3; 20 at declarations.
+        let share = |i: usize| t.estimated_ns[i] as f64 / front.rest_ns as f64;
+        assert!((share(outer) - 120.0 / 180.0).abs() < 1e-6);
+        assert!((share(at(DECLARATIONS, "-1")) - 20.0 / 180.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn lines_are_in_the_innermost_body() {
+        let mut bodies = Bodies {
+            by_file: HashMap::new(),
+            rows: vec![(0, -1, 10), (1, -1, 12), (2, -1, 30)],
+        };
+        bodies
+            .by_file
+            .insert(0, vec![(10, 20, 0), (12, 14, 1), (30, 40, 2)]);
+        let found: Vec<_> = [9, 10, 13, 15, 35].map(|l| bodies.within(0, l)).into();
+        assert_eq!(found, [None, Some(0), Some(1), Some(0), Some(2)]);
+        assert_eq!(bodies.within(1, 13), None);
+    }
+
+    #[test]
+    fn lines_as_the_files_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let long = "x".repeat(200);
+        std::fs::write(
+            dir.path().join("a.cc"),
+            format!("int a;\n  return f(1);  \n{long}\n"),
+        )
+        .unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        let mut sources = Sources::new(dir.path(), Some(later));
+        assert_eq!(sources.line("a.cc", 2).as_deref(), Some("return f(1);"));
+        assert_eq!(
+            sources.line("a.cc", 3).map(|l| l.chars().count()),
+            Some(121)
+        );
+        assert_eq!(sources.line("a.cc", 9), None);
+        assert_eq!(sources.line("b.cc", 1), None);
+        // Changed since: nothing is told of it.
+        let earlier = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        assert_eq!(
+            Sources::new(dir.path(), Some(earlier)).line("a.cc", 2),
+            None
+        );
+    }
+
+    #[test]
     fn few_samples_are_left_out() {
         let mut r = record(1);
         for n in &mut r.requests.as_mut().unwrap().nodes {
             n.3 /= 10;
+            n.5 /= 10;
         }
         let records = [r];
         let (c, _) = analysis(&records).columns(&Limits::default(), &mut Strings::default());

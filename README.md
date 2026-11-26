@@ -44,7 +44,10 @@ request: what their instances need others for, as GCC tells it in errors ("requi
 from here"), down from each instance and up to the places in the source it starts at.
 Their times are estimates (≈), of samples of the front end taken every millisecond of
 wall time; those with few samples are left out. Which instances there are, and in which
-units, is known exactly. What several templates request is in the time of
+units, is known exactly. A unit's front end is by the files it is for: the bodies of
+the functions defined in each, what it declares, and what the lines in its functions
+request, with what is written on those lines (as long as the files did not change
+since the build). What several templates request is in the time of
 each, and GCC tells only the first to need an instance. It needs a browser with
 `DecompressionStream` (any current one) and loads nothing from the network.
 The session keeps every measurement; the report embeds as much as `--limit`
