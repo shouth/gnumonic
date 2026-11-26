@@ -52,9 +52,10 @@ check("headers", M.headers.length, R.headers.filter((h) => h.included_by_project
 for (const h of M.included.values()) {
   const sum = (pick) => [...h.byUnit.values()].reduce((a, t) => a + pick(t), 0);
   const r = byPath.get(S[h.file]);
-  check("header " + S[h.file], [h.own, h.total, h.own, reading.get(h.file).size], [sum((t) => t.own), sum((t) => t.total), own.get(h.file) ?? 0, r.units_including]);
-  check("in the report " + S[h.file], [h.own, h.total, h.count], [r.own_ns, r.below_ns, r.files_below]);
-  if (h.total < h.own) check("below " + S[h.file], h.total, h.own);
+  // Its time is reading it and the rest of the front end's for it; the reading as the text report has it.
+  check("header " + S[h.file], [h.own, h.total, h.read.own, reading.get(h.file).size], [sum((t) => t.own), sum((t) => t.total), own.get(h.file) ?? 0, r.units_including]);
+  check("in the report " + S[h.file], [h.read.own, h.read.total, h.count], [r.own_ns, r.below_ns, r.files_below]);
+  if (h.total < h.own || h.own < h.read.own || h.total < h.read.total) check("below " + S[h.file], [h.total, h.read.total], [h.own, h.read.own]);
 }
 check("timevars", M.timevars.slice(0, 10).map((t) => [S[t.name], t.wall]), R.timevars.slice(0, 10).map((t) => [t.name, t.wall_ns]));
 console.log(failures ? `${failures} problem(s)` : "all checks passed", `(units ${D.units.source.length}, function rows ${D.functions.unit.length})`);

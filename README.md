@@ -47,7 +47,10 @@ wall time; those with few samples are left out. Which instances there are, and i
 units, is known exactly. A unit's front end is by the files it is for: the bodies of
 the functions defined in each, what it declares, and what the lines in its functions
 request, with what is written on those lines (as long as the files did not change
-since the build). What several templates request is in the time of
+since the build); the headers from outside of the project are together there. How
+those come in, and what bringing in a header costs, is on the Headers tab: its time is
+that of the front end for the header and all it includes (reading them and the same
+work for them). What several templates request is in the time of
 each, and GCC tells only the first to need an instance. It needs a browser with
 `DecompressionStream` (any current one) and loads nothing from the network.
 The session keeps every measurement; the report embeds as much as `--limit`

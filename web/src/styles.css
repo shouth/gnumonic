@@ -215,6 +215,10 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .fl-omit { --fill: var(--fl-omit); }
 .fl-omit text { fill: var(--muted); }
 .bt-row.omitted .bt-label { color: var(--muted); font-style: italic; }
+/* A list of items under kinds of work: a heading over them, its bar an outline. */
+.bt-row.list .bt-label { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.bt-row.list .bt-label::after { content: " · by time"; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.bt-row.list .bt-bar { background: transparent; box-shadow: inset 0 0 0 1.5px var(--fill); }
 .fl-gc { --fill: var(--fl-gc); }
 .fl-gc text { fill: var(--muted); }
 .bt-all { border: 0; background: none; padding: 0; margin-left: 12px; font: inherit; color: var(--accent); cursor: pointer; }

@@ -29,7 +29,7 @@ use crate::scope;
 use crate::strings::{Sid, Strings};
 use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/14";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/15";
 
 /// The parts of the view.
 pub struct View<'a> {
@@ -299,6 +299,16 @@ struct HeaderColumns {
     own_ns: Vec<u64>,
     /// With the files below it.
     below_ns: Vec<u64>,
+    /// The front end's time for the file but reading it (its functions'
+    /// bodies, what it declares, what its lines request), summed over units;
+    /// the part of it estimated from samples, and how many those are.
+    front_own_ns: Vec<u64>,
+    front_own_estimated_ns: Vec<u64>,
+    front_own_samples: Vec<u64>,
+    /// The same with the files below it.
+    front_below_ns: Vec<u64>,
+    front_below_estimated_ns: Vec<u64>,
+    front_below_samples: Vec<u64>,
     /// Files below it, in any unit.
     below_files: Vec<u32>,
     /// The times in each unit whose includes lead to it.
@@ -312,6 +322,10 @@ struct HeaderUnitColumns {
     unit: Vec<u32>,
     own_ns: Vec<u64>,
     below_ns: Vec<u64>,
+    /// The front end's time for the file but reading it, and with the files
+    /// below it.
+    front_own_ns: Vec<u64>,
+    front_below_ns: Vec<u64>,
 }
 
 #[derive(Serialize, Default)]
@@ -345,8 +359,16 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
     // What is written on lines, as long as the files are as the build had them.
     let since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(session.info.started_at);
     let mut sources = requests::Sources::new(summary.project.root(), Some(since));
-    let front_ends =
-        requests.unit_front_ends(records, functions, limits, &mut sources, &mut strings);
+    let (front_ends, by_file) = requests.unit_front_ends(
+        records,
+        functions,
+        limits,
+        &summary.project,
+        &mut sources,
+        &mut strings,
+    );
+    let header_fronts =
+        crate::headers::front_ends(records, &summary.project, &summary.headers, &by_file);
     let mut main = Main {
         schema: VIEW_SCHEMA,
         build: BuildView {
@@ -386,7 +408,7 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         passes,
         includes: includes(records, summary, &mut strings),
         project_graph: project_graph(records, summary, &mut strings),
-        headers: headers(&summary.headers, &mut strings),
+        headers: headers(&summary.headers, &header_fronts, &mut strings),
         templates,
         timevars: timevars(records, &mut strings),
         limits: limits.resolved(),
@@ -716,9 +738,25 @@ fn project_graph(
     graph.columns()
 }
 
-fn headers(headers: &[HeaderTotal], strings: &mut Strings) -> HeaderColumns {
+fn headers(
+    headers: &[HeaderTotal],
+    fronts: &[Vec<crate::headers::HeaderFront>],
+    strings: &mut Strings,
+) -> HeaderColumns {
     let mut c = HeaderColumns::default();
-    for (row, h) in headers.iter().enumerate() {
+    for ((row, h), fronts) in headers.iter().enumerate().zip(fronts) {
+        let mut own = crate::headers::Time::default();
+        let mut below = crate::headers::Time::default();
+        for f in fronts {
+            own.add(f.own);
+            below.add(f.below);
+        }
+        c.front_own_ns.push(own.ns);
+        c.front_own_estimated_ns.push(own.estimated_ns);
+        c.front_own_samples.push(own.samples);
+        c.front_below_ns.push(below.ns);
+        c.front_below_estimated_ns.push(below.estimated_ns);
+        c.front_below_samples.push(below.samples);
         c.file.push(strings.id(&h.path));
         c.bytes.push(h.bytes);
         c.source.push(h.is_source);
@@ -726,11 +764,13 @@ fn headers(headers: &[HeaderTotal], strings: &mut Strings) -> HeaderColumns {
         c.own_ns.push(h.own_ns);
         c.below_ns.push(h.below_ns);
         c.below_files.push(h.files_below as u32);
-        for u in &h.by_unit {
+        for (u, f) in h.by_unit.iter().zip(fronts) {
             c.by_unit.row.push(row as u32);
             c.by_unit.unit.push(u.unit);
             c.by_unit.own_ns.push(u.own_ns);
             c.by_unit.below_ns.push(u.below_ns);
+            c.by_unit.front_own_ns.push(f.own.ns);
+            c.by_unit.front_below_ns.push(f.below.ns);
         }
     }
     c

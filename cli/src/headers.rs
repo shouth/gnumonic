@@ -10,6 +10,8 @@ use serde::Serialize;
 use crate::include_reach::Reach;
 use crate::invocation::{Includes, Invocation};
 use crate::paths::{Project, is_pseudo_file};
+use crate::records::in_parallel;
+use crate::requests::FileFrontEnd;
 
 /// A file as seen through the units' includes: a header, or the source of a
 /// unit that another one includes.
@@ -137,4 +139,87 @@ fn included_by_project(project: &Project, inc: &Includes, paths: &[String], n: u
         Some(p) => paths.get(p.0).is_some_and(|p| project.contains(p)),
         None => parent < 0,
     }
+}
+
+/// The front end's time for files (but reading them), of a header and of all
+/// below it in a unit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HeaderFront {
+    pub own: Time,
+    pub below: Time,
+}
+
+/// A time, the part of it estimated from samples, and how many those are.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Time {
+    pub ns: u64,
+    pub estimated_ns: u64,
+    pub samples: u64,
+}
+
+impl Time {
+    pub fn add(&mut self, other: Time) {
+        self.ns += other.ns;
+        self.estimated_ns += other.estimated_ns;
+        self.samples += other.samples;
+    }
+}
+
+/// For each header and each of its units (as in `by_unit`), the front end's
+/// time for it and the files below it; `by_file` is that of each file, by
+/// record. Below a header are the same files as for preprocessing.
+pub fn front_ends(
+    records: &[Invocation],
+    project: &Project,
+    headers: &[HeaderTotal],
+    by_file: &[Vec<FileFrontEnd>],
+) -> Vec<Vec<HeaderFront>> {
+    let display = |r: &Invocation, path: &str| project.display(&r.process.cwd, path);
+    let numbered: Vec<usize> = (0..records.len()).collect();
+    // By unit: each header's path, and its times.
+    let units: Vec<HashMap<String, HeaderFront>> = in_parallel(&numbered, |&u| {
+        let r = &records[u];
+        let Some(reach) = Reach::new(r, |p| display(r, p)) else {
+            return HashMap::new();
+        };
+        let index: HashMap<&str, usize> = reach
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.as_str(), i))
+            .collect();
+        let mut of_file = vec![Time::default(); reach.files.len()];
+        for f in &by_file[u] {
+            if let Some(&i) = index.get(f.path.as_str()) {
+                of_file[i].add(Time {
+                    ns: f.ns,
+                    estimated_ns: f.estimated_ns,
+                    samples: f.samples,
+                });
+            }
+        }
+        (0..reach.files.len())
+            .map(|f| {
+                let mut below = Time::default();
+                for b in reach.below(f) {
+                    below.add(of_file[b]);
+                }
+                let front = HeaderFront {
+                    own: of_file[f],
+                    below,
+                };
+                (reach.files[f].clone(), front)
+            })
+            .collect()
+    });
+    headers
+        .iter()
+        .map(|h| {
+            let of = |u: &HeaderUnit| units[u.unit as usize].get(&h.path).copied();
+            h.by_unit
+                .iter()
+                .map(|u| of(u).unwrap_or_default())
+                .collect()
+        })
+        .collect()
 }

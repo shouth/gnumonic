@@ -4,7 +4,7 @@
 
 import { useMemo } from "react";
 import { timeOfFn, type FnEntry, type HeaderEntry, type Model, type TemplateEntry } from "../data/model";
-import { abbreviate, bytes, dur, estimate, functionParts, pathParts, pct, plural } from "../format";
+import { abbreviate, bytes, dur, estimate, functionParts, headerTime, pathParts, pct, plural } from "../format";
 import { href } from "../route";
 import { Table } from "../components/Table";
 import { Name, PageHead } from "../components/ui";
@@ -134,9 +134,9 @@ export function HeadersPage({ m }: { m: Model }) {
         search={(h) => m.str(h.file)}
         columns={[
           { id: "name", label: "Header", value: (h) => m.str(h.file), render: (h) => <span className="mono" title={m.str(h.file)}><Name parts={pathParts(m.str(h.file))} /></span> },
-          { id: "below", label: "With includes", num: true, bar: true, title: "Preprocessing the header and all it includes, also what was already read, summed over units; headers include the same files", value: (h) => h.total, overlaps: true, render: (h) => dur(h.total) },
+          { id: "below", label: "With includes", num: true, bar: true, title: "The front end's time for the header and all it includes: reading them, their functions' bodies, what they declare and what their lines request; summed over units. Headers include the same files", value: (h) => h.total, overlaps: true, render: (h) => headerTime(h, "total") },
           { id: "units", label: "Units", num: true, title: "Units whose includes lead to it", value: (h) => h.byUnit.size },
-          { id: "own", label: "Itself", num: true, title: "Preprocessing the header, without what it includes, summed over units", value: (h) => h.own, render: (h) => dur(h.own) },
+          { id: "own", label: "Itself", num: true, title: "The same for the header, without what it includes", value: (h) => h.own, render: (h) => headerTime(h, "own") },
         ]}
       />
     </div>

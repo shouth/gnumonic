@@ -82,9 +82,16 @@ export interface HeaderEntry {
   source: boolean;
   fromProject: boolean;
   bytes: number | null;
-  /** Preprocessing it, and it with the files below it, along all #include directives. */
+  /**
+   * The front end's time for it, and for it with the files below it along all #include directives: reading them, their
+   * functions' bodies, what they declare and what their lines request.
+   */
   own: number;
   total: number;
+  /** Of those, the parts estimated from samples, and how many those are. */
+  estimated: { own: [number, number]; total: [number, number] };
+  /** Of those, reading (preprocessing). */
+  read: { own: number; total: number };
   /** How many files are below it, in any unit. */
   count: number;
   /** The times in each unit whose includes lead to it. */
@@ -170,6 +177,8 @@ export interface Model {
   bodiesOf(unit: number | null): BodyNode[];
   /** What a unit's front end does outside of function bodies (details); null without samples. */
   frontEndOf(unit: number): UnitFrontEnd | null;
+  /** A unit's front end without garbage collection and gnumonic's own time. */
+  frontEndWork(unit: number): number;
   /** The same over all units for the functions defined in a file. */
   bodiesIn(file: Sid): BodyNode[];
   /** A function by its printed name, when no other has that (names have no parameters). */
@@ -405,9 +414,12 @@ export function buildModel(
   const H = view.headers;
   const included: HeaderEntry[] = H.file.map((file, i) => ({
     file, source: H.source[i], fromProject: H.from_project[i], bytes: H.bytes[i],
-    own: H.own_ns[i], total: H.below_ns[i], count: H.below_files[i], byUnit: new Map(),
+    own: H.own_ns[i] + H.front_own_ns[i], total: H.below_ns[i] + H.front_below_ns[i], count: H.below_files[i], byUnit: new Map(),
+    estimated: { own: [H.front_own_estimated_ns[i], H.front_own_samples[i]], total: [H.front_below_estimated_ns[i], H.front_below_samples[i]] },
+    read: { own: H.own_ns[i], total: H.below_ns[i] },
   }));
-  H.by_unit.row.forEach((row, i) => included[row].byUnit.set(H.by_unit.unit[i], { own: H.by_unit.own_ns[i], total: H.by_unit.below_ns[i] }));
+  const B = H.by_unit;
+  B.row.forEach((row, i) => included[row].byUnit.set(B.unit[i], { own: B.own_ns[i] + B.front_own_ns[i], total: B.below_ns[i] + B.front_below_ns[i] }));
 
   const headers = included.filter((h) => !h.source);
   const groups = [...groupMap.values()].sort((a, b) => timeOf(b) - timeOf(a));
@@ -431,6 +443,11 @@ export function buildModel(
       return (unit: number | null) => (unit === null ? all() : details.of(unit).bodies());
     })(),
     frontEndOf: (unit) => details.of(unit).frontEnd,
+    frontEndWork: (() => {
+      const p = view.phases.findIndex((x) => x.name === "frontend");
+      const U = view.units;
+      return (u: number) => U.phases[p][u] - U.gc_phases[p][u] - U.own_phases[p][u];
+    })(),
     bodiesIn: (() => {
       const index = lazy(() => new Map(bodyNodes(view.body_tree.files).map((n) => [n.name, n.children])));
       return (file: Sid) => index().get(file) ?? [];

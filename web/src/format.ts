@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import type { HeaderEntry } from "./data/model";
+
 export function dur(ns: number): string {
   const ms = ns / 1e6;
   if (ms < 1) return ms.toFixed(2) + " ms";
@@ -88,4 +90,9 @@ export function abbreviate(name: string, max = 90): string {
     } else if (depth === 0) out += c;
   }
   return out.length <= max ? out : out.slice(0, max - 3) + "...";
+}
+/** A header's time, as an estimate when mostly estimated from samples. */
+export function headerTime(h: HeaderEntry, which: "own" | "total"): string {
+  const [estimated, samples] = h.estimated[which];
+  return estimated * 2 > h[which] ? estimate(h[which], samples) : dur(h[which]);
 }

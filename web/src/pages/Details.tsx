@@ -5,7 +5,7 @@
 import { useMemo } from "react";
 import { rowsOf, type Model } from "../data/model";
 import { TEMPLATE_KINDS } from "./Lists";
-import { abbreviate, bytes, dur, estimate, pct, plural, size } from "../format";
+import { abbreviate, bytes, dur, estimate, headerTime, pct, plural, size } from "../format";
 import { href } from "../route";
 import { Table } from "../components/Table";
 import { IncludeMap } from "../components/IncludeMap";
@@ -211,8 +211,8 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
     <div className="page">
       <PageHead kind="header" title={m.str(file)} mono />
       <Section
-        title="Preprocessing"
-        aside={<span className="head-value" title="Reading the file and all it includes, also what was already read, summed over units">{dur(h.total)}</span>}
+        title="Front end"
+        aside={<span className="head-value" title="The front end's time for the file and all it includes: reading them, their functions' bodies, what they declare and what their lines request; summed over units">{headerTime(h, "total")}</span>}
       >
         <UnitBars
           m={m}
@@ -224,8 +224,9 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
           facts={
             <>
               <Fact value={`${by.size} of ${m.nUnits}`} label="units" title="Units whose includes lead to it" />
-              <Fact value={dur(h.own)} label="itself" title="Reading the file, without what it includes" />
-              <Fact value={dur(h.total - h.own)} label="included" title="Reading the files it includes; other headers may include them, too" />
+              <Fact value={headerTime(h, "own")} label="itself" title="The same for the file, without what it includes" />
+              <Fact value={dur(h.total - h.own)} label="included" title="The same for the files it includes; other headers may include them, too" />
+              <Fact value={dur(h.read.total)} label="reading" title="Of all of it, preprocessing (and lexing) the file and all it includes" />
               <Fact value={h.count} label="files" title="Files its includes lead to, in any unit" />
               <Fact value={h.bytes !== null ? size(h.bytes) : "unknown"} label="size" title="Size of the file" />
             </>

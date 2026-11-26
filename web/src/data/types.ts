@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The embedded view data (gnumonic.view/14), as built by cli/src/view.rs.
+// The embedded view data (gnumonic.view/15), as built by cli/src/view.rs.
 // Columns are parallel arrays; strings are indices into `strings` (-1: none).
 
 export type Sid = number;
@@ -43,9 +43,10 @@ export interface UnitFrontEnd {
   rest_ns: number;
   /**
    * what: 0 an instance, 2 what is left out, 4 a file (a Sid), 5 declarations,
-   * 6 a line, 8 functions of a kind (its number in body_tree.kinds), 9 a
-   * function, 10 what samples do not tell of, 11 the function whose body
-   * lines are in (-1: none).
+   * 6 a line, 9 a function whose lines are not known, 10 what samples do not
+   * tell of, 11 a function whose body what is below is in (-1: none), 12 the
+   * files from outside of the project, below it, 13 the body of the function
+   * above.
    */
   tree: RequestRows;
   /** The names of instances. */
@@ -248,8 +249,18 @@ export interface Headers {
   below_ns: number[];
   /** Files below it, in any unit. */
   below_files: number[];
+  /**
+   * The front end's time for the file but reading it (its functions' bodies, what it declares, what its lines request), summed
+   * over units; the part of it estimated from samples, and how many those are. Then the same with the files below it.
+   */
+  front_own_ns: number[];
+  front_own_estimated_ns: number[];
+  front_own_samples: number[];
+  front_below_ns: number[];
+  front_below_estimated_ns: number[];
+  front_below_samples: number[];
   /** The same times in each unit whose includes lead to it (row in this). */
-  by_unit: { row: number[]; unit: number[]; own_ns: number[]; below_ns: number[] };
+  by_unit: { row: number[]; unit: number[]; own_ns: number[]; below_ns: number[]; front_own_ns: number[]; front_below_ns: number[] };
 }
 
 /**

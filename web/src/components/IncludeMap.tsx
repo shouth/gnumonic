@@ -191,7 +191,7 @@ export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props
   const click = (t: Target) => setSelected(selected === t ? null : t);
   const what = (n: MapNode) =>
     n.kind === "source"
-      ? `${dur(n.value)} preprocessing` + (single ? "" : ` in ${plural(n.units.size, "unit")}`)
+      ? `${dur(n.value)} front end` + (single ? "" : ` in ${plural(n.units.size, "unit")}`)
       : `${dur(n.value)} with includes` + (single ? "" : `, in ${plural(n.units.size, "unit")}`);
   const about = (e: MapEdge) =>
     single ? (e.read.size ? "It read the file" : "The file was already read") : `in ${plural(e.units.size, "unit")}; it read the file in ${e.read.size}, in the others that was already read`;
@@ -371,13 +371,13 @@ function More({ m, all, list, of }: { m: Model; all: MapNode[]; list: MapNode[];
 function Legend({ single, most }: { single: boolean; most: number }) {
   return (
     <div className="im-legend">
-      <span title="Filled by its preprocessing time">
+      <span title="Filled by its front end's time, without garbage collection and gnumonic's own">
         <i className="im-swatch source" /> unit
       </span>
-      <span title={"Filled by the time reading it and all it includes" + (single ? "" : ", in all units")}>
+      <span title={"Filled by the front end's time for it and all it includes: reading them, their functions' bodies, what they declare and what their lines request" + (single ? "" : ", in all units") + "; partly estimated from samples"}>
         <i className="im-swatch project" /> project header
       </span>
-      <span title={"Filled by the time reading it and all it includes" + (single ? "" : ", in all units")}>
+      <span title={"Filled by the front end's time for it and all it includes" + (single ? "" : ", in all units") + "; partly estimated from samples"}>
         <i className="im-swatch external" /> header from outside
       </span>
       <span title="A full box of a header">full: {dur(most)}</span>
@@ -456,11 +456,11 @@ function Selected({ m, target, light, edges, single, focus, onClose }: { m: Mode
   return (
     <SelectionBar kind={kind} name={named(target, m.str(target.file))} mono links={pages([target])} onClose={onClose}>
       {target.kind === "source" ? (
-        <Fact value={dur(target.value)} label="preprocessing" />
+        <Fact value={dur(target.value)} label="front end" title="Without garbage collection and gnumonic's own time" />
       ) : (
         <>
-          <Fact value={dur(target.own)} label="itself" title={"Reading it, without what it includes" + (single ? "" : ", in all units")} />
-          <Fact value={dur(target.value)} label="with includes" title={"Reading it and all it includes" + (single ? "" : ", in all units")} />
+          <Fact value={dur(target.own)} label="itself" title={"The front end's time for it, without what it includes: reading it, its functions' bodies, what it declares and what its lines request" + (single ? "" : ", in all units") + "; partly estimated from samples"} />
+          <Fact value={dur(target.value)} label="with includes" title={"The same for it and all it includes" + (single ? "" : ", in all units")} />
         </>
       )}
       {!single && <Fact value={target.units.size} label={target.units.size === 1 ? "unit" : "units"} />}

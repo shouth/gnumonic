@@ -17,11 +17,17 @@ const STEP = 10;
  * Children in display order: phases as GCC runs them, the rest by time; what
  * is not attributed, or not in the report, always shows, last.
  */
-function orderedChildren(n: FlameNode): { kids: FlameNode[]; unattributed: FlameNode[] } {
-  if (n.inOrder) return { kids: n.children, unattributed: [] };
+/**
+ * The children of a node: kinds of work (parts) first and always, as they come; then the items (files, functions,
+ * lines...) by time, of which the largest are listed; then what is attributed to none.
+ */
+function orderedChildren(n: FlameNode): { parts: FlameNode[]; kids: FlameNode[]; unattributed: FlameNode[] } {
+  if (n.inOrder) return { parts: [], kids: n.children, unattributed: [] };
   const last = (c: FlameNode) => c.kind === "whole" || c.kind === "rest" || c.kind === "omitted" || c.kind === "gc";
+  const part = (c: FlameNode) => c.kind === "part";
   return {
-    kids: n.children.filter((c) => !last(c)).sort((a, b) => b.value - a.value),
+    parts: n.children.filter(part),
+    kids: n.children.filter((c) => !last(c) && !part(c)).sort((a, b) => b.value - a.value),
     unattributed: n.children.filter(last),
   };
 }
@@ -44,6 +50,12 @@ export interface Tree extends TreeState {
   /** Selects a row, or none when it is selected. From a chart, the rows down to it are opened and brought into view. */
   select: (n: FlameNode, from?: "chart") => void;
 }
+
+/** Whether a row is open: a list is unless closed, as `open` has the lists closed. */
+const isOpen = (open: Set<FlameNode>, n: FlameNode) => (n.kind === "list" ? !open.has(n) : open.has(n));
+
+/** Opens a row in `open`. */
+const opening = (open: Set<FlameNode>, n: FlameNode) => (n.kind === "list" ? open.delete(n) : open.add(n));
 
 /** The rows open at first, as far down as all above are. */
 function openFrom(root: FlameNode, open: (n: FlameNode) => boolean): Set<FlameNode> {
@@ -68,10 +80,11 @@ export function useTree(root: FlameNode, initiallyOpen: (n: FlameNode) => boolea
   const select = (n: FlameNode, from?: "chart") => {
     if (n === state.selected) return set({ selected: root });
     if (from === undefined) return set({ selected: n });
-    const open = new Set(state.open).add(n);
+    const open = new Set(state.open);
+    opening(open, n);
     const shown = new Map(state.shown);
     for (let c = n, p = n.parent; p; c = p, p = p.parent) {
-      open.add(p);
+      opening(open, p);
       const index = orderedChildren(p).kids.indexOf(c);
       if (index >= (shown.get(p) ?? STEP)) shown.set(p, index + 1);
     }
@@ -105,8 +118,9 @@ export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
   const rows: Row[] = [];
   const walk = (n: FlameNode, depth: number) => {
     rows.push({ kind: "node", n, depth });
-    if (n !== root && !openRows.has(n)) return;
-    const { kids, unattributed } = orderedChildren(n);
+    if (n !== root && !isOpen(openRows, n)) return;
+    const { parts, kids, unattributed } = orderedChildren(n);
+    parts.forEach((c) => walk(c, depth + 1));
     const limit = shown.get(n) ?? STEP;
     kids.slice(0, limit).forEach((c) => walk(c, depth + 1));
     const more = kids.slice(limit);
@@ -161,7 +175,7 @@ export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
           const n = r.n;
           // The whole is always open.
           const has = n.children.length > 0 && n !== root;
-          const open = n === root || openRows.has(n);
+          const open = n === root || isOpen(openRows, n);
           const label = "bt-label" + (n.kind === "header" || n.kind === "group" || n.kind === "fn" || n.kind === "pass" || n.kind === "unit" || n.kind === "request" || n.kind === "place" ? " mono" : "");
           const link = linkOf(n);
           const text = nameOf(n);
@@ -175,7 +189,7 @@ export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
               className={
                 "bt-row " +
                 colorClass(n) +
-                (n.kind === "rest" ? " rest" : n.kind === "omitted" || n.kind === "gc" ? " omitted" : "") +
+                (n.kind === "rest" ? " rest" : n.kind === "omitted" || n.kind === "gc" ? " omitted" : n.kind === "list" ? " list" : "") +
                 (n.summed ? " summed" : "") +
                 (r.depth === 0 || n.kind === "phase" ? " top" : "") +
                 (n === selected && n !== root ? " selected" : "") +

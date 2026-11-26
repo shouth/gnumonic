@@ -137,7 +137,8 @@ export function colorClass(n: FlameNode): string {
     case "root": return "fl-root";
     case "rest": return "fl-rest";
     case "phase": return n.ref === "frontend" ? "fl-front" : n.ref === "backend" ? "fl-back" : "fl-other";
-    case "part": return "fl-front";
+    case "part":
+    case "list": return "fl-front";
     case "whole": return "fl-back";
     case "header": return "fl-h" + (hash(n.label) % 3);
     case "group":

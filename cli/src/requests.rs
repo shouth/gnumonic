@@ -235,31 +235,36 @@ pub struct UnitFrontEnd {
     /// bodies, garbage collection and gnumonic's own; measured, and divided as
     /// the samples outside of bodies tell.
     rest_ns: u64,
-    /// FILE (a name of the report's strings), DEFINED (functions of a
-    /// kind, the name a BodyKind's number), FUNCTION, DECLARATIONS, WITHIN (the
-    /// function whose body lines are in, -1 when they are in none), LINE,
-    /// INSTANCE, LEFT_OUT, UNDIVIDED (what samples do not tell of); the names
-    /// of functions and instances are of `strings`.
+    /// FILE (a name of the report's strings), DECLARATIONS, WITHIN (a function
+    /// whose body what is below is in; -1 for none), BODY (of the function
+    /// above), FUNCTION (one whose lines are not known), LINE,
+    /// INSTANCE, LEFT_OUT, UNDIVIDED (what samples do not tell of), OUTSIDE
+    /// (the files from outside of the project, below it); the names of
+    /// functions and instances are of `strings`.
     tree: TreeColumns,
     strings: Vec<String>,
 }
 
 const FILE: u8 = 4;
 const DECLARATIONS: u8 = 5;
-const DEFINED: u8 = 8;
 const FUNCTION: u8 = 9;
 const UNDIVIDED: u8 = 10;
 /// The function a line is in (with its line), or none.
 const WITHIN: u8 = 11;
 const LINE: u8 = 6;
+/// The files from outside of the project, together.
+const OUTSIDE: u8 = 12;
+/// A function's body.
+const BODY: u8 = 13;
 
 /// A part of a unit's front end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Here {
     /// Of the unit's own table of files.
     File(u32),
-    Defined(u8),
-    /// A function's name in Functions, and its number.
+    /// A function's body.
+    Body,
+    /// A function (with no lines known): its name in Functions, and its number.
     Function(u32, Sid),
     Declarations,
     /// The function whose body a place is in (its row in the unit's
@@ -268,6 +273,21 @@ enum Here {
     Line(i64),
     Instance(u32),
     Undivided,
+    /// The files from outside of the project.
+    Outside,
+    /// What GCC tells no place in the source of.
+    Nowhere,
+}
+
+/// The front end's time in a unit for a file (but reading it), as a unit's
+/// front end tells.
+#[derive(Debug, Clone)]
+pub struct FileFrontEnd {
+    /// As shown.
+    pub path: String,
+    pub ns: u64,
+    pub estimated_ns: u64,
+    pub samples: u64,
 }
 
 /// Where the bodies of a unit's functions are: by file, (first line, last line,
@@ -276,6 +296,8 @@ struct Bodies {
     by_file: HashMap<u32, Vec<(i64, i64, u32)>>,
     /// (name in Functions, number, first line).
     rows: Vec<(u32, Sid, i64)>,
+    /// The row of each of the unit's functions, if its body has one.
+    of_function: Vec<Option<u32>>,
 }
 
 impl Bodies {
@@ -288,33 +310,67 @@ impl Bodies {
         let mut bodies = Bodies {
             by_file: HashMap::new(),
             rows: Vec::new(),
+            of_function: vec![None; rows.len()],
         };
-        let mut seen: std::collections::HashSet<(u32, i64, i64)> = Default::default();
-        for (f, row) in r.functions.iter().zip(rows) {
-            let (Some(body), Some(file)) = (f.body, row.file) else {
-                continue;
-            };
-            if body.end_line < f.line {
-                continue;
+        let mut seen: HashMap<(u32, i64, i64), u32> = HashMap::new();
+        // Instances of a template have its body's lines: named as the
+        // template, when its definition is there.
+        for instances in [false, true] {
+            for (i, (f, row)) in r.functions.iter().zip(rows).enumerate() {
+                let (Some(body), Some(file)) = (f.body, row.file) else {
+                    continue;
+                };
+                if body.end_line < f.line || (body.kind == BodyKind::Instance) != instances {
+                    continue;
+                }
+                let file = files.number(&functions.files[file as usize]);
+                let next = bodies.rows.len() as u32;
+                let at = *seen.entry((file, f.line, body.end_line)).or_insert(next);
+                bodies.of_function[i] = Some(at);
+                if at != next {
+                    continue;
+                }
+                let key = row.key.map_or(-1, Sid::from);
+                let ranges = bodies.by_file.entry(file).or_default();
+                ranges.push((f.line, body.end_line, at));
+                bodies.rows.push((row.name, key, f.line));
             }
-            let file = files.number(&functions.files[file as usize]);
-            // Instances of a template have its body's lines.
-            if !seen.insert((file, f.line, body.end_line)) {
-                continue;
-            }
-            let key = row.key.map_or(-1, Sid::from);
-            let ranges = bodies.by_file.entry(file).or_default();
-            ranges.push((f.line, body.end_line, bodies.rows.len() as u32));
-            bodies.rows.push((row.name, key, f.line));
         }
         bodies
     }
 
+    /// The functions whose bodies a line is in, the outermost first.
+    fn around(&self, file: u32, line: i64) -> Vec<u32> {
+        let Some(ranges) = self.by_file.get(&file) else {
+            return Vec::new();
+        };
+        let mut around: Vec<_> = ranges
+            .iter()
+            .filter(|r| r.0 <= line && line <= r.1)
+            .collect();
+        around.sort_by_key(|r| (std::cmp::Reverse(r.1 - r.0), r.0));
+        around.into_iter().map(|r| r.2).collect()
+    }
+
+    /// The path down to a line: the functions it is in, or that it is in
+    /// none. A function in another (a lambda) is under the line it starts at.
+    fn path_to(&self, file: u32, line: i64, path: &mut Vec<Here>) {
+        let around = self.around(file, line);
+        if around.is_empty() {
+            path.push(Here::Within(None));
+        }
+        for (n, f) in around.into_iter().enumerate() {
+            if n > 0 {
+                path.push(Here::Line(self.rows[f as usize].2));
+            }
+            path.push(Here::Within(Some(f)));
+        }
+    }
+
     /// The innermost function whose body a line is in.
+    #[cfg(test)]
     fn within(&self, file: u32, line: i64) -> Option<u32> {
-        let ranges = self.by_file.get(&file)?;
-        let around = ranges.iter().filter(|r| r.0 <= line && line <= r.1);
-        around.min_by_key(|r| r.1 - r.0).map(|r| r.2)
+        self.around(file, line).last().copied()
     }
 }
 
@@ -974,9 +1030,10 @@ impl Analysis<'_> {
         records: &[Invocation],
         functions: &Functions,
         limits: &Limits,
+        project: &Project,
         sources: &mut Sources,
         strings: &mut Strings,
-    ) -> Vec<Option<UnitFrontEnd>> {
+    ) -> (Vec<Option<UnitFrontEnd>>, Vec<Vec<FileFrontEnd>>) {
         let limit = limits.get("unit-front-end");
         let trees = in_parallel(&self.units, |unit| {
             let r = &records[unit.record];
@@ -989,19 +1046,29 @@ impl Analysis<'_> {
             let mut way = Vec::new();
             // Bodies: those of instances where they are requested, the others
             // where they are defined.
-            for ((f, row), &request) in r.functions.iter().zip(rows).zip(&r.functions.requests) {
+            let functions_of = r.functions.iter().zip(rows).zip(&r.functions.requests);
+            for (i, ((f, row), &request)) in functions_of.enumerate() {
                 let Some(body) = f.body else { continue };
                 path.clear();
                 if let Ok(request) = usize::try_from(request) {
                     self.requested_at(unit, request, &mut files, &bodies, &mut way, &mut path);
                 } else {
+                    // Under the functions it is in, itself among them.
                     let file = row
                         .file
                         .map_or("?", |f| functions.files[f as usize].as_str());
-                    path.push(Here::File(files.number(file)));
-                    path.push(Here::Defined(body.kind as u8));
-                    let key = row.key.map_or(-1, Sid::from);
-                    path.push(Here::Function(row.name, key));
+                    let file = files.number(file);
+                    path.push(Here::File(file));
+                    bodies.path_to(file, f.line, &mut path);
+                    match bodies.of_function[i] {
+                        Some(own) if path.last() == Some(&Here::Within(Some(own))) => {}
+                        Some(own) => path.push(Here::Within(Some(own))),
+                        None => {
+                            let key = row.key.map_or(-1, Sid::from);
+                            path.push(Here::Function(row.name, key));
+                        }
+                    }
+                    path.push(Here::Body);
                 }
                 part.add(path.iter(), body.self_ns, 0, &none);
             }
@@ -1024,16 +1091,49 @@ impl Analysis<'_> {
                 let ns = (node.4 as f64 * scale) as u64;
                 part.add(path.iter(), ns, node.5, &none);
             }
+            // Each file's whole, for the headers; then the files from outside
+            // of the project together, but no place.
+            let mut by_file = Vec::new();
+            let mut outside = Part::default();
+            for (here, file) in std::mem::take(&mut part.children) {
+                let Here::File(f) = here else {
+                    part.children.insert(here, file);
+                    continue;
+                };
+                let path = &files.table[f as usize];
+                by_file.push(FileFrontEnd {
+                    path: path.clone(),
+                    ns: file.ns,
+                    estimated_ns: file.estimated_ns,
+                    samples: file.samples,
+                });
+                if path == "?" {
+                    part.children.insert(Here::Nowhere, file);
+                } else if project.contains(path) {
+                    part.children.insert(here, file);
+                } else {
+                    outside.ns += file.ns;
+                    outside.estimated_ns += file.estimated_ns;
+                    outside.samples += file.samples;
+                    outside.children.insert(here, file);
+                }
+            }
+            if outside.ns > 0 {
+                part.children.insert(Here::Outside, outside);
+            }
             (
                 unit.record,
                 rest,
                 files.table,
                 part.rows(limit, limit, false),
                 bodies.rows,
+                by_file,
             )
         });
         let mut out: Vec<Option<UnitFrontEnd>> = (0..records.len()).map(|_| None).collect();
-        for (record, rest, files, rows, within) in trees {
+        let mut by_file = vec![Vec::new(); records.len()];
+        for (record, rest, files, rows, within, of_files) in trees {
+            by_file[record] = of_files;
             let mut local = Strings::default();
             let mut c = TreeColumns::default();
             // The file each row is of.
@@ -1041,7 +1141,7 @@ impl Analysis<'_> {
             for row in rows {
                 let (what, name, key, line) = match row.item {
                     Some(Here::File(file)) => (FILE, strings.id(&files[file as usize]), -1, 0),
-                    Some(Here::Defined(kind)) => (DEFINED, Sid::from(kind), -1, 0),
+                    Some(Here::Body) => (BODY, -1, -1, 0),
                     Some(Here::Function(name, key)) => {
                         (FUNCTION, local.id(&functions.names[name as usize]), key, 0)
                     }
@@ -1058,6 +1158,8 @@ impl Analysis<'_> {
                         (INSTANCE, name, instance.key(), 0)
                     }
                     Some(Here::Undivided) => (UNDIVIDED, -1, -1, 0),
+                    Some(Here::Outside) => (OUTSIDE, -1, -1, 0),
+                    Some(Here::Nowhere) => (FILE, strings.id("?"), -1, 0),
                     None => {
                         let (what, name) = unnamed(&row);
                         (what, name, -1, 0)
@@ -1085,7 +1187,7 @@ impl Analysis<'_> {
                 strings: local.table,
             });
         }
-        out
+        (out, by_file)
     }
 
     /// Where a node of a unit's requests is: the file and line its way starts
@@ -1107,7 +1209,7 @@ impl Analysis<'_> {
         unit.way_up(node, way);
         way.dedup();
         if way.iter().any(|of| matches!(of, Of::Instance(_))) {
-            path.push(Here::Within(bodies.within(file, line)));
+            bodies.path_to(file, line, path);
             path.push(Here::Line(line));
             path.extend(way.iter().rev().filter_map(|of| match of {
                 Of::Instance(i) => Some(Here::Instance(*i)),
@@ -1338,7 +1440,37 @@ struct Row<T> {
     units: u32,
 }
 
-impl<T: Copy + Eq + std::hash::Hash + Ord> Part<T> {
+/// What a part of a tree is of: a kind of work is told whatever its time,
+/// before the items, which are told by time and the smallest left out.
+trait Kind {
+    fn is_work(&self) -> bool {
+        false
+    }
+}
+
+impl Kind for Here {
+    fn is_work(&self) -> bool {
+        matches!(
+            self,
+            Here::Body
+                | Here::Declarations
+                | Here::Within(None)
+                | Here::Undivided
+                | Here::Outside
+                | Here::Nowhere
+        )
+    }
+}
+
+impl Kind for Item {}
+
+impl Kind for Step {
+    fn is_work(&self) -> bool {
+        matches!(self, Step::Matches)
+    }
+}
+
+impl<T: Copy + Eq + std::hash::Hash + Ord + Kind> Part<T> {
     fn add<'a>(&mut self, path: impl Iterator<Item = &'a T>, ns: u64, samples: u64, units: &Units)
     where
         T: 'a,
@@ -1403,11 +1535,36 @@ impl<T: Copy + Eq + std::hash::Hash + Ord> Part<T> {
     ) {
         let mut list: Vec<(&T, &Part<T>)> = self.children.iter().collect();
         list.sort_by_key(|(item, part)| (std::cmp::Reverse(part.ns), **item));
+        // Kinds of work, in their order.
+        let (mut work, list): (Vec<_>, Vec<_>) =
+            list.into_iter().partition(|(item, _)| item.is_work());
+        work.sort_by_key(|(item, _)| **item);
+        for (item, part) in work {
+            rows.push(Row {
+                parent: Some(parent),
+                item: Some(*item),
+                left_out: 0,
+                ns: part.ns,
+                estimated_ns: part.estimated_ns,
+                samples: part.samples,
+                units: part.units.count(),
+            });
+            part.children_rows(
+                rows.len() - 1,
+                (least_below, least_below),
+                (limit_below, limit_below),
+                rows,
+            );
+        }
         let mut large = list.iter().take_while(|(_, p)| p.ns >= least).count();
         // Of a large part, the largest few are told however small: they can be
         // many alike (the lines of one function, say).
         if least > 0 && self.ns >= least * LARGE_PART {
             large = large.max(list.len().min(FEW));
+        }
+        // Few are told rather than counted together.
+        if list.len() <= FEW {
+            large = list.len();
         }
         let large = match limit {
             Limit::All => list.len(),
@@ -1640,10 +1797,11 @@ mod tests {
         let project = Project::new(std::path::Path::new("/p"), Default::default());
         let functions = functions::analyze(&records, &project);
         let mut sources = Sources::new(std::path::Path::new("/nowhere"), None);
-        let front = a.unit_front_ends(
+        let (front, _) = a.unit_front_ends(
             &records,
             &functions,
             &Limits::default(),
+            &project,
             &mut sources,
             &mut strings,
         );
@@ -1668,16 +1826,19 @@ mod tests {
                 + 1
         };
         assert_eq!(told[0], (0, FILE, "main.cc".to_owned()));
-        // In no function's body: the bodies are in a.h.
-        assert_eq!((t.what[2], t.name[2]), (WITHIN, -1));
+        // In no function's body: the bodies are in a.h. Kinds of work come
+        // first under a file: declarations, then that.
+        let outside = (1..t.what.len()).find(|&i| t.what[i] == WITHIN).unwrap();
+        assert_eq!((outside, t.name[outside], t.parent[outside]), (3, -1, 1));
+        assert_eq!(t.what[2], DECLARATIONS);
         let line = |n: i64| {
             (1..t.what.len())
                 .find(|&i| t.what[i] == LINE && t.line[i] == n)
                 .unwrap()
         };
         let outer = at(INSTANCE, "outer<int>");
-        assert_eq!((t.parent[outer], t.parent[line(3)]), (line(3) as i64, 2));
-        assert_eq!(t.parent[line(9)], 2);
+        assert_eq!((t.parent[outer], t.parent[line(3)]), (line(3) as i64, 3));
+        assert_eq!(t.parent[line(9)], 3);
         // All of the front end, as there is no preprocessing; the bodies
         // measured. Less what rounding the samples' parts loses.
         assert!(t.ns[0] <= 400 * MS && t.ns[0] + 10 >= 400 * MS);
@@ -1694,6 +1855,7 @@ mod tests {
         let mut bodies = Bodies {
             by_file: HashMap::new(),
             rows: vec![(0, -1, 10), (1, -1, 12), (2, -1, 30)],
+            of_function: Vec::new(),
         };
         bodies
             .by_file
@@ -1701,6 +1863,7 @@ mod tests {
         let found: Vec<_> = [9, 10, 13, 15, 35].map(|l| bodies.within(0, l)).into();
         assert_eq!(found, [None, Some(0), Some(1), Some(0), Some(2)]);
         assert_eq!(bodies.within(1, 13), None);
+        assert_eq!(bodies.around(0, 13), [0, 1]);
     }
 
     #[test]

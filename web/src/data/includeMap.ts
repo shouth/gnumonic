@@ -15,7 +15,7 @@ export interface MapNode {
   kind: MapKind;
   /** 0 for sources, then by depth; externals last. */
   column: number;
-  /** Time: preprocessing of a source's units; what is below a header. */
+  /** Time: the front end of a source's units; of a header, it and what is below it. */
   value: number;
   /** The part of it that is the file itself, not what it includes; all of it for a source. */
   own: number;
@@ -111,7 +111,7 @@ export const buildIncludeMap = once((m: Model): IncludeMap | null => {
   for (const u of m.units) {
     const n = nodes.get(m.view.units.source[u]);
     if (!n) continue;
-    n.value += m.preprocessing(u);
+    n.value += m.frontEndWork(u);
     n.own = n.value;
   }
   return { nodes, edges, columns: deepest + 2, byUnit };
@@ -284,7 +284,7 @@ export function mapAround(map: IncludeMap, file: Sid): IncludeMap | null {
 export function mapOfUnit(m: Model, map: IncludeMap, u: number): IncludeMap | null {
   const edges = map.byUnit.get(u);
   if (!edges) return null;
-  const own = m.preprocessing(u);
+  const own = m.frontEndWork(u);
   const source = m.view.units.source[u];
   return part(
     new Set(edges.flatMap((e) => [e.from, e.to])),
