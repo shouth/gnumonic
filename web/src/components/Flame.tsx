@@ -34,7 +34,8 @@ export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
       if (x1 <= 0 || x0 >= width || x1 - x0 < 0.5) return;
       x0 = Math.max(x0, 0);
       x1 = Math.min(x1, width);
-      wide.push({ n, x0, x1 });
+      // A list is no block: its items are in its place.
+      if (n.kind !== "list") wide.push({ n, x0, x1 });
       maxDepth = Math.max(maxDepth, n.depth);
       n.children.forEach(walk);
     };
@@ -137,8 +138,13 @@ export function colorClass(n: FlameNode): string {
     case "root": return "fl-root";
     case "rest": return "fl-rest";
     case "phase": return n.ref === "frontend" ? "fl-front" : n.ref === "backend" ? "fl-back" : "fl-other";
-    case "part":
-    case "list": return "fl-front";
+    case "part": return "fl-front";
+    case "list": {
+      // That of the phase it is in.
+      let a = n.parent;
+      while (a && a.kind !== "phase") a = a.parent;
+      return a?.ref === "backend" ? "fl-back" : "fl-front";
+    }
     case "whole": return "fl-back";
     case "header": return "fl-h" + (hash(n.label) % 3);
     case "group":

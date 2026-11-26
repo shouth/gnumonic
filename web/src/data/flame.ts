@@ -23,6 +23,8 @@ export interface FlameNode {
   title?: string;
   /** A few words on what it is, where its name does not say so. */
   gloss?: string;
+  /** The gloss is code, like a line of the source: it gets room of its own. */
+  glossIsCode?: boolean;
   /** Its whole name, when the label is shortened. */
   name?: string;
   /** The value is a sum of times that can overlap. */
@@ -133,7 +135,12 @@ function passNodes(m: Model, p: FnPasses | undefined, total: number): FlameNode[
   const settle = (f: FlameNode): number => {
     const own = typeof f.ref === "number" && f.kind === "pass" ? self.get(f.ref) ?? 0 : 0;
     const nested = f.children.reduce((a, c) => a + settle(c), 0);
-    if (f.children.length > 0 && own > 0) f.children.push(node("itself", "pass", own));
+    if (f.children.length > 0 && own > 0) {
+      // As "itself" is elsewhere: last, with what no part tells of.
+      const itself = node("itself", "rest", own);
+      itself.title = "The pass's own time, without the passes in it";
+      f.children.push(itself);
+    }
     if (f.kind !== "omitted") f.value = own + nested;
     return f.value;
   };
@@ -220,7 +227,57 @@ export function functionTree(m: Model, f: FnEntry): FlameNode {
   const F = m.view.functions;
   const rows = [...F.key.keys()].filter((i) => F.key[i] === f.key);
   const body = bodyOf(m, f, bodiesByUnit(m, rows).get(f.key) ?? new Map());
-  const front = unitsTogether(node("front end", "phase", body.value, "frontend", body.children), body.units);
+  const its = unitsTogether(node("its body", "part", body.value, undefined, body.children), body.units);
+  its.title = "Parsing its body (or instantiating it), by the units that optimize it";
+  const front = unitsTogether(node("front end", "phase", body.value, "frontend", [its]), body.units);
+  const requested = m.requestsOf(f.key);
+  if (requested && "small" in requested) {
+    const { ns, estimated, samples } = requested.small;
+    const n = node("what it requests", "omitted", ns);
+    if (estimated * 2 > ns) n.samples = samples;
+    n.title = "Instances it requests, less than 10 ms in all: what they are is not kept, as samples tell little of so little";
+    front.children.push(n);
+    front.value += ns;
+  } else if (requested) {
+    const requests = requested.all;
+    const { strings } = requested;
+    const t = requests.tree;
+    const nodes: FlameNode[] = [];
+    let listed = 0;
+    let measuredBody = 0;
+    t.parent.forEach((parent, i) => {
+      const what = t.what[i];
+      const n = what === 2 ? node(plural(t.name[i], "other"), "omitted", t.ns[i]) : node(i === 0 ? "" : strings[t.name[i]], "request", t.ns[i], t.key[i] >= 0 ? t.key[i] : undefined);
+      if (t.estimated_ns[i] * 2 > t.ns[i]) n.samples = t.samples[i];
+      if (t.units[i] >= 0) n.unitCount = t.units[i];
+      n.listOf = "instances";
+      if (t.line[i] > 0) {
+        n.gloss = `line ${t.line[i]}` + (t.text[i] >= 0 ? `  ${strings[t.text[i]]}` : "");
+        n.glossIsCode = true;
+        const others = requests.other_lines[i];
+        n.title = `Requested first from line ${t.line[i]} of its body in the most units` + (others > 0 ? `, and from ${plural(others, "other line")} in others` : "");
+      }
+      if (parent === 0 && what === 0 && i > 0 && t.line[i] === 0) {
+        n.title = "Requested by it, as an instance: which line of the template does is not known";
+      }
+      if (what === 2) n.title = "Each less than 1% of what it requests, or more than this report keeps; " + limitNote(m.view, "unit-front-end", "under each, the largest first");
+      nodes.push(n);
+      if (i === 0) return;
+      if (what === 13) {
+        measuredBody += t.ns[i];
+        return;
+      }
+      nodes[parent].children.push(n);
+      if (parent === 0) listed += t.ns[i];
+    });
+    for (const n of nodes.slice(1)) withRest(n, "itself", "Without what it requests");
+    front.children.push(...nodes[0].children);
+    // What else is done for it: of an instance, what is not its body.
+    const other = t.ns[0] - listed - (measuredBody > 0 ? measuredBody : body.value);
+    front.value = body.value + listed + Math.max(other, 0);
+    withRest(front, "itself, but its body", "What is done for it but its body and what it requests: of an instance, instantiating its declaration, say");
+  }
+  listedOf(front);
   const back = unitsTogether(node("optimization", "phase", f.total, "backend", optimizedIn(m, f)), f.units.size);
   return frontAndBack(m.str(f.name), front, back);
 }
@@ -251,7 +308,9 @@ function optimized(m: Model, rows: Iterable<number>, unit: number | null): Flame
   const children = [...groups].map(([id, e]) => {
     const g = m.groupMap.get(id)!;
     const kids = e.keys.size > 1 || g.isTemplate ? [...e.keys].map(([k, ns]) => instance(g, k, ns)).sort(byValue) : passes(...[...e.keys][0]);
-    return of(node(m.str(id), "group", e.total, id, kids), g.units);
+    const n = of(node(m.str(id), "group", e.total, id, kids), g.units);
+    n.listOf = "functions";
+    return n;
   });
   return children.sort(byValue);
 }
@@ -263,7 +322,9 @@ function optimization(m: Model, value: number, unit: number | null): FlameNode {
   const whole = wholeUnitPasses(m, unit);
   if (whole) children.push(whole);
   children.push(...apart(m, unit, optimizationPhases(m)));
-  return withRest(node("optimization and code generation", "phase", value, "backend", children), "outside any pass", "Time in these phases that no pass accounts for");
+  const n = withRest(node("optimization and code generation", "phase", value, "backend", children), "outside any pass", "Time in these phases that no pass accounts for");
+  listedOf(n);
+  return n;
 }
 
 /** What the kinds of function bodies are called, and what they are. */
@@ -285,11 +346,14 @@ const BODY_LISTS: Record<number, [string, string, string]> = {
  * end's in their bodies, and that of the optimization passes run on them.
  */
 export function fileTree(m: Model, file: number): FlameNode | null {
-  const parts = m.bodiesIn(file).map((b) => bodyNode(m, null, b));
   const sum = (ns: FlameNode[]) => ns.reduce((a, n) => a + n.value, 0);
   const F = m.view.functions;
   const groups = optimized(m, [...F.file.keys()].filter((i) => F.file[i] === file), null);
-  const front = node("front end", "phase", sum(parts), "frontend", parts.sort(byValue));
+  // As in a unit's front end, but reading it.
+  const tree = m.frontEndOfFile(file);
+  const front = node("front end", "phase", tree?.tree.ns[0] ?? 0, "frontend", tree ? filesOf(m, tree) : []);
+  front.title = "What is done for it but reading it: what it declares, its functions' bodies, and what their lines request";
+  listedOf(front);
   const back = node("optimization", "phase", sum(groups), "backend", groups);
   return front.value + back.value > 0 ? frontAndBack(m.str(file), front, back) : null;
 }
@@ -339,7 +403,7 @@ function frontEnd(m: Model, unit: number | null, value: number): FlameNode {
   pre.title = "Reading the included files: preprocessing and lexing (in C, also parsing them)";
   pre.children = unit !== null ? includes(m, unit) : origins(m);
   if (pre.value > 0) front.children.push(pre);
-  const byFile = unit !== null ? m.frontEndOf(unit) : null;
+  const byFile = m.frontEndOf(unit);
   if (!byFile) {
     // By kind, then function or template, then function.
     front.children.push(...m.bodiesOf(unit).map((b) => bodyNode(m, unit, b)), ...apart(m, unit, [frontEndPhase(m)]));
@@ -351,7 +415,7 @@ function frontEnd(m: Model, unit: number | null, value: number): FlameNode {
     const left = front.value - front.children.reduce((a, c) => a + c.value, 0);
     const largest = files.filter((c) => c.kind === "header").reduce((a: FlameNode | undefined, c) => (!a || c.value > a.value ? c : a), undefined);
     if (largest && Math.abs(left) * 1000 < front.value) largest.value += left;
-    listed(front);
+    listedOf(front);
     return withRest(front, "not attributed", "What is not told apart");
   }
   return withRest(front, "everything else", "What is left of the front end: declarations, classes, variables, and what comes before and after a function body");
@@ -398,6 +462,7 @@ function filesOf(m: Model, f: UnitFrontEnd): FlameNode[] {
     } else if (what === 6) {
       n = node(`line ${t.line[i]}`, "place", value);
       if (t.text[i] >= 0) n.gloss = f.strings[t.text[i]];
+      n.glossIsCode = true;
       n.title = t.text[i] >= 0 ? "What this line requests" : "What this line requests (the file changed since the build, or cannot be read)";
     } else if (what === 10) {
       n = node("not divided", "rest", value);
@@ -407,6 +472,8 @@ function filesOf(m: Model, f: UnitFrontEnd): FlameNode[] {
     }
     // An estimate when most of it is.
     if (t.estimated_ns[i] * 2 > value) n.samples = t.samples[i];
+    // Of a list, as of the files of the project, its units are not told.
+    if (t.units[i] >= 0 && what !== 12) n.unitCount = t.units[i];
     n.listOf = ({ 0: "instances", 4: "files of the project", 6: "lines", 9: "functions", 11: "functions" } as Record<number, string>)[what];
     if (what === 11 && t.name[i] < 0) n.listOf = undefined;
     nodes.push(n);
@@ -419,7 +486,7 @@ function filesOf(m: Model, f: UnitFrontEnd): FlameNode[] {
     withRest(n, "itself", "Without what it requests");
     if (n.children.length > before && n.samples !== undefined) n.children[before].samples = n.samples - covered;
   }
-  nodes.slice(1).forEach(listed);
+  nodes.slice(1).forEach(listedOf);
   return nodes[0].children;
 }
 
@@ -427,10 +494,10 @@ function filesOf(m: Model, f: UnitFrontEnd): FlameNode[] {
  * Where kinds of work and items (files, functions, lines...) are children of a node together, the items into a list of
  * their own: the kinds of work are told whatever their time, the items by time.
  */
-function listed(n: FlameNode) {
+function listedOf(n: FlameNode) {
   const apart = (c: FlameNode) => c.kind === "part" || c.kind === "list" || c.kind === "whole" || c.kind === "rest" || c.kind === "gc";
   const items = n.children.filter((c) => !apart(c));
-  if (items.length === n.children.length || !items.some((c) => c.kind !== "omitted")) return;
+  if (!n.children.some((c) => c.kind === "part" || c.kind === "whole") || !items.some((c) => c.kind !== "omitted")) return;
   const kinds = [...new Set(items.flatMap((c) => (c.listOf ? [c.listOf] : [])))];
   const list = node(kinds.join(" and ") || "the rest", "list", items.reduce((a, c) => a + c.value, 0), undefined, items);
   list.title = "Listed by time; those that are small or many are counted together";
@@ -556,7 +623,12 @@ function passBlocks(m: Model, self: Map<number, number>): FlameNode[] {
   const settle = (f: FlameNode): number => {
     const own = typeof f.ref === "number" ? self.get(f.ref) ?? 0 : 0;
     const nested = f.children.reduce((a, c) => a + settle(c), 0);
-    if (f.children.length > 0 && own > 0) f.children.push(node("itself", "pass", own));
+    if (f.children.length > 0 && own > 0) {
+      // As "itself" is elsewhere: last, with what no part tells of.
+      const itself = node("itself", "rest", own);
+      itself.title = "The pass's own time, without the passes in it";
+      f.children.push(itself);
+    }
     f.value = own + nested;
     return f.value;
   };
@@ -627,7 +699,12 @@ export function requestTree(m: Model, details: TemplateDetails, way: "up" | "dow
     n.ref = what === 1 ? m.headerOfPlace(label) : rows.key[i] >= 0 ? rows.key[i] : undefined;
     n.unitCount = i === 0 || rows.units[i] < 0 ? undefined : rows.units[i];
     n.samples = rows.samples[i];
-    if (what === 1) n.title = "Where in the source it starts";
+    if (what === 1) {
+      n.title = rows.text[i] >= 0 ? "Where in the source it starts, and what is written there" : "Where in the source it starts (what is written there is not known: the file changed since the build, or cannot be read)";
+      if (rows.text[i] >= 0) n.gloss = details.strings[rows.text[i]];
+      n.glossIsCode = true;
+    }
+    n.listOf = what === 1 ? "places" : "instances";
     if (what === 2) n.title = "Each less than 1% of the whole and not among the largest few of a large part, or more than this report keeps; " + limitNote(m.view, parent === 0 ? list : "template-requests", "of these, the largest first");
     if (what === 3) n.title = "Matching its arguments without processing an instance: overload resolution, partial specializations, aliases";
     nodes.push(n);
@@ -641,6 +718,7 @@ export function requestTree(m: Model, details: TemplateDetails, way: "up" | "dow
       if (n.children.length > before) n.children[before].samples = (n.samples ?? 0) - covered;
     }
   }
+  nodes.forEach(listedOf);
   return layout(nodes[0]);
 }
 
@@ -649,13 +727,14 @@ function layout(root: FlameNode): FlameNode {
   const visit = (n: FlameNode, x: number, w: number, depth: number) => {
     n.x = x;
     n.w = w;
-    n.depth = depth;
+    n.depth = n.kind === "list" ? depth - 1 : depth;
     const sum = n.children.reduce((a, c) => a + c.value, 0);
     const k = sum > w && sum > 0 ? w / sum : 1;
     let cx = x;
     for (const c of n.children) {
       c.parent = n;
-      visit(c, cx, c.value * k, depth + 1);
+      // A list is no block of the chart: its items are where it would be.
+      visit(c, cx, c.value * k, n.kind === "list" ? depth : depth + 1);
       cx += c.value * k;
     }
   };

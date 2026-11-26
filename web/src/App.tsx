@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { buildModel, type Model, type TemplateEntry } from "./data/model";
-import { loadTemplate, loadUnit, loadView } from "./data/load";
+import { loadRequests, loadTemplate, loadUnit, loadView } from "./data/load";
 import { WithDetails } from "./components/hooks";
 import { dur } from "./format";
 import { href, usePage, type Page } from "./route";
@@ -16,7 +16,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     loadView()
-      .then((v) => setM(buildModel(v, loadUnit, loadTemplate)))
+      .then((v) => setM(buildModel(v, loadUnit, loadTemplate, loadRequests)))
       .catch((e) => setError(String(e)));
   }, []);
   if (error) return <div className="splash err">Cannot read the report data: {error}</div>;
@@ -73,7 +73,9 @@ export function Report({ m }: { m: Model }) {
         </div>
       </header>
       <main>
-        <WithDetails m={m} units={units} template={templateOf(m, page)}>{() => <Body m={m} page={page} />}</WithDetails>
+        <WithDetails m={m} units={units} template={templateOf(m, page)} fn={functionOf(page)}>
+          {() => <Body m={m} page={page} />}
+        </WithDetails>
       </main>
     </>
   );
@@ -97,6 +99,11 @@ export function detailsOf(m: Model, page: Page): number[] {
 }
 
 /** The template whose details a page shows. */
+/** The function whose page it is: what it requests is read for it. */
+export function functionOf(page: Page): number | undefined {
+  return page.page === "function" ? page.key : undefined;
+}
+
 export function templateOf(m: Model, page: Page): TemplateEntry | undefined {
   return page.page === "template" ? m.templateMap.get(page.name) : undefined;
 }

@@ -23,9 +23,9 @@ const STEP = 10;
  */
 function orderedChildren(n: FlameNode): { parts: FlameNode[]; kids: FlameNode[]; unattributed: FlameNode[] } {
   if (n.inOrder) return { parts: [], kids: n.children, unattributed: [] };
-  const last = (c: FlameNode) => c.kind === "whole" || c.kind === "rest" || c.kind === "omitted" || c.kind === "gc";
+  const last = (c: FlameNode) => c.kind === "rest" || c.kind === "omitted" || c.kind === "gc";
   // Lists of items come after the kinds of work, in their order.
-  const part = (c: FlameNode) => c.kind === "part" || c.kind === "list";
+  const part = (c: FlameNode) => c.kind === "part" || c.kind === "whole" || c.kind === "list";
   return {
     parts: n.children.filter(part),
     kids: n.children.filter((c) => !last(c) && !part(c)).sort((a, b) => b.value - a.value),
@@ -220,7 +220,7 @@ export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
                 ) : (
                   <span className={label}>{text}</span>
                 )}
-                {n.gloss && <span className={"bt-gloss" + (n.kind === "place" ? " mono" : "")}>{n.gloss}</span>}
+                {n.gloss && <span className={"bt-gloss" + (n.glossIsCode ? " mono code" : "")}>{n.gloss}</span>}
               </span>
               <span className="bt-bars">
                 <span className={"bt-bar" + (n.overlaps ? " hatched" : "")} style={{ width: `calc((100% - ${reserve}px) * ${share(n.value)})` }} />

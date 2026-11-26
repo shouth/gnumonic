@@ -29,7 +29,7 @@ use crate::scope;
 use crate::strings::{Sid, Strings};
 use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/15";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/17";
 
 /// The parts of the view.
 pub struct View<'a> {
@@ -38,6 +38,8 @@ pub struct View<'a> {
     strings: Vec<String>,
     units: Vec<UnitDetails>,
     templates: Vec<TemplateDetails>,
+    /// What functions request, in parts by their numbers.
+    function_requests: Vec<requests::FunctionRequestChunk>,
 }
 
 /// About the characters of a part of the strings.
@@ -61,7 +63,8 @@ mod erased {
 
 impl View<'_> {
     /// `main` has the number of parts that the strings are in; a unit's
-    /// details are `unit-<index>`, those of a template `template-<row>`.
+    /// details are `unit-<index>`, those of a template `template-<row>`, what
+    /// functions request `requests-<number % FUNCTION_CHUNKS>`.
     pub fn parts(&self) -> Vec<Part<'_>> {
         let mut parts: Vec<Part> = vec![
             ("main".to_owned(), Box::new(&self.main)),
@@ -75,6 +78,9 @@ impl View<'_> {
         }
         for (t, details) in self.templates.iter().enumerate() {
             parts.push((format!("template-{t}"), Box::new(details)));
+        }
+        for (c, chunk) in self.function_requests.iter().enumerate() {
+            parts.push((format!("requests-{c}"), Box::new(chunk)));
         }
         parts
     }
@@ -129,6 +135,9 @@ struct FunctionPart {
     inline_functions: Vec<Sid>,
     /// Where in the source instances came to be processed.
     origins: OriginColumns,
+    /// The front end of all units, and of each header with a page, as that
+    /// of a unit is.
+    front_ends: requests::FrontEnds,
 }
 
 /// What only the pages of a unit and of its functions show.
@@ -355,15 +364,25 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
     let (body_tree, unit_bodies) = body_trees(records, functions, limits, &mut strings);
     let (passes, unit_passes) = passes(records, functions, limits, &mut strings);
     let requests = requests::analyze(records, functions, &summary.project);
-    let (templates, template_details) = requests.columns(limits, &mut strings);
     // What is written on lines, as long as the files are as the build had them.
     let since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(session.info.started_at);
     let mut sources = requests::Sources::new(summary.project.root(), Some(since));
-    let (front_ends, by_file) = requests.unit_front_ends(
+    let (templates, template_details) = requests.columns(limits, &mut sources, &mut strings);
+    // Every header has a page.
+    let pages: std::collections::HashSet<&str> = summary
+        .headers
+        .iter()
+        .filter(|h| !h.is_source)
+        .map(|h| h.path.as_str())
+        .collect();
+    let (front_ends, by_file, all_front_ends, function_requests) = requests.unit_front_ends(
         records,
         functions,
         limits,
-        &summary.project,
+        requests::Files {
+            project: &summary.project,
+            pages: &pages,
+        },
         &mut sources,
         &mut strings,
     );
@@ -413,11 +432,16 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         timevars: timevars(records, &mut strings),
         limits: limits.resolved(),
     };
+    let optimized = optimized_functions(records, functions, &mut strings);
+    let keys: std::collections::HashSet<Sid> = optimized.key.iter().copied().collect();
+    let function_requests =
+        requests.function_requests(function_requests, &keys, limits, &mut sources);
     let functions = FunctionPart {
-        functions: optimized_functions(records, functions, &mut strings),
+        functions: optimized,
         function_bodies: function_bodies(functions),
         inline_functions: inline_functions(records, functions),
         origins: requests.origins(&mut strings),
+        front_ends: all_front_ends,
     };
     main.string_parts = string_parts(&strings.table).len();
     View {
@@ -425,6 +449,7 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         functions,
         strings: strings.table,
         templates: template_details,
+        function_requests,
         units: std::iter::zip(std::iter::zip(unit_passes, unit_bodies), front_ends)
             .map(
                 |(((function_passes, pass_functions), body_tree), front_end)| UnitDetails {
@@ -607,9 +632,8 @@ fn body_trees(
             if f.body.is_none() || (in_headers && f.file != source) {
                 continue;
             }
-            let file = row.file.map_or(-1, Sid::from);
             let (group, name) = (groups + Sid::from(row.group), names + Sid::from(row.name));
-            bodies.add(&f, file, group, name);
+            bodies.add(&f, group, name);
         }
         units.push(body_tree::of_unit(&bodies, &limits, &mut sid));
         build.merge(&bodies);

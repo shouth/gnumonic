@@ -4,7 +4,7 @@
 // defined as in the text reports (cli/src/summary.rs, functions.rs, headers.rs);
 // nothing here depends on GCC's details.
 
-import type { BodyRows, FunctionPasses, PassFunctionRows, Sid, TemplateDetails, UnitDetails, UnitFrontEnd, View } from "./types";
+import type { BodyRows, FunctionRequestChunk, FunctionRequested, FunctionPasses, PassFunctionRows, Sid, TemplateDetails, UnitDetails, UnitFrontEnd, View } from "./types";
 
 /** Time per unit (unit index → ns). */
 export type PerUnit = Map<number, number>;
@@ -159,8 +159,10 @@ export interface Model {
   includeRows: Ranges;
   timevarRows: Ranges;
   /** Whether the details of these units were read; what says so below needs them. */
-  hasDetails(units: number[], template?: TemplateEntry): boolean;
-  readDetails(units: number[], template?: TemplateEntry): Promise<void>;
+  hasDetails(units: number[], template?: TemplateEntry, fn?: number): boolean;
+  readDetails(units: number[], template?: TemplateEntry, fn?: number): Promise<void>;
+  /** What a function requests, once read; null when it requests nothing. */
+  requestsOf(key: number): FunctionRequested | null;
   /** What was read of a template. */
   templateDetails(t: TemplateEntry): TemplateDetails;
   /** A function's passes in a unit (details); undefined when the report does not have them. */
@@ -176,11 +178,13 @@ export interface Model {
   /** The front end's time in function bodies by kind, in a unit (details) or over all units (null). */
   bodiesOf(unit: number | null): BodyNode[];
   /** What a unit's front end does outside of function bodies (details); null without samples. */
-  frontEndOf(unit: number): UnitFrontEnd | null;
+  /** A unit's front end by the files it is for, or all units' (null). */
+  frontEndOf(unit: number | null): UnitFrontEnd | null;
+  /** That of a header with a page: what is done for it, but reading it. */
+  frontEndOfFile(file: Sid): UnitFrontEnd | null;
   /** A unit's front end without garbage collection and gnumonic's own time. */
   frontEndWork(unit: number): number;
   /** The same over all units for the functions defined in a file. */
-  bodiesIn(file: Sid): BodyNode[];
   /** A function by its printed name, when no other has that (names have no parameters). */
   fnByName: Map<Sid, FnEntry>;
   /** In a unit (details) or over all units (null). */
@@ -335,12 +339,43 @@ function templateDetails(load: (row: number) => Promise<TemplateDetails>) {
   };
 }
 
+/** How many parts what functions request is in (cli/src/requests.rs). */
+const FUNCTION_CHUNKS = 32;
+
+/** What functions request, as the parts are read. */
+function functionRequests(load: (chunk: number) => Promise<FunctionRequestChunk>) {
+  const read = new Map<number, Map<number, FunctionRequested>>();
+  const reading = new Map<number, Promise<void>>();
+  const chunk = (key: number) => key % FUNCTION_CHUNKS;
+  return {
+    has: (key: number | undefined) => key === undefined || read.has(chunk(key)),
+    read: async (key: number | undefined) => {
+      if (key === undefined) return;
+      const c = chunk(key);
+      await at(reading, c, async () => {
+        const part = await load(c);
+        const S = part.small;
+        const all = part.key.map((k, i): [number, FunctionRequested] => [k, { all: part.requests[i], strings: part.strings }]);
+        const small = S.key.map((k, i): [number, FunctionRequested] => [k, { small: { ns: S.ns[i], estimated: S.estimated_ns[i], samples: S.samples[i] } }]);
+        read.set(c, new Map([...all, ...small]));
+      });
+    },
+    of: (key: number) => {
+      const part = read.get(chunk(key));
+      if (!part) throw new Error(`what function ${key} requests was not read`);
+      return part.get(key) ?? null;
+    },
+  };
+}
+
 export function buildModel(
   view: View,
   loadUnit: (unit: number) => Promise<UnitDetails>,
   loadTemplate: (row: number) => Promise<TemplateDetails>,
+  loadRequests: (chunk: number) => Promise<FunctionRequestChunk>,
 ): Model {
   const details = unitDetails(loadUnit);
+  const ofFunctions = functionRequests(loadRequests);
   const ofTemplates = templateDetails(loadTemplate);
   const S = view.strings;
   const U = view.units;
@@ -442,15 +477,19 @@ export function buildModel(
       const all = lazy(() => bodyNodes(view.body_tree.all));
       return (unit: number | null) => (unit === null ? all() : details.of(unit).bodies());
     })(),
-    frontEndOf: (unit) => details.of(unit).frontEnd,
+    frontEndOf: (unit) => (unit === null ? view.front_ends.all : details.of(unit).frontEnd),
+    frontEndOfFile: (() => {
+      const F = view.front_ends;
+      const index = new Map(F.files.map((f, i) => [f, i]));
+      return (file: Sid) => {
+        const i = index.get(file);
+        return i === undefined ? null : F.trees[i];
+      };
+    })(),
     frontEndWork: (() => {
       const p = view.phases.findIndex((x) => x.name === "frontend");
       const U = view.units;
       return (u: number) => U.phases[p][u] - U.gc_phases[p][u] - U.own_phases[p][u];
-    })(),
-    bodiesIn: (() => {
-      const index = lazy(() => new Map(bodyNodes(view.body_tree.files).map((n) => [n.name, n.children])));
-      return (file: Sid) => index().get(file) ?? [];
     })(),
     groups,
     groupMap,
@@ -495,8 +534,9 @@ export function buildModel(
       const all = lazy(() => indexPassFunctions(view.pass_functions));
       return (unit: number | null, node: number) => (unit === null ? all() : details.of(unit).functions()).get(node);
     })(),
-    hasDetails: (units, template) => details.has(units) && ofTemplates.has(template),
-    readDetails: async (units, template) => void (await Promise.all([details.read(units), ofTemplates.read(template)])),
+    hasDetails: (units, template, fn) => details.has(units) && ofTemplates.has(template) && ofFunctions.has(fn),
+    readDetails: async (units, template, fn) => void (await Promise.all([details.read(units), ofTemplates.read(template), ofFunctions.read(fn)])),
+    requestsOf: (key) => ofFunctions.of(key),
     templateDetails: ofTemplates.of,
     passesOf: (unit, key) => details.of(unit).passes().get(key),
   };

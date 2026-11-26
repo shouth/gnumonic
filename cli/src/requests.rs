@@ -279,6 +279,123 @@ enum Here {
     Nowhere,
 }
 
+/// What the files of a report are: of the project or not, and those that have
+/// a page (as shown).
+pub struct Files<'a> {
+    pub project: &'a Project,
+    pub pages: &'a std::collections::HashSet<&'a str>,
+}
+
+/// What a function requests in one unit.
+#[derive(Default)]
+struct UnitRequestsOf {
+    tree: Part<Here>,
+    /// The instances its lines request first, and from which.
+    lines: Vec<(u32, i64)>,
+    /// Of the unit's files.
+    file: Option<u32>,
+}
+
+/// What a function requests, over all units.
+#[derive(Default)]
+struct Requests {
+    tree: Part<Here>,
+    /// By instance its lines request first: from which line, in which units.
+    lines: HashMap<u32, HashMap<i64, Units>>,
+    file: Option<String>,
+}
+
+/// What functions request, by their number.
+pub struct FunctionsRequests(HashMap<Sid, Requests>);
+
+/// What a function requests, as written: its body (BODY), and the instances
+/// it requests (INSTANCE, LEFT_OUT), with the line of the function's that
+/// requests each first in most units, and its text.
+#[derive(Debug, Default, Serialize)]
+pub struct FunctionRequests {
+    /// Names are of the chunk's strings.
+    tree: TreeColumns,
+    /// Of what its lines request: from how many other lines (in other units).
+    other_lines: Vec<u32>,
+}
+
+/// The functions whose number is a chunk's: number % FUNCTION_CHUNKS.
+#[derive(Debug, Default, Serialize)]
+pub struct FunctionRequestChunk {
+    key: Vec<Sid>,
+    requests: Vec<FunctionRequests>,
+    strings: Vec<String>,
+    /// Those that request less than SMALL_REQUESTS in all: the time of what
+    /// they request, the part of it estimated, and how many samples that is.
+    small: SmallRequests,
+}
+
+#[derive(Debug, Default, Serialize)]
+struct SmallRequests {
+    key: Vec<Sid>,
+    ns: Vec<u64>,
+    estimated_ns: Vec<u64>,
+    samples: Vec<u64>,
+}
+
+/// What a function requests is told only when it is at least this long in
+/// all: of less, samples tell little of the parts.
+const SMALL_REQUESTS: u64 = 10_000_000;
+
+/// How deep what a function requests is told: what it requests, and what
+/// that does, so far; the rest is on the pages of the templates.
+const FUNCTION_REQUESTS_DEPTH: usize = 3;
+
+/// How many parts what functions request is in.
+pub const FUNCTION_CHUNKS: usize = 32;
+
+/// A tree of front end to write: its rows, and the tables its files and
+/// functions are of.
+struct Tree<'a> {
+    rest_ns: u64,
+    rows: Vec<Row<Here>>,
+    files: &'a [String],
+    within: &'a [(u32, Sid, i64, u32)],
+    /// Whether it is of several units, which the rows tell.
+    units: bool,
+}
+
+/// The files from outside of the project together under one part of a tree,
+/// and what is of no place apart.
+fn together_from_outside(part: &mut Part<Here>, files: &[String], project: &Project) {
+    let mut outside = Part::default();
+    for (here, file) in std::mem::take(&mut part.children) {
+        let Here::File(f) = here else {
+            part.children.insert(here, file);
+            continue;
+        };
+        let path = &files[f as usize];
+        if path == "?" {
+            part.children.insert(Here::Nowhere, file);
+        } else if project.contains(path) {
+            part.children.insert(here, file);
+        } else {
+            outside.ns += file.ns;
+            outside.estimated_ns += file.estimated_ns;
+            outside.samples += file.samples;
+            outside.units.add(&file.units);
+            outside.children.insert(here, file);
+        }
+    }
+    if outside.ns > 0 {
+        part.children.insert(Here::Outside, outside);
+    }
+}
+
+/// The front end of all units, and of each file that has a page.
+#[derive(Debug, Default, Serialize)]
+pub struct FrontEnds {
+    all: UnitFrontEnd,
+    /// Names of the report's strings.
+    files: Vec<Sid>,
+    trees: Vec<UnitFrontEnd>,
+}
+
 /// The front end's time in a unit for a file (but reading it), as a unit's
 /// front end tells.
 #[derive(Debug, Clone)]
@@ -294,8 +411,8 @@ pub struct FileFrontEnd {
 /// row in `rows`).
 struct Bodies {
     by_file: HashMap<u32, Vec<(i64, i64, u32)>>,
-    /// (name in Functions, number, first line).
-    rows: Vec<(u32, Sid, i64)>,
+    /// (name in Functions, number, first line, file).
+    rows: Vec<(u32, Sid, i64, u32)>,
     /// The row of each of the unit's functions, if its body has one.
     of_function: Vec<Option<u32>>,
 }
@@ -327,13 +444,19 @@ impl Bodies {
                 let next = bodies.rows.len() as u32;
                 let at = *seen.entry((file, f.line, body.end_line)).or_insert(next);
                 bodies.of_function[i] = Some(at);
+                let key = row.key.map_or(-1, Sid::from);
                 if at != next {
+                    // The number is of what GCC makes of the body, like a
+                    // constructor's variants.
+                    let known = &mut bodies.rows[at as usize].1;
+                    if *known < 0 {
+                        *known = key;
+                    }
                     continue;
                 }
-                let key = row.key.map_or(-1, Sid::from);
                 let ranges = bodies.by_file.entry(file).or_default();
                 ranges.push((f.line, body.end_line, at));
-                bodies.rows.push((row.name, key, f.line));
+                bodies.rows.push((row.name, key, f.line, file));
             }
         }
         bodies
@@ -893,6 +1016,7 @@ impl Analysis<'_> {
     pub fn columns(
         &self,
         limits: &Limits,
+        sources: &mut Sources,
         strings: &mut Strings,
     ) -> (RequestColumns, Vec<TemplateDetails>) {
         let totals = self.totals();
@@ -1013,7 +1137,7 @@ impl Analysis<'_> {
             let down = self.instance_tree(down, &mut local);
             // Of functions every way is known.
             let functions = kind == Some(0);
-            let up = self.template_tree(up, functions, &mut local);
+            let up = self.template_tree(up, functions, sources, &mut local);
             details.push(TemplateDetails {
                 down,
                 up,
@@ -1030,12 +1154,20 @@ impl Analysis<'_> {
         records: &[Invocation],
         functions: &Functions,
         limits: &Limits,
-        project: &Project,
+        files: Files,
         sources: &mut Sources,
         strings: &mut Strings,
-    ) -> (Vec<Option<UnitFrontEnd>>, Vec<Vec<FileFrontEnd>>) {
+    ) -> (
+        Vec<Option<UnitFrontEnd>>,
+        Vec<Vec<FileFrontEnd>>,
+        FrontEnds,
+        FunctionsRequests,
+    ) {
+        let Files { project, pages } = files;
         let limit = limits.get("unit-front-end");
-        let trees = in_parallel(&self.units, |unit| {
+        let numbered: Vec<usize> = (0..self.units.len()).collect();
+        let trees = in_parallel(&numbered, |&n| {
+            let unit = &self.units[n];
             let r = &records[unit.record];
             let rows = &functions.rows[unit.record];
             let mut files: Strings = Strings::default();
@@ -1091,103 +1223,350 @@ impl Analysis<'_> {
                 let ns = (node.4 as f64 * scale) as u64;
                 part.add(path.iter(), ns, node.5, &none);
             }
-            // Each file's whole, for the headers; then the files from outside
-            // of the project together, but no place.
-            let mut by_file = Vec::new();
-            let mut outside = Part::default();
-            for (here, file) in std::mem::take(&mut part.children) {
-                let Here::File(f) = here else {
-                    part.children.insert(here, file);
-                    continue;
-                };
-                let path = &files.table[f as usize];
-                by_file.push(FileFrontEnd {
-                    path: path.clone(),
-                    ns: file.ns,
-                    estimated_ns: file.estimated_ns,
-                    samples: file.samples,
-                });
-                if path == "?" {
-                    part.children.insert(Here::Nowhere, file);
-                } else if project.contains(path) {
-                    part.children.insert(here, file);
-                } else {
-                    outside.ns += file.ns;
-                    outside.estimated_ns += file.estimated_ns;
-                    outside.samples += file.samples;
-                    outside.children.insert(here, file);
-                }
-            }
-            if outside.ns > 0 {
-                part.children.insert(Here::Outside, outside);
-            }
-            (
-                unit.record,
-                rest,
-                files.table,
-                part.rows(limit, limit, false),
-                bodies.rows,
-                by_file,
-            )
+            (n, rest, files.table, part, bodies.rows)
         });
         let mut out: Vec<Option<UnitFrontEnd>> = (0..records.len()).map(|_| None).collect();
         let mut by_file = vec![Vec::new(); records.len()];
-        for (record, rest, files, rows, within, of_files) in trees {
-            by_file[record] = of_files;
-            let mut local = Strings::default();
+        // All units' together, by the files and functions of all.
+        let mut all = Part::default();
+        let mut all_files = Strings::default();
+        let mut all_within: Vec<(u32, Sid, i64, u32)> = Vec::new();
+        let mut within_index: HashMap<(u32, Sid, i64, u32), u32> = HashMap::new();
+        let mut all_rest = 0;
+        let mut by_function: HashMap<Sid, Requests> = HashMap::new();
+        for (n, rest, files, part, within) in trees {
+            let unit = &self.units[n];
+            by_file[unit.record] = part
+                .children
+                .iter()
+                .filter_map(|(here, file)| match here {
+                    Here::File(f) => Some(FileFrontEnd {
+                        path: files[*f as usize].clone(),
+                        ns: file.ns,
+                        estimated_ns: file.estimated_ns,
+                        samples: file.samples,
+                    }),
+                    _ => None,
+                })
+                .collect();
+            let of_files: Vec<u32> = files.iter().map(|f| all_files.number(f)).collect();
+            let of_within: Vec<u32> = within
+                .iter()
+                .map(|&(name, key, line, file)| {
+                    let at = (name, key, line, of_files[file as usize]);
+                    *within_index.entry(at).or_insert_with(|| {
+                        all_within.push(at);
+                        all_within.len() as u32 - 1
+                    })
+                })
+                .collect();
+            all.merge(
+                &part,
+                &|here| match here {
+                    Here::File(f) => Here::File(of_files[f as usize]),
+                    Here::Within(Some(f)) => Here::Within(Some(of_within[f as usize])),
+                    other => other,
+                },
+                &unit.unit,
+            );
+            all_rest += rest;
+            let mut of_functions = HashMap::new();
+            self.functions_in(&part, &within, -1, &mut of_functions);
+            for (key, of) in of_functions {
+                let all = by_function.entry(key).or_default();
+                all.tree.merge(&of.tree, &|here| here, &unit.unit);
+                for (instance, line) in of.lines {
+                    let units: &mut HashMap<i64, Units> = all.lines.entry(instance).or_default();
+                    units.entry(line).or_default().add(&unit.unit);
+                }
+                if let Some(f) = of.file {
+                    all.file.get_or_insert_with(|| files[f as usize].clone());
+                }
+            }
+            let mut part = part;
+            together_from_outside(&mut part, &files, project);
+            let tree = Tree {
+                rest_ns: rest,
+                rows: part.rows(limit, limit, false),
+                files: &files,
+                within: &within,
+                units: false,
+            };
+            out[unit.record] = Some(self.front_end_columns(tree, functions, sources, strings));
+        }
+        // Each header's, then all of it.
+        let mut headers = Vec::new();
+        for (here, part) in &all.children {
+            let Here::File(f) = *here else { continue };
+            let path = &all_files.table[f as usize];
+            if !pages.contains(path.as_str()) {
+                continue;
+            }
+            let name = strings.id(path);
+            let tree = Tree {
+                rest_ns: 0,
+                rows: part.rows(limit, limit, false),
+                files: &all_files.table,
+                within: &all_within,
+                units: true,
+            };
+            headers.push((
+                name,
+                self.front_end_columns(tree, functions, sources, strings),
+            ));
+        }
+        headers.sort_by_key(|h| h.0);
+        together_from_outside(&mut all, &all_files.table, project);
+        let tree = Tree {
+            rest_ns: all_rest,
+            rows: all.rows(limit, limit, false),
+            files: &all_files.table,
+            within: &all_within,
+            units: true,
+        };
+        let all = self.front_end_columns(tree, functions, sources, strings);
+        let fronts = FrontEnds {
+            all,
+            files: headers.iter().map(|h| h.0).collect(),
+            trees: headers.into_iter().map(|h| h.1).collect(),
+        };
+        (out, by_file, fronts, FunctionsRequests(by_function))
+    }
+
+    /// What functions request, of those of `keys` that request any; in
+    /// FUNCTION_CHUNKS parts.
+    pub fn function_requests(
+        &self,
+        of: FunctionsRequests,
+        keys: &std::collections::HashSet<Sid>,
+        limits: &Limits,
+        sources: &mut Sources,
+    ) -> Vec<FunctionRequestChunk> {
+        let limit = limits.get("unit-front-end");
+        let mut chunks: Vec<FunctionRequestChunk> = (0..FUNCTION_CHUNKS)
+            .map(|_| FunctionRequestChunk::default())
+            .collect();
+        let mut names: Vec<Strings> = (0..FUNCTION_CHUNKS).map(|_| Strings::default()).collect();
+        let mut list: Vec<_> =
+            of.0.into_iter()
+                .filter(|(key, _)| keys.contains(key))
+                .collect();
+        list.sort_by_key(|(key, _)| *key);
+        for (key, requests) in list {
+            let instances = requests.tree.children.iter();
+            let instances = instances.filter(|(h, _)| matches!(h, Here::Instance(_)));
+            let (ns, estimated_ns, samples) = instances.fold((0, 0, 0), |(a, b, c), (_, p)| {
+                (a + p.ns, b + p.estimated_ns, c + p.samples)
+            });
+            if ns == 0 {
+                continue;
+            }
+            if ns < SMALL_REQUESTS {
+                let small = &mut chunks[key as usize % FUNCTION_CHUNKS].small;
+                small.key.push(key);
+                small.ns.push(ns);
+                small.estimated_ns.push(estimated_ns);
+                small.samples.push(samples);
+                continue;
+            }
+            let local = &mut names[key as usize % FUNCTION_CHUNKS];
             let mut c = TreeColumns::default();
-            // The file each row is of.
-            let mut file_at: Vec<Option<u32>> = Vec::with_capacity(rows.len());
-            for row in rows {
-                let (what, name, key, line) = match row.item {
-                    Some(Here::File(file)) => (FILE, strings.id(&files[file as usize]), -1, 0),
-                    Some(Here::Body) => (BODY, -1, -1, 0),
-                    Some(Here::Function(name, key)) => {
-                        (FUNCTION, local.id(&functions.names[name as usize]), key, 0)
-                    }
-                    Some(Here::Declarations) => (DECLARATIONS, -1, -1, 0),
-                    Some(Here::Within(Some(f))) => {
-                        let (name, key, line) = within[f as usize];
-                        (WITHIN, local.id(&functions.names[name as usize]), key, line)
-                    }
-                    Some(Here::Within(None)) => (WITHIN, -1, -1, 0),
-                    Some(Here::Line(line)) => (LINE, -1, -1, line),
+            let mut other_lines = Vec::new();
+            let tree = requests.tree.pruned(FUNCTION_REQUESTS_DEPTH);
+            for row in tree.rows(limit, limit, false) {
+                let (what, name, key) = match row.item {
+                    Some(Here::Body) => (BODY, -1, -1),
                     Some(Here::Instance(i)) => {
                         let instance = &self.instances[i as usize];
-                        let name = local.id(self.instance_names.of(instance.key.name));
-                        (INSTANCE, name, instance.key(), 0)
+                        (
+                            INSTANCE,
+                            local.id(self.instance_names.of(instance.key.name)),
+                            instance.key(),
+                        )
                     }
-                    Some(Here::Undivided) => (UNDIVIDED, -1, -1, 0),
-                    Some(Here::Outside) => (OUTSIDE, -1, -1, 0),
-                    Some(Here::Nowhere) => (FILE, strings.id("?"), -1, 0),
-                    None => {
+                    _ => {
                         let (what, name) = unnamed(&row);
-                        (what, name, -1, 0)
+                        (what, name, -1)
                     }
                 };
-                let file = match row.item {
-                    Some(Here::File(file)) => Some(file),
-                    _ => row.parent.and_then(|p| file_at[p]),
-                };
-                file_at.push(file);
-                // A line has its text, as the file is now.
-                let text = match (row.item, file) {
-                    (Some(Here::Line(line)), Some(file)) => sources
-                        .line(&files[file as usize], line)
-                        .map(|t| local.id(&t)),
-                    _ => None,
-                };
-                c.push(&row, what, name, key, None);
-                *c.text.last_mut().unwrap() = text.unwrap_or(-1);
-                *c.line.last_mut().unwrap() = line;
+                c.push(&row, what, name, key, Some(row.units));
+                let mut others = 0;
+                // The line that requests it first in most units.
+                if let (Some(0), Some(Here::Instance(i))) = (row.parent, row.item)
+                    && let Some(lines) = requests.lines.get(&i)
+                {
+                    let most = lines
+                        .iter()
+                        .max_by_key(|(line, units)| (units.count(), std::cmp::Reverse(**line)));
+                    if let Some((&line, _)) = most {
+                        *c.line.last_mut().unwrap() = line;
+                        let text = requests.file.as_deref().and_then(|f| sources.line(f, line));
+                        *c.text.last_mut().unwrap() = text.map_or(-1, |t| local.id(&t));
+                    }
+                    others = lines.len() as u32 - 1;
+                }
+                other_lines.push(others);
             }
-            out[record] = Some(UnitFrontEnd {
-                rest_ns: rest,
+            let chunk = &mut chunks[key as usize % FUNCTION_CHUNKS];
+            chunk.key.push(key);
+            chunk.requests.push(FunctionRequests {
                 tree: c,
-                strings: local.table,
+                other_lines,
             });
         }
-        (out, by_file)
+        for (chunk, names) in chunks.iter_mut().zip(names) {
+            chunk.strings = names.table;
+        }
+        chunks
+    }
+
+    /// The functions in a tree of a unit's front end with what they request:
+    /// of one whose lines are known, its body and the instances its lines
+    /// request (and from which line); of an instance, what it requests.
+    /// `above` is the number of the instance the part is of, or -1: an
+    /// instance of the same function in it (its declaration, then its
+    /// definition, say) is that function.
+    fn functions_in(
+        &self,
+        part: &Part<Here>,
+        within: &[(u32, Sid, i64, u32)],
+        above: Sid,
+        out: &mut HashMap<Sid, UnitRequestsOf>,
+    ) {
+        for (here, child) in &part.children {
+            match *here {
+                Here::Within(Some(f)) if within[f as usize].1 >= 0 => {
+                    let (_, key, _, file) = within[f as usize];
+                    let of = out.entry(key).or_default();
+                    of.file = Some(file);
+                    for (inner, part) in &child.children {
+                        match *inner {
+                            Here::Body => {
+                                of.tree.adopt(Here::Body, part);
+                                of.tree.add_time(part.ns, part.estimated_ns, part.samples);
+                            }
+                            Here::Line(line) => {
+                                // A function in the line is apart.
+                                let (mut ns, mut estimated_ns, mut samples) =
+                                    (part.ns, part.estimated_ns, part.samples);
+                                for (h, p) in &part.children {
+                                    match *h {
+                                        Here::Instance(i) => {
+                                            of.tree.adopt(*h, p);
+                                            of.lines.push((i, line));
+                                        }
+                                        _ => {
+                                            ns = ns.saturating_sub(p.ns);
+                                            estimated_ns =
+                                                estimated_ns.saturating_sub(p.estimated_ns);
+                                            samples = samples.saturating_sub(p.samples);
+                                        }
+                                    }
+                                }
+                                of.tree.add_time(ns, estimated_ns, samples);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                Here::Instance(i) if ![-1, above].contains(&self.instances[i as usize].key()) => {
+                    let key = self.instances[i as usize].key();
+                    let of = out.entry(key).or_default();
+                    self.adopt_requests(&mut of.tree, child, key);
+                    of.tree
+                        .add_time(child.ns, child.estimated_ns, child.samples);
+                }
+                _ => {}
+            }
+            let above = match *here {
+                Here::Instance(i) => self.instances[i as usize].key(),
+                _ => -1,
+            };
+            self.functions_in(child, within, above, out);
+        }
+    }
+
+    /// What an instance of function `key` requests, as children of `tree`;
+    /// an instance of the same function in it is it.
+    fn adopt_requests(&self, tree: &mut Part<Here>, part: &Part<Here>, key: Sid) {
+        for (h, p) in &part.children {
+            match *h {
+                Here::Instance(j) if self.instances[j as usize].key() == key => {
+                    self.adopt_requests(tree, p, key)
+                }
+                _ => tree.adopt(*h, p),
+            }
+        }
+    }
+
+    /// The columns of a tree of front end, with the text of its lines.
+    fn front_end_columns(
+        &self,
+        tree: Tree,
+        functions: &Functions,
+        sources: &mut Sources,
+        strings: &mut Strings,
+    ) -> UnitFrontEnd {
+        let Tree {
+            rest_ns,
+            rows,
+            files,
+            within,
+            units,
+        } = tree;
+        let mut local = Strings::default();
+        let mut c = TreeColumns::default();
+        // The file each row is of.
+        let mut file_at: Vec<Option<u32>> = Vec::with_capacity(rows.len());
+        for row in rows {
+            let (what, name, key, line) = match row.item {
+                Some(Here::File(file)) => (FILE, strings.id(&files[file as usize]), -1, 0),
+                Some(Here::Body) => (BODY, -1, -1, 0),
+                Some(Here::Function(name, key)) => {
+                    (FUNCTION, local.id(&functions.names[name as usize]), key, 0)
+                }
+                Some(Here::Declarations) => (DECLARATIONS, -1, -1, 0),
+                Some(Here::Within(Some(f))) => {
+                    let (name, key, line, _) = within[f as usize];
+                    (WITHIN, local.id(&functions.names[name as usize]), key, line)
+                }
+                Some(Here::Within(None)) => (WITHIN, -1, -1, 0),
+                Some(Here::Line(line)) => (LINE, -1, -1, line),
+                Some(Here::Instance(i)) => {
+                    let instance = &self.instances[i as usize];
+                    let name = local.id(self.instance_names.of(instance.key.name));
+                    (INSTANCE, name, instance.key(), 0)
+                }
+                Some(Here::Undivided) => (UNDIVIDED, -1, -1, 0),
+                Some(Here::Outside) => (OUTSIDE, -1, -1, 0),
+                Some(Here::Nowhere) => (FILE, strings.id("?"), -1, 0),
+                None => {
+                    let (what, name) = unnamed(&row);
+                    (what, name, -1, 0)
+                }
+            };
+            let file = match row.item {
+                Some(Here::File(file)) => Some(file),
+                Some(Here::Within(Some(f))) => Some(within[f as usize].3),
+                _ => row.parent.and_then(|p| file_at[p]),
+            };
+            file_at.push(file);
+            // A line has its text, as the file is now.
+            let text = match (row.item, file) {
+                (Some(Here::Line(line)), Some(file)) => sources
+                    .line(&files[file as usize], line)
+                    .map(|t| local.id(&t)),
+                _ => None,
+            };
+            c.push(&row, what, name, key, units.then_some(row.units));
+            *c.text.last_mut().unwrap() = text.unwrap_or(-1);
+            *c.line.last_mut().unwrap() = line;
+        }
+        UnitFrontEnd {
+            rest_ns,
+            tree: c,
+            strings: local.table,
+        }
     }
 
     /// Where a node of a unit's requests is: the file and line its way starts
@@ -1390,6 +1769,7 @@ impl Analysis<'_> {
         &self,
         rows: Vec<Row<Item>>,
         functions: bool,
+        sources: &mut Sources,
         local: &mut Strings,
     ) -> TreeColumns {
         let mut c = TreeColumns::default();
@@ -1400,6 +1780,13 @@ impl Analysis<'_> {
                 None => unnamed(&row),
             };
             c.push(&row, what, name, -1, functions.then_some(row.units));
+            // A place has what is written there.
+            if let Some(Item::Place(n)) = row.item {
+                let text = self.places[n as usize]
+                    .rsplit_once(':')
+                    .and_then(|(path, line)| sources.line(path, line.parse().ok()?));
+                *c.text.last_mut().unwrap() = text.map_or(-1, |t| local.id(&t));
+            }
         }
         c
     }
@@ -1471,6 +1858,53 @@ impl Kind for Step {
 }
 
 impl<T: Copy + Eq + std::hash::Hash + Ord + Kind> Part<T> {
+    /// Adds another tree as a child, without its units.
+    fn adopt(&mut self, item: T, other: &Part<T>) {
+        self.children
+            .entry(item)
+            .or_default()
+            .merge(other, &|t| t, &Units::default());
+    }
+
+    /// The tree as far as a depth below it: what is deeper is in the time of
+    /// the parts there.
+    fn pruned(&self, depth: usize) -> Part<T> {
+        Part {
+            ns: self.ns,
+            estimated_ns: self.estimated_ns,
+            samples: self.samples,
+            units: self.units.clone(),
+            children: match depth {
+                0 => HashMap::new(),
+                _ => self
+                    .children
+                    .iter()
+                    .map(|(t, p)| (*t, p.pruned(depth - 1)))
+                    .collect(),
+            },
+        }
+    }
+
+    fn add_time(&mut self, ns: u64, estimated_ns: u64, samples: u64) {
+        self.ns += ns;
+        self.estimated_ns += estimated_ns;
+        self.samples += samples;
+    }
+
+    /// Adds another tree, its items as `map` tells, of `units`.
+    fn merge(&mut self, other: &Part<T>, map: &impl Fn(T) -> T, units: &Units) {
+        self.ns += other.ns;
+        self.estimated_ns += other.estimated_ns;
+        self.samples += other.samples;
+        self.units.add(units);
+        for (item, part) in &other.children {
+            self.children
+                .entry(map(*item))
+                .or_default()
+                .merge(part, map, units);
+        }
+    }
+
     fn add<'a>(&mut self, path: impl Iterator<Item = &'a T>, ns: u64, samples: u64, units: &Units)
     where
         T: 'a,
@@ -1693,7 +2127,11 @@ mod tests {
         for limit in ["1", "all"] {
             let limits = Limits::parse(&[limit.to_owned()]).unwrap();
             let mut strings = Strings::default();
-            let (c, details) = a.columns(&limits, &mut strings);
+            let (c, details) = a.columns(
+                &limits,
+                &mut Sources::new(std::path::Path::new("/nowhere"), None),
+                &mut strings,
+            );
             assert_eq!(c.few_samples, 0);
             for (row, d) in details.iter().enumerate() {
                 let front: u64 = c.front.iter().map(|f| f[row]).sum();
@@ -1722,7 +2160,11 @@ mod tests {
         let records = [one, record(2)];
         let mut strings = Strings::default();
         let a = analysis(&records);
-        let (c, details) = a.columns(&Limits::default(), &mut strings);
+        let (c, details) = a.columns(
+            &Limits::default(),
+            &mut Sources::new(std::path::Path::new("/nowhere"), None),
+            &mut strings,
+        );
         let (row, helper) = of(&c, &details, &strings, "helper<...>");
         assert_eq!(
             (c.instances[row], c.several_ns[row], c.kind[row]),
@@ -1776,7 +2218,11 @@ mod tests {
         let other = Invocation::from_slice(&serde_json::to_vec(&other).unwrap()).unwrap();
         let records = [record(1), other];
         let mut strings = Strings::default();
-        let (c, details) = analysis(&records).columns(&Limits::default(), &mut strings);
+        let (c, details) = analysis(&records).columns(
+            &Limits::default(),
+            &mut Sources::new(std::path::Path::new("/nowhere"), None),
+            &mut strings,
+        );
         let (_, outer) = of(&c, &details, &strings, "outer<...>");
         // Down to what it requests, and up to where it starts.
         assert_eq!(told(&outer.down, outer)[0].1, "outer<int>");
@@ -1797,11 +2243,14 @@ mod tests {
         let project = Project::new(std::path::Path::new("/p"), Default::default());
         let functions = functions::analyze(&records, &project);
         let mut sources = Sources::new(std::path::Path::new("/nowhere"), None);
-        let (front, _) = a.unit_front_ends(
+        let (front, _, _, _) = a.unit_front_ends(
             &records,
             &functions,
             &Limits::default(),
-            &project,
+            Files {
+                project: &project,
+                pages: &Default::default(),
+            },
             &mut sources,
             &mut strings,
         );
@@ -1854,7 +2303,7 @@ mod tests {
     fn lines_are_in_the_innermost_body() {
         let mut bodies = Bodies {
             by_file: HashMap::new(),
-            rows: vec![(0, -1, 10), (1, -1, 12), (2, -1, 30)],
+            rows: vec![(0, -1, 10, 0), (1, -1, 12, 0), (2, -1, 30, 0)],
             of_function: Vec::new(),
         };
         bodies
@@ -1900,7 +2349,11 @@ mod tests {
             n.5 /= 10;
         }
         let records = [r];
-        let (c, _) = analysis(&records).columns(&Limits::default(), &mut Strings::default());
+        let (c, _) = analysis(&records).columns(
+            &Limits::default(),
+            &mut Sources::new(std::path::Path::new("/nowhere"), None),
+            &mut Strings::default(),
+        );
         assert_eq!((c.name.len(), c.few_samples), (0, 3));
     }
 }

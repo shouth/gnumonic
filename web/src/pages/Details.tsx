@@ -255,8 +255,8 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
       )}
       {functions && (
         <Section
-          title="Functions defined here"
-          aside={<span className="head-value" title="The front end's time in the bodies of the functions defined in this file, and the time of the optimization passes run on them, summed over units">{dur(functions.value)}</span>}
+          title="Its code"
+          aside={<span className="head-value" title="The front end's time for this file but reading it (what it declares, its functions' bodies, what their lines request), and that of the optimization passes run on the functions defined here, summed over units">{dur(functions.value)}</span>}
         >
           <TimeTree
             m={m}

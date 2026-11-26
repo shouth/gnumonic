@@ -43,21 +43,21 @@ export function Tooltip({ at, width, title, children }: { at: { x: number; y: nu
 }
 
 /** What shows the details of some units and a template, once they are read. */
-export function WithDetails({ m, units, template, children }: { m: Model; units: number[]; template: TemplateEntry | undefined; children: () => ReactNode }) {
+export function WithDetails({ m, units, template, fn, children }: { m: Model; units: number[]; template: TemplateEntry | undefined; fn?: number; children: () => ReactNode }) {
   const [, setRead] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const ready = m.hasDetails(units, template);
+  const ready = m.hasDetails(units, template, fn);
   useEffect(() => {
     if (ready) return;
     let shown = true;
-    m.readDetails(units, template).then(
+    m.readDetails(units, template, fn).then(
       () => shown && setRead((n) => n + 1),
       (e) => shown && setError(String(e)),
     );
     return () => {
       shown = false;
     };
-  }, [m, units, template, ready]);
+  }, [m, units, template, fn, ready]);
   if (ready) return children();
   return error ? <div className="splash err">Cannot read the report data: {error}</div> : <div className="splash loading muted">Loading…</div>;
 }

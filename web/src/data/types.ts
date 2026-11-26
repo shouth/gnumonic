@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The embedded view data (gnumonic.view/15), as built by cli/src/view.rs.
+// The embedded view data (gnumonic.view/17), as built by cli/src/view.rs.
 // Columns are parallel arrays; strings are indices into `strings` (-1: none).
 
 export type Sid = number;
@@ -19,7 +19,31 @@ export interface FunctionPart {
   inline_functions: number[];
   /** Where in the source instances came to be processed: the place most units have, how many those are, and how many places there are. */
   origins: { key: number[]; place: Sid[]; units: number[]; places: number[] };
+  /** The front end of all units, and of each header with a page (by file, a Sid), as that of a unit is. */
+  front_ends: { all: UnitFrontEnd; files: Sid[]; trees: UnitFrontEnd[] };
 }
+
+/**
+ * What a function requests: tree.what 13 its body, 0 an instance, 2 what is left out. An instance its lines request
+ * has the line that does first in most units (and its text), and in other_lines from how many others.
+ */
+export interface FunctionRequests {
+  /** Names are of the part's strings. */
+  tree: RequestRows;
+  other_lines: number[];
+}
+
+/** What the functions request whose numbers are a part's: number % FUNCTION_CHUNKS. */
+export interface FunctionRequestChunk {
+  key: number[];
+  requests: FunctionRequests[];
+  strings: string[];
+  /** Those that request less than 10 ms in all: only how much, estimated so much from so many samples. */
+  small: { key: number[]; ns: number[]; estimated_ns: number[]; samples: number[] };
+}
+
+/** What a function requests: all of it, or only how much when that is small. */
+export type FunctionRequested = { all: FunctionRequests; strings: string[] } | { small: { ns: number; estimated: number; samples: number } };
 
 /** What only the pages of a unit and of its functions show, read when they do. */
 export interface UnitDetails {
@@ -191,8 +215,6 @@ export interface BodyTrees {
   kinds: string[];
   /** Over all units, from kinds down. */
   all: BodyRows;
-  /** One tree per file, over all units, from the file down. */
-  files: BodyRows;
 }
 
 /** Nodes of trees, parents before their children. */

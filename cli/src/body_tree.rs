@@ -28,7 +28,6 @@ pub const KINDS: [BodyKind; 4] = [
 
 // What a node is, and what its name then is.
 const KIND: u8 = 0; // index into KINDS
-const FILE: u8 = 1; // the file the functions are defined in, or -1
 const GROUP: u8 = 2; // a template or function name
 const FUNCTION: u8 = 3; // a function's name
 const OMITTED: u8 = 4; // how many children of its parent it stands for
@@ -67,24 +66,20 @@ impl Node {
 pub struct Bodies {
     /// Kinds, groups, functions.
     by_kind: Node,
-    /// Files, kinds, groups, functions.
-    by_file: Node,
 }
 
 impl Bodies {
-    /// Adds a unit's function: the file it is defined in, its group (template
-    /// or function name) and its name.
-    pub fn add(&mut self, f: &Function, file: Sid, group: Sid, name: Sid) {
+    /// Adds a unit's function: its group (template or function name) and its
+    /// name.
+    pub fn add(&mut self, f: &Function, group: Sid, name: Sid) {
         let Some(body) = f.body else { return };
         let kind = KINDS.iter().position(|k| *k == body.kind).unwrap_or(0) as Sid;
         self.by_kind.add(&[kind, group, name], body.self_ns);
-        self.by_file.add(&[file, kind, group, name], body.self_ns);
     }
 
     /// Adds a unit's bodies to those of all units.
     pub fn merge(&mut self, unit: &Bodies) {
         self.by_kind.merge(&unit.by_kind);
-        self.by_file.merge(&unit.by_file);
     }
 }
 
@@ -117,8 +112,6 @@ pub struct BodyTrees {
     kinds: [&'static str; 4],
     /// The tree over all units, from kinds down.
     all: Rows,
-    /// One tree per file, over all units, from the file down.
-    files: Rows,
 }
 
 /// Nodes of trees, parents before their children.
@@ -126,7 +119,7 @@ pub struct BodyTrees {
 pub struct Rows {
     /// Row of the parent, -1 at the top.
     parent: Vec<i64>,
-    /// KIND, FILE, GROUP, FUNCTION or OMITTED.
+    /// KIND, GROUP, FUNCTION or OMITTED.
     level: Vec<u8>,
     name: Vec<Sid>,
     ns: Vec<u64>,
@@ -137,7 +130,6 @@ pub struct Rows {
 
 /// What a level is, from the top down.
 const BY_KIND: [u8; 3] = [KIND, GROUP, FUNCTION];
-const BY_FILE: [u8; 4] = [FILE, KIND, GROUP, FUNCTION];
 
 /// The tree of a unit's bodies, from kinds down. `sid` gives the string index
 /// of a name of `bodies`; it is asked for what is kept only.
@@ -149,13 +141,10 @@ pub fn of_unit(bodies: &Bodies, limits: &BodyLimits, sid: &mut dyn FnMut(Sid) ->
 
 /// The trees of the bodies of all units.
 pub fn of_all(bodies: &Bodies, limits: &BodyLimits, sid: &mut dyn FnMut(Sid) -> Sid) -> BodyTrees {
-    let mut trees = BodyTrees {
+    BodyTrees {
         kinds: KINDS.map(BodyKind::name),
         all: of_unit(bodies, limits, sid),
-        files: Rows::default(),
-    };
-    trees.files.push(&bodies.by_file, &BY_FILE, limits, sid);
-    trees
+    }
 }
 
 impl Rows {
@@ -275,9 +264,9 @@ mod tests {
             let mut b = Bodies::default();
             for i in 0..12 {
                 let f = function(BodyKind::Instance, 10 + i as u64 + u);
-                b.add(&f, i % 2, 10 + i % 4, 100 + i);
+                b.add(&f, 10 + i % 4, 100 + i);
             }
-            b.add(&function(BodyKind::Source, 7), -1, 9, 109);
+            b.add(&function(BodyKind::Source, 7), 9, 109);
             all.merge(&b);
             units.push(b);
         }
@@ -286,8 +275,6 @@ mod tests {
             assert_eq!(check(&unit), [(0, 186), (2, 7)]);
             let t = of_all(&all, &limits(limit), &mut |s| s);
             assert_eq!(check(&t.all), [(0, 384), (2, 14)]);
-            // Every file, whatever the limits.
-            assert_eq!(check(&t.files), [(1, 198), (0, 186), (-1, 14)]);
         }
     }
 
@@ -296,15 +283,13 @@ mod tests {
         let mut all = Bodies::default();
         for _ in 0..3 {
             let mut b = Bodies::default();
-            b.add(&function(BodyKind::Instance, 1), 5, 0, 1);
-            b.add(&function(BodyKind::Instance, 1), 5, 0, 2);
+            b.add(&function(BodyKind::Instance, 1), 0, 1);
+            b.add(&function(BodyKind::Instance, 1), 0, 2);
             all.merge(&b);
         }
         let t = of_all(&all, &limits(Limit::All), &mut |s| s);
         assert_eq!(t.all.level, [KIND, GROUP, FUNCTION, FUNCTION]);
         assert_eq!(t.all.bodies, [6, 6, 3, 3]);
         assert_eq!(t.all.units, [3, 3, 3, 3]);
-        assert_eq!(t.files.level, [FILE, KIND, GROUP, FUNCTION, FUNCTION]);
-        assert_eq!(t.files.name, [5, 0, 0, 1, 2]);
     }
 }

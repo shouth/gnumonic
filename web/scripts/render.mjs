@@ -46,8 +46,8 @@ async function checkTrees(server, m, wrong) {
     const part = (kind) => sum(front.children.filter((c) => c.kind === kind).map((c) => c.value));
     const pre = front.children.find((c) => c.label === "preprocessing");
     if (pre) total(`${what} preprocessing`, pre, read);
-    // Units by files have their bodies elsewhere; their total is checked above.
-    if (unit !== null && m.frontEndOf(unit)) return;
+    // Trees by files have their bodies elsewhere; their total is checked above.
+    if (m.frontEndOf(unit)) return;
     if (part("part") - (pre?.value ?? 0) !== bodies) wrong(`${what}: bodies are ${part("part") - (pre?.value ?? 0)} instead of ${bodies}`);
   };
   for (const u of units) measured(`unit ${u}`, F.unitTree(m, u), u);
@@ -57,8 +57,12 @@ async function checkTrees(server, m, wrong) {
   walk("all units", all);
   for (const phase of all.children) total(`all units ${phase.label}`, phase, sum(units.map((u) => inPhase(u, phase.ref))));
   for (const f of m.fns.slice(0, 300)) {
+    await m.readDetails([], undefined, f.key);
     const t = F.functionTree(m, f);
-    total(`function ${m.str(f.name)}`, t, f.total + Math.max(f.bodies?.ns ?? 0, f.body));
+    // Its optimization, and at least its body in the front end.
+    const front = t.children.find((c) => c.ref === "frontend")?.value ?? 0;
+    total(`function ${m.str(f.name)}`, t, f.total + front);
+    if (front < Math.max(f.bodies?.ns ?? 0, f.body)) wrong(`function ${m.str(f.name)}: front end ${front} without all its body`);
     walk(`function ${m.str(f.name)}`, t);
   }
   for (const n of m.passSelf(null).keys()) {
@@ -81,6 +85,10 @@ async function checkTrees(server, m, wrong) {
   for (const file of [...m.headerMap.keys()].slice(0, 100)) {
     const t = F.fileTree(m, file);
     if (t) walk(`file ${m.str(file)}`, t);
+    // Its front end is what the Headers tab has of it, but reading.
+    const h = m.headerMap.get(file);
+    const front = t?.children.find((c) => c.ref === "frontend")?.value ?? 0;
+    if (h.own - h.read.own !== front) wrong(`file ${m.str(file)}: front end ${front} instead of ${h.own - h.read.own}`);
   }
 }
 
@@ -94,7 +102,7 @@ async function checkRoutes(server, wrong) {
     if (parse(hash).page !== page) wrong(`${hash} leads to ${parse(hash).page} instead of ${page}`);
 }
 
-const { view, loadUnit, loadTemplate } = readReport(process.argv[2]);
+const { view, loadUnit, loadTemplate, loadRequests } = readReport(process.argv[2]);
 
 const server = await createServer({
   root: dirname(dirname(fileURLToPath(import.meta.url))),
@@ -108,12 +116,12 @@ let pages = 0;
 try {
   const { buildModel } = await server.ssrLoadModule("/src/data/model.ts");
   const { Report } = await server.ssrLoadModule("/src/App.tsx");
-  const m = buildModel(view, loadUnit, loadTemplate);
-  const { detailsOf, templateOf } = await server.ssrLoadModule("/src/App.tsx");
+  const m = buildModel(view, loadUnit, loadTemplate, loadRequests);
+  const { detailsOf, templateOf, functionOf } = await server.ssrLoadModule("/src/App.tsx");
   const { parse } = await server.ssrLoadModule("/src/route.ts");
   const render = async (hash, found = true) => {
     globalThis.location = { hash };
-    await m.readDetails(detailsOf(m, parse(hash)), templateOf(m, parse(hash)));
+    await m.readDetails(detailsOf(m, parse(hash)), templateOf(m, parse(hash)), functionOf(parse(hash)));
     pages++;
     try {
       const out = renderToString(createElement(Report, { m }));
