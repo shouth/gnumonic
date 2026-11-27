@@ -4,6 +4,7 @@
 
 import { useMemo } from "react";
 import { rowsOf, type Model } from "../data/model";
+import type { FlameNode } from "../data/flame";
 import { TEMPLATE_KINDS } from "./Lists";
 import { abbreviate, bytes, dur, estimate, headerTime, pct, plural, size } from "../format";
 import { href } from "../route";
@@ -14,7 +15,7 @@ import { Timeline } from "../components/Timeline";
 import { Fact, FoldedSection, NotFound, PageHead, Section } from "../components/ui";
 import { UnitBars } from "../components/UnitBars";
 import { TimeTree } from "../components/TimeTree";
-import { fileTree, functionTree, requestTree, unitTree } from "../data/flame";
+import { fileTree, functionTree, functionUnits, requestTree, templateUnits, unitTree } from "../data/flame";
 import { Timevars } from "../components/Timevars";
 
 
@@ -94,6 +95,7 @@ function DefinedIn({ m, file, line }: { m: Model; file: number; line?: number })
 export function FunctionPage({ m, k }: { m: Model; k: number }) {
   const f = m.fnMap.get(k);
   const tree = useMemo(() => (f ? functionTree(m, f) : null), [m, f]);
+  const units = useMemo(() => (f && tree ? functionUnits(m, f, tree.value) : null), [m, f, tree]);
   if (!f) return <NotFound />;
   const header = f.origin && m.headerOfPlace(m.str(f.origin.place));
   return (
@@ -132,6 +134,11 @@ export function FunctionPage({ m, k }: { m: Model; k: number }) {
           />
         </Section>
       )}
+      {units && units.children.length > 0 && (
+        <Section title="Units" aside={<span className="head-value" title="The same, summed over units">{dur(units.value)}</span>}>
+          <UnitList m={m} root={units} title="Units with its body, that optimize it or whose front end it requests anything of" />
+        </Section>
+      )}
     </div>
   );
 }
@@ -143,7 +150,8 @@ export function TemplatePage({ m, name }: { m: Model; name: number }) {
     () => details && { up: requestTree(m, details, "up", m.str(name)), down: requestTree(m, details, "down", m.str(name)) },
     [m, details, name],
   );
-  if (!t || !trees) return <NotFound />;
+  const units = useMemo(() => t && details && templateUnits(m, t, details), [m, t, details]);
+  if (!t || !trees || !units) return <NotFound />;
   // Estimated, of a part of the samples.
   const part = (ns: number) => estimate(ns, (t.samples * ns) / t.front);
   return (
@@ -163,7 +171,7 @@ export function TemplatePage({ m, name }: { m: Model; name: number }) {
           initiallyOpen={() => false}
           facts={
             <>
-              {t.units > 0 && <Fact value={`${t.units} of ${m.nUnits}`} label="units" title="Units that instantiate it" />}
+              {t.units > 0 && <Fact value={`${t.units} of ${m.nUnits}`} label="units" title="Units that instantiate it or match it" />}
               {t.instances > 0 && <Fact value={t.instances} label={t.instances === 1 ? "instance" : "instances"} title="Distinct instances (with which arguments) that units instantiate" />}
               {t.several > 0 && <Fact value={part(t.several)} label="in several units" title="The time of instances that several units have (the same arguments)" />}
               <Fact value={part(t.own)} label="itself" title="Without what it requests" />
@@ -175,11 +183,23 @@ export function TemplatePage({ m, name }: { m: Model; name: number }) {
           }
         />
       </Section>
+      {units.children.length > 0 && (
+        <Section title="Units" aside={<span className="head-value" title="The same, summed over units">{estimate(units.value, t.samples)}</span>}>
+          <UnitList m={m} root={units} title="Units that instantiate it or match it" />
+        </Section>
+      )}
       <Section title="Requested by">
         <TimeTree m={m} root={trees.up} initiallyOpen={(n) => n.value >= t.front / 4} chart={false} facts={<Fact value={t.samples.toLocaleString("en-US")} label="samples" title="The samples that its time is of" />} />
       </Section>
     </div>
   );
+}
+
+/** Units by their part of a page's time. */
+function UnitList({ m, root, title }: { m: Model; root: FlameNode; title: string }) {
+  const values = useMemo(() => new Map(root.children.filter((n) => n.kind === "unit").map((n) => [n.ref as number, n.value])), [root]);
+  const n = values.size;
+  return <UnitBars m={m} values={values} rows={root} label={root.label} total={root.value} partition facts={<Fact value={`${n} of ${m.nUnits}`} label="units" title={title} />} />;
 }
 
 export function HeaderPage({ m, file }: { m: Model; file: number }) {

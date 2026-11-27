@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The embedded view data (gnumonic.view/19), as built by cli/src/view.rs.
+// The embedded view data (gnumonic.view/20), as built by cli/src/view.rs.
 // Columns are parallel arrays; strings are indices into `strings` (-1: none).
 
 export type Sid = number;
@@ -32,9 +32,19 @@ export interface FunctionPart {
  * has the line that does first in most units (and its text), and in other_lines from how many others.
  */
 export interface FunctionRequests {
-  /** Names are of the part's strings. */
+  /** Names are of the part's strings; no rows when what it requests is less than 10 ms in all. */
   tree: RequestRows;
   other_lines: number[];
+  /** The front end's time for it in each unit: its body and what it requests. */
+  units: UnitTimes;
+}
+
+/** Each unit's part of a time, by unit: the part estimated from samples, and how many those are. */
+export interface UnitTimes {
+  unit: number[];
+  ns: number[];
+  estimated_ns: number[];
+  samples: number[];
 }
 
 /** What the functions request whose numbers are a part's: number % FUNCTION_CHUNKS. */
@@ -303,7 +313,7 @@ export interface Templates {
   /** Without what it requests. */
   own_ns: number[];
   samples: number[];
-  /** Units that instantiate it; 0 when it is only matched. */
+  /** Units that instantiate it or match it. */
   units: number[];
   /** What its instances are: 0 functions, 1 classes, 3 variables; 2 when it is only matched. */
   kind: number[];
@@ -328,6 +338,8 @@ export interface TemplateDetails {
   down: RequestRows;
   /** What requests it, by templates. */
   up: RequestRows;
+  /** The time of its instances and what they request in each unit that has any, sampled or not. */
+  units: UnitTimes;
   /** What names in the trees are in. */
   strings: string[];
 }

@@ -37,11 +37,13 @@ with `configure_check` for such units.
 when each compiler ran, what compile time went to, how the project's headers
 get into its units, and lists of units, functions, templates, headers and passes with
 a page for each. Functions are those whose bodies some unit processes or that some
-unit optimizes, told apart by their mangled names (also of those that no unit
-emits): single ones, of templates their instances with arguments. Their time is that of the front end in
+unit optimizes, told apart by what declares them (scope, name, template arguments
+and parameter types; also of those that no unit emits): single ones, of templates
+their instances with arguments. Their time is that of the front end in
 their bodies and of optimization (measured), and with what they request first
 (the instances their lines or they need, estimated); where they came to be
-processed is told too. Bars that are hatched are times that overlap, and do not
+processed is told too. The page of a function, a template, a header or a pass has
+its time in each unit. Bars that are hatched are times that overlap, and do not
 add up. Templates are listed with what they
 request: what their instances need others for, as GCC tells it in errors ("required
 from here"), down from each instance and up to the places in the source it starts at.

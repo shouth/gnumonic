@@ -5,7 +5,7 @@
 // not attribute to children is left as a "not attributed" node, so that the
 // chart never suggests more is known than was measured.
 
-import { at, limitNote, once, rowsOf, type BodyNode, type FnEntry, type FnPasses, type GroupEntry, type Model, type PerUnit } from "./model";
+import { at, limitNote, once, rowsOf, type BodyNode, type FnEntry, type FnPasses, type GroupEntry, type Model, type PerUnit, type TemplateEntry } from "./model";
 import type { Sid, TemplateDetails, UnitFrontEnd } from "./types";
 import { plural } from "../format";
 
@@ -606,6 +606,64 @@ export function unitTree(m: Model, u: number): FlameNode {
 export const buildTree = once((m: Model): FlameNode => inPhaseOrder("all units", m.view.build.compiler_wall_ns, phases(m, null)));
 
 /** A total and each unit's part of it, largest first: bars only, laid out by the caller. */
+/** A unit's part of a time, and the part of it estimated from samples. */
+interface UnitTime {
+  unit: number;
+  ns: number;
+  estimated: number;
+  samples: number;
+}
+
+/** Units by their part of a total, the largest first, and what is not told by unit. */
+function unitTimesTree(m: Model, times: Iterable<UnitTime>, total: number, samples?: number): FlameNode {
+  const runs = [...times].sort((a, b) => b.ns - a.ns || a.unit - b.unit).map((t) => {
+    const n = node(m.unitName(t.unit), "unit", t.ns, t.unit);
+    if (t.estimated * 2 > t.ns || (t.ns === 0 && t.samples === 0 && samples !== undefined)) n.samples = t.samples;
+    return n;
+  });
+  const covered = runs.reduce((a, r) => a + r.value, 0);
+  // Units' estimates add up to about the whole's: no more than rounding is not a part.
+  const rest = total - covered > total / 1000;
+  const root = node("all units", "root", rest ? total : covered, undefined, runs);
+  root.samples = samples;
+  if (rest) {
+    const rest = node("not by unit", "omitted", total - covered);
+    rest.title = "The front end's time in its body in units that did not optimize it (unused, or left to another unit)";
+    runs.push(rest);
+  }
+  runs.forEach((r) => (r.parent = root));
+  return root;
+}
+
+/** A function's time in each unit: the front end's for it and that of the passes run on it. */
+export function functionUnits(m: Model, f: FnEntry, total: number): FlameNode {
+  const by = new Map<number, UnitTime>();
+  const at = (unit: number) => by.get(unit) ?? by.set(unit, { unit, ns: 0, estimated: 0, samples: 0 }).get(unit)!;
+  const front = m.frontByUnit(f.key);
+  if (front) {
+    front.unit.forEach((u, i) => {
+      const t = at(u);
+      t.ns += front.ns[i];
+      t.estimated += front.estimated_ns[i];
+      t.samples += front.samples[i];
+    });
+  } else {
+    // Where units' front ends are not told (C): its body in the units optimizing it.
+    const F = m.view.functions;
+    const rows = [...F.key.keys()].filter((i) => F.key[i] === f.key);
+    for (const [u, ns] of bodiesByUnit(m, rows).get(f.key) ?? []) at(u).ns += ns;
+  }
+  for (const [u, ns] of f.units) at(u).ns += ns;
+  return unitTimesTree(m, by.values(), total);
+}
+
+/** A template's time with what it requests in each unit, estimated. */
+export function templateUnits(m: Model, t: TemplateEntry, details: TemplateDetails): FlameNode {
+  const U = details.units;
+  const times = U.unit.map((unit, i) => ({ unit, ns: U.ns[i], estimated: U.estimated_ns[i], samples: U.samples[i] }));
+  return unitTimesTree(m, times, t.front, t.samples);
+}
+
 export function unitsTree(m: Model, values: Map<number, number>, label: string, total: number, overlaps = false): FlameNode {
   const runs = [...values].sort((a, b) => b[1] - a[1]).map(([u, ns]) => node(m.unitName(u), "unit", ns, u));
   const root = node(label, "root", total, undefined, runs);

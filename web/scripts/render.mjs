@@ -64,6 +64,12 @@ async function checkTrees(server, m, wrong) {
     const requested = m.requested(f.key)?.ns ?? 0;
     total(`function ${m.str(f.name)}`, t, f.total + Math.max(f.bodies?.ns ?? 0, f.body) + requested);
     walk(`function ${m.str(f.name)}`, t);
+    // Its units' times are all of it, but what is measured of an instance and
+    // rounding; where units' front ends are not told, some bodies are by no unit.
+    const byUnit = F.functionUnits(m, f, t.value);
+    walk(`function ${m.str(f.name)} by unit`, byUnit);
+    const told = sum(byUnit.children.filter((c) => c.kind === "unit").map((c) => c.value));
+    if (m.frontByUnit(f.key) && Math.abs(told - t.value) > t.value / 50) wrong(`function ${m.str(f.name)}: its units have ${told} of ${t.value}`);
   }
   for (const n of m.passSelf(null).keys()) {
     const t = F.passSubtree(m, null, n);
@@ -81,6 +87,10 @@ async function checkTrees(server, m, wrong) {
       walk(`template ${m.str(t.name)} ${way}`, tree);
     }
     if (t.several > t.front) wrong(`${m.str(t.name)}: more in several units than in all`);
+    const byUnit = F.templateUnits(m, t, d);
+    if (Math.abs(byUnit.value - t.front) > t.front / 1000) wrong(`template ${m.str(t.name)}: its units have ${byUnit.value} of ${t.front}`);
+    walk(`template ${m.str(t.name)} by unit`, byUnit);
+    if (byUnit.children.length !== t.units) wrong(`template ${m.str(t.name)}: ${byUnit.children.length} units instead of ${t.units}`);
   }
   for (const file of [...m.headerMap.keys()].slice(0, 100)) {
     const t = F.fileTree(m, file);

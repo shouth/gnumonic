@@ -4,7 +4,7 @@
 // defined as in the text reports (cli/src/summary.rs, functions.rs, headers.rs);
 // nothing here depends on GCC's details.
 
-import type { BodyRows, FunctionRequestChunk, FunctionRequested, FunctionPasses, PassFunctionRows, Sid, TemplateDetails, UnitDetails, UnitFrontEnd, View } from "./types";
+import type { UnitTimes, BodyRows, FunctionRequestChunk, FunctionRequested, FunctionPasses, PassFunctionRows, Sid, TemplateDetails, UnitDetails, UnitFrontEnd, View } from "./types";
 
 /** Time per unit (unit index → ns). */
 export type PerUnit = Map<number, number>;
@@ -167,6 +167,8 @@ export interface Model {
   requested(key: number): { ns: number; estimated: number; samples: number } | undefined;
   /** What a function requests, once read; null when it requests nothing, or little. */
   requestsOf(key: number): FunctionRequested | null;
+  /** The front end's time for a function in each unit, where its units' front ends are told (C++). */
+  frontByUnit(key: number): UnitTimes | null;
   /** What was read of a template. */
   templateDetails(t: TemplateEntry): TemplateDetails;
   /** A function's passes in a unit (details); undefined when the report does not have them. */
@@ -372,6 +374,11 @@ function functionRequests(load: (chunk: number) => Promise<FunctionRequestChunk>
   };
 }
 
+/** What a function requests, of those that request at least 10 ms. */
+function requestsOf(of: FunctionRequested | null): FunctionRequested | null {
+  return of && of.all.tree.parent.length > 0 ? of : null;
+}
+
 export function buildModel(
   view: View,
   loadUnit: (unit: number) => Promise<UnitDetails>,
@@ -555,7 +562,8 @@ export function buildModel(
     })(),
     hasDetails: (units, template, fn) => details.has(units) && ofTemplates.has(template) && ofFunctions.has(fn),
     readDetails: async (units, template, fn) => void (await Promise.all([details.read(units), ofTemplates.read(template), ofFunctions.read(fn)])),
-    requestsOf: (key) => ofFunctions.of(key),
+    requestsOf: (key) => requestsOf(ofFunctions.of(key)),
+    frontByUnit: (key) => ofFunctions.of(key)?.all.units ?? null,
     requested: (() => {
       const R = view.requested;
       const index = new Map(R.key.map((k, i) => [k, i]));

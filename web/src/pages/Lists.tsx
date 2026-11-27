@@ -127,7 +127,7 @@ export function TemplatesPage({ m }: { m: Model }) {
             value: (t) => t.own, render: (t) => estimate(t.own, (t.samples * t.own) / Math.max(t.front, 1)),
           },
           { id: "instances", label: "Instances", num: true, title: "Distinct instances (with which arguments) that units instantiate; – when it is only matched", value: (t) => t.instances, render: (t) => t.instances || "–" },
-          { id: "units", label: "Units", num: true, title: "Units that instantiate it; – when it is only matched", value: (t) => t.units, render: (t) => t.units || "–" },
+          { id: "units", label: "Units", num: true, title: "Units that instantiate it or match it", value: (t) => t.units },
         ]}
       />
       {T.few_samples + T.omitted > 0 && (
