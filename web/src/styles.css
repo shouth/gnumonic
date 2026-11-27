@@ -229,16 +229,9 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 /* Include map */
 .im-view { position: relative; overflow: hidden; cursor: grab; border: 1px solid var(--line); border-radius: 4px; touch-action: none; user-select: none; }
 .im-view.dragging, .im-view.dragging * { cursor: grabbing !important; }
-.im-pane { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
+.im-lines { position: absolute; top: 0; left: 0; pointer-events: none; }
+.im-pane { position: absolute; top: 0; left: 0; will-change: transform; }
 .im-pane svg { display: block; }
-.im-lines path, .im-lit path { fill: none; vector-effect: non-scaling-stroke; stroke-width: 1.2; }
-.im-lines { transition: opacity 0.12s; }
-.im-lines.dim { opacity: 0.2; }
-.include-map.part .im-lines.dim { opacity: 0.15; }
-.im-lit path.on { stroke: var(--accent); stroke-opacity: 0.7; }
-.include-map.part .im-lit path.on { stroke-opacity: 0.8; }
-.im-lit path.sel { stroke: var(--accent); stroke-width: 2.2; }
-.im-lit path.other { stroke: var(--ph-opt); stroke-opacity: 0.9; }
 .im-view .on-line { cursor: pointer; }
 .im-zoom { position: absolute; right: 8px; top: 8px; display: flex; gap: 4px; }
 .im-zoom button { min-width: 26px; height: 24px; padding: 0 6px; border: 1px solid var(--line); border-radius: 3px; background: var(--bg); color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; }

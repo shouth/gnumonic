@@ -4,8 +4,9 @@
 // headers from outside on the right, laid out once, in columns by the longest
 // way from a source, so that every include goes to the right. It is a map: a
 // view moves over it as it is dragged, and zooms with the wheel at the
-// pointer; boxes have the files' names when they are large enough. It is
-// drawn once at a size, lines and all: moving it moves what is drawn.
+// pointer; boxes have the files' names when they are large enough. Lines are
+// drawn with WebGL for every view; boxes as SVG above them, on a layer that
+// moving the map only moves, drawn anew when it zooms.
 // Boxes are filled by their time, the more the stronger; those of headers are
 // hatched: they overlap, as headers include the same files. A file or an
 // include that is selected shows the paths through it.
@@ -16,14 +17,15 @@ import { highlightEdge, highlightNode, type Highlight, type IncludeMap as Graph,
 import type { Sid } from "../data/types";
 import { dur, pathParts, plural } from "../format";
 import { href } from "../route";
-import { Tooltip, usePointer, useWidth } from "./hooks";
+import { Tooltip, usePointer, useScheme, useWidth } from "./hooks";
+import { LineLayer, type Curve, type LineLook } from "./lineLayer";
 import { Fact, Name, SelectionBar } from "./ui";
 
-const ROW = 22;
-const BOX = 17;
+const ROW = 26;
+const BOX = 21;
 /** A box's width, and the room from a column to the next. */
-const WIDE = 170;
-const STEP = 220;
+const WIDE = 140;
+const STEP = 190;
 /** About how wide a letter of a name is. */
 const LETTER = 6.2;
 /** The height of the view, at most. */
@@ -38,8 +40,6 @@ const NAMED = 0.7;
 /** How near to a line the pointer is at it, on the screen. */
 const NEAR = 5;
 
-/** The curve of an edge: its ends and the points between that bend it. */
-type Curve = [number, number, number, number, number, number, number, number];
 
 /** Where the view is: a point of the map at (x, y) on the screen is at (x, y) * k + (dx, dy). */
 interface View {
@@ -48,7 +48,6 @@ interface View {
   k: number;
 }
 
-const pathOf = ([x0, y0, x1, y1, x2, y2, x3, y3]: Curve) => `M${x0} ${y0}C${x1} ${y1} ${x2} ${y2} ${x3} ${y3}`;
 
 
 /** The line at a place of the map, within a distance, of those allowed. */
@@ -198,40 +197,31 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room]);
   const v = view ?? fit();
-  // The map is drawn once at a size, on a layer that moves under the view:
-  // dragging only moves it, and zooming scales it, until it stops and is
-  // drawn at the new size.
-  const drawn = useRef(v);
-  drawn.current = v;
+  // Lines are drawn anew by WebGL for every view. Boxes are drawn at a zoom,
+  // on a layer that moving the map only moves, by CSS: it is drawn anew when
+  // it zooms.
+  const now = useRef(v);
+  now.current = v;
   const live = useRef<View | null>(null);
   const pane = useRef<HTMLDivElement>(null);
-  const current = () => live.current ?? drawn.current;
-  const place = (n: View) => {
-    const s = n.k / drawn.current.k;
-    if (pane.current) pane.current.style.transform = `translate(${n.dx}px, ${n.dy}px)` + (s === 1 ? "" : ` scale(${s})`);
-  };
+  const current = () => live.current ?? now.current;
+  /** Moves the map, not rendering, until it is set. */
   const move = (n: View) => {
     live.current = n;
-    place(n);
+    if (pane.current) pane.current.style.transform = `translate(${n.dx}px, ${n.dy}px)`;
+    paint(n);
   };
+  /** Zooms by a factor, keeping a point of the view (its middle, if not told) where it is. */
+  const zoom = (by: number, px = room / 2, py = height / 2) =>
+    setView((was) => {
+      const w = live.current ?? was ?? fit();
+      const k = clamp(w.k * by);
+      return { k, dx: px - ((px - w.dx) * k) / w.k, dy: py - ((py - w.dy) * k) / w.k };
+    });
   useLayoutEffect(() => {
     live.current = null;
-    place(v);
+    paint(v);
   }, [v.dx, v.dy, v.k]);
-  const settle = useRef<number | undefined>(undefined);
-  const stop = () => {
-    clearTimeout(settle.current);
-    if (live.current) setView(live.current);
-  };
-  /** Zooms by a factor, keeping a point of the view (its middle, if not told) where it is; drawn at once, or when it stops. */
-  const zoom = (by: number, px = room / 2, py = height / 2, now = true) => {
-    const w = current();
-    const k = clamp(w.k * by);
-    move({ k, dx: px - ((px - w.dx) * k) / w.k, dy: py - ((py - w.dy) * k) / w.k });
-    clearTimeout(settle.current);
-    if (now) stop();
-    else settle.current = window.setTimeout(stop, 150);
-  };
 
   const show = (t: Target | null) => (t ? (isEdge(t) ? highlightEdge(graph, t) : highlightNode(graph, t)) : null);
   const active = hovered ?? selected;
@@ -264,45 +254,47 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
     return graph.edges.map((edge) => ({ edge, curve: curve(edge), dash: edge.read.size === 0 ? [3, 3] : [] }));
   }, [graph, layout]);
   const part = single || focus !== undefined;
-  // All lines, once: faint, the more in the middle, so that what they connect
-  // is told at their ends. Lines go from left to right, about level: the
-  // fading is along x only, the same for all between the same two columns.
-  const [strong, middle] = part ? [0.6, 0.15] : [0.3, 0.075];
-  const allLines = useMemo(() => {
-    const spans = new Map<string, [number, number]>();
-    const spanOf = (c: Curve) => {
-      const key = `${c[0]}:${c[6]}`;
-      if (!spans.has(key)) spans.set(key, [c[0], c[6]]);
-      return key;
+  // The lines, drawn with WebGL below the boxes for every view: faint, the
+  // more in the middle, so that what they connect is told at their ends;
+  // dimmer while something is lit, which is drawn above them.
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const layer = useRef<LineLayer | null>(null);
+  const looks = useRef<[string, LineLook][]>([]);
+  const frame = useRef(0);
+  const size = useRef({ room, height });
+  size.current = { room, height };
+  const paint = (n: View) => {
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => layer.current?.draw(size.current.room, size.current.height, n, looks.current));
+  };
+  useLayoutEffect(() => {
+    layer.current = canvas.current && LineLayer.on(canvas.current, () => paint(current()));
+    return () => {
+      cancelAnimationFrame(frame.current);
+      layer.current?.dispose();
+      layer.current = null;
     };
-    const paths = lines.map(({ edge, curve, dash }) => (
-      <path key={edge.id} d={pathOf(curve)} stroke={`url(#${hatch}-${spanOf(curve).replace(/[^\d-]/g, "_")})`} strokeDasharray={dash.length ? dash.join(" ") : undefined} />
-    ));
-    return (
-      <>
-        <defs>
-          {[...spans].map(([key, [x0, x1]]) => (
-            <linearGradient key={key} id={`${hatch}-${key.replace(/[^\d-]/g, "_")}`} gradientUnits="userSpaceOnUse" x1={x0} y1={0} x2={x1} y2={0}>
-              <stop offset={0} style={{ stopColor: "var(--muted)", stopOpacity: strong }} />
-              <stop offset={0.35} style={{ stopColor: "var(--muted)", stopOpacity: middle }} />
-              <stop offset={0.65} style={{ stopColor: "var(--muted)", stopOpacity: middle }} />
-              <stop offset={1} style={{ stopColor: "var(--muted)", stopOpacity: strong }} />
-            </linearGradient>
-          ))}
-        </defs>
-        {paths}
-      </>
-    );
-  }, [lines, hatch, strong, middle]);
-  // What is selected, above all lines.
-  const litLines = useMemo(() => {
-    if (!light) return null;
-    return lines.flatMap(({ edge, curve, dash }) => {
-      const sel = !!active && same(active, edge);
-      const cls = sel ? "sel" : light.edges.has(edge.id) ? "on" : light.other?.has(edge.id) ? "other" : null;
-      return cls ? [<path key={edge.id} className={cls} d={pathOf(curve)} strokeDasharray={dash.length ? dash.join(" ") : undefined} />] : [];
-    });
-  }, [lines, light, active]);
+  }, []);
+  useLayoutEffect(() => {
+    layer.current?.set("all", lines.map(({ curve, dash }) => ({ curve, dashed: dash.length > 0 })));
+  }, [lines]);
+  const scheme = useScheme();
+  useLayoutEffect(() => layer.current?.recolor(), [scheme]);
+  useLayoutEffect(() => {
+    const of = (pick: (e: MapEdge) => boolean) => lines.filter(({ edge }) => pick(edge)).map(({ curve, dash }) => ({ curve, dashed: dash.length > 0 }));
+    const sel = (e: MapEdge) => !!active && same(active, e);
+    layer.current?.set("on", light ? of((e) => !sel(e) && light.edges.has(e.id)) : []);
+    layer.current?.set("other", light ? of((e) => !sel(e) && !light.edges.has(e.id) && !!light.other?.has(e.id)) : []);
+    layer.current?.set("sel", light ? of(sel) : []);
+    const [strong, middle] = part ? [0.6, 0.15] : [0.3, 0.075];
+    looks.current = [
+      ["all", { color: "var(--muted)", alpha: light ? (part ? 0.15 : 0.2) : 1, fade: [strong, middle], width: 1.2 }],
+      ["on", { color: "var(--accent)", alpha: part ? 0.8 : 0.7, width: 1.2 }],
+      ["other", { color: "var(--ph-opt)", alpha: 0.9, width: 1.2 }],
+      ["sel", { color: "var(--accent)", alpha: 1, width: 2.2 }],
+    ];
+    paint(current());
+  }, [lines, light, active, part, scheme, room, height]);
 
   // Lines can be pointed at only while something is selected, and only its:
   // of all of them, looking for the one at the pointer is slow.
@@ -354,7 +346,7 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
     up: (ev: PointerEvent) => {
       if (outer.current?.hasPointerCapture(ev.pointerId)) outer.current.releasePointerCapture(ev.pointerId);
       setDragging(false);
-      if (from.current?.moved) stop();
+      if (live.current) setView(live.current);
       // The click that ends a drag comes after this.
       setTimeout(() => (from.current = null));
     },
@@ -371,7 +363,7 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
       const r = el.getBoundingClientRect();
       // Lines or pixels, by what the device tells.
       const by = ev.deltaMode === 1 ? ev.deltaY * 20 : ev.deltaY;
-      zoom(Math.exp(-by / (ev.ctrlKey ? 100 : 400)), ev.clientX - r.left, ev.clientY - r.top, false);
+      zoom(Math.exp(-by / (ev.ctrlKey ? 100 : 400)), ev.clientX - r.left, ev.clientY - r.top);
     };
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
@@ -397,7 +389,7 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
           <rect className="fill" width={Math.max(WIDE * share(n), 2)} height={BOX} rx={3} style={{ "--strength": `${FAINT + (100 - FAINT) * share(n)}%` } as CSSProperties} />
           {n.kind !== "source" && <rect className="over" width={Math.max(WIDE * share(n), 2)} height={BOX} rx={3} fill={`url(#${hatch})`} />}
           {named && (
-            <text className="im-label" x={5} y={12}>
+            <text className="im-label" x={5} y={BOX / 2 + 4}>
               {cut(short(m, n.file), letters)}
             </text>
           )}
@@ -425,7 +417,8 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
         onPointerCancel={drag.up}
         onClickCapture={drag.click}
       >
-        <div ref={pane} className="im-pane">
+        <canvas ref={canvas} className="im-lines" style={{ width: room, height }} />
+        <div ref={pane} className="im-pane" style={{ transform: `translate(${v.dx}px, ${v.dy}px)` }}>
           <svg
             width={layout.width * v.k}
             height={layout.height * v.k}
@@ -441,8 +434,6 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
               </pattern>
             </defs>
             <g transform={`scale(${v.k})`}>
-              <g className={"im-lines" + (light ? " dim" : "")}>{allLines}</g>
-              <g className="im-lit">{litLines}</g>
               {layout.columns.map((list, c) => {
                 const kind = list[0]?.kind;
                 return kind && layout.columns[c - 1]?.[0]?.kind !== kind ? (
@@ -459,10 +450,7 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
           <button onClick={() => zoom(1.5)} title="Zoom in (or the wheel, or a pinch)">+</button>
           <button onClick={() => zoom(1 / 1.5)} title="Zoom out">−</button>
           <button
-            onClick={() => {
-              move(fit());
-              stop();
-            }}
+            onClick={() => setView(fit())}
             title="All of the map"
           >
             All
