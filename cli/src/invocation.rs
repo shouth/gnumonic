@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The per-compiler-process record written by the gnumonic plugin
-// (schema "gnumonic.invocation/8"), and normalization of GCC's timevar report.
+// (schema "gnumonic.invocation/9"), and normalization of GCC's timevar report.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -9,7 +9,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-pub const SCHEMA: &str = "gnumonic.invocation/8";
+pub const SCHEMA: &str = "gnumonic.invocation/9";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Invocation {
@@ -316,6 +316,12 @@ pub struct FunctionTable {
     /// How the function's body came to be processed (a node of the record's
     /// requests), -1 when no template is involved.
     pub requests: Vec<i64>,
+    /// What tells the function in the source apart, the same in all units,
+    /// where known.
+    pub identities: Vec<Option<u64>>,
+    /// Written for tests (verify-identities): the mangled name of the same.
+    #[serde(default)]
+    pub mangled: Option<Vec<Option<String>>>,
 }
 
 /// How templates came to be processed, as GCC tells it in errors ("required
@@ -443,6 +449,13 @@ pub struct Function<'a> {
     pub comdat: bool,
     pub public: bool,
     pub declared_inline: bool,
+    /// Of one with a body: whether every unit that uses it compiles it
+    /// (inline, a template's instance, made by the compiler).
+    pub everywhere: bool,
+    /// What tells the function in the source apart, the same in all units:
+    /// of a constructor's or destructor's variants, the one they are made
+    /// from; of a clone, the function it is made from.
+    pub identity: Option<u64>,
 }
 
 impl FunctionTable {
@@ -467,6 +480,8 @@ impl FunctionTable {
             comdat: f.flags & 1 != 0,
             public: f.flags & 2 != 0,
             declared_inline: f.flags & 4 != 0,
+            everywhere: f.flags & 8 != 0,
+            identity: self.identities[i],
         })
     }
 }
@@ -576,7 +591,12 @@ impl Invocation {
         }
         let record: Invocation = serde_json::from_slice(data)?;
         let f = &record.functions;
-        let parallel = [f.passes.len(), f.bodies.len(), f.requests.len()] == [f.list.len(); 3];
+        let parallel = [
+            f.passes.len(),
+            f.bodies.len(),
+            f.requests.len(),
+            f.identities.len(),
+        ] == [f.list.len(); 4];
         let named = record
             .includes
             .as_ref()
@@ -787,7 +807,7 @@ pub(crate) fn test_value(fields: serde_json::Value) -> serde_json::Value {
         "phase_marks": {},
         "timevars": null,
         "passes": [],
-        "functions": {"list": [], "files": [], "passes": [], "bodies": [], "requests": []},
+        "functions": {"list": [], "files": [], "passes": [], "bodies": [], "requests": [], "identities": []},
         "requests": null,
         "includes": null,
         "status": {"errors": false},

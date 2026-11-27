@@ -36,8 +36,9 @@ with `configure_check` for such units.
 (`report.html` in the session directory) to explore the same data:
 when each compiler ran, what compile time went to, how the project's headers
 get into its units, and lists of units, functions, templates, headers and passes with
-a page for each. Functions are those that some unit optimizes: single ones, of
-templates their instances with arguments. Their time is that of the front end in
+a page for each. Functions are those whose bodies some unit processes or that some
+unit optimizes, told apart by their mangled names (also of those that no unit
+emits): single ones, of templates their instances with arguments. Their time is that of the front end in
 their bodies and of optimization (measured), and with what they request first
 (the instances their lines or they need, estimated); where they came to be
 processed is told too. Bars that are hatched are times that overlap, and do not

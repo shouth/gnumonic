@@ -20,7 +20,7 @@ const check = (what, a, b) => {
 };
 const R = JSON.parse(fs.readFileSync(summaryPath, "utf8"));
 const S = D.strings;
-check("groups", M.groups.slice(0, 40).map((g) => [S[g.group], g.total, g.frontEnd, g.inSeveral, g.allUnits, g.keys.length]),
+check("groups", M.groups.slice(0, 40).map((g) => [S[g.group], g.total, g.frontEnd, g.inSeveral, g.allUnits, g.keys.filter((k) => M.fnMap.get(k).total > 0).length]),
       R.functions.groups.slice(0, 40).map((g) => [g.name, g.passes_ns, g.front_end_ns, g.in_several_ns, g.units, g.instances]));
 check("all groups", [M.groups.length, M.groups.reduce((a, g) => a + g.inSeveral, 0)], [R.functions.groups.length, R.functions.groups.reduce((a, g) => a + g.in_several_ns, 0)]);
 const perPass = new Map();

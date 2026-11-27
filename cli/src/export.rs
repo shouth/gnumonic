@@ -145,6 +145,8 @@ fn functions(out: &Path, records: &[Invocation]) -> Result<()> {
         "function",
         "name",
         "mangled_name",
+        // What tells the function in the source apart, the same in all units.
+        "identity",
         "file",
         "line",
         "passes_ns",
@@ -178,6 +180,7 @@ fn functions(out: &Path, records: &[Invocation]) -> Result<()> {
                 i.to_string(),
                 f.name.to_owned(),
                 f.asm_name.unwrap_or_default().to_owned(),
+                f.identity.map(|i| format!("{i:016x}")).unwrap_or_default(),
                 f.file.unwrap_or_default().to_owned(),
                 f.line.to_string(),
                 f.passes_ns.to_string(),

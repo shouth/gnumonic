@@ -197,7 +197,13 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
         TimevarsMode::Off => Some("timevars=0"),
     };
     let sampling = (!args.sampling).then_some("sampling=0");
-    let plugin_args: Vec<&str> = timevars.into_iter().chain(sampling).collect();
+    // For tests, as verify-identities: what they check is not for others.
+    let tests = env::var("GNUMONIC_TEST_PLUGIN_ARGS").unwrap_or_default();
+    let plugin_args: Vec<&str> = timevars
+        .into_iter()
+        .chain(sampling)
+        .chain(tests.split_whitespace())
+        .collect();
     match plugin_args.as_slice() {
         [] => cmd.env_remove("GNUMONIC_PLUGIN_ARGS"),
         plugin_args => cmd.env("GNUMONIC_PLUGIN_ARGS", plugin_args.join(" ")),

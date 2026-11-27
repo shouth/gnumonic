@@ -230,6 +230,8 @@ mod tests {
             comdat: false,
             public: false,
             declared_inline: false,
+            everywhere: false,
+            identity: None,
         }
     }
 

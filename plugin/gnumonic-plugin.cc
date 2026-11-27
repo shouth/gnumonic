@@ -116,7 +116,7 @@ int plugin_is_GPL_compatible;
 
 namespace {
 
-constexpr const char *kSchema = "gnumonic.invocation/8";
+constexpr const char *kSchema = "gnumonic.invocation/9";
 constexpr const char *kMarkerName = "*gnumonic_marker";
 
 std::uint64_t now_ns()
@@ -144,6 +144,10 @@ struct Config
   // there. Overridable with -fplugin-arg-gnumonic-timevars=0|1.
   bool timevars = GCCPLUGIN_VERSION_MAJOR >= 15;
   bool sampling = true;
+  // For tests: the functions with a body are mangled, too, so that what
+  // tells them apart can be checked against their mangled names. Mangling a
+  // function that GCC does not emit can fail on what GCC does not mangle.
+  bool verify_identities = false;
 };
 
 // One pass instance of the pipeline (a pass name can occur at several places:
@@ -195,11 +199,20 @@ struct FunctionStat
   std::string asm_name;
   std::string file;
   int line = 0;
+  // What tells the function in the source apart, the same in all units, for
+  // one with a body in the unit: of a constructor's or destructor's variants,
+  // that of the one they are made from. 0 when not known.
+  std::uint64_t identity = 0;
+  // With verify-identities, the mangled name of the same.
+  std::string mangled;
   // Linkage, for telling functions that every user compiles (inline
   // functions, template instances) from functions defined once.
   bool comdat = false;
   bool is_public = false;
   bool declared_inline = false;
+  // Of one with a body: whether every unit that uses it compiles it (inline,
+  // a template's instance, or made by the compiler), as the source tells.
+  bool everywhere = false;
   // Self time of optimization passes run on this function.
   std::uint64_t passes_ns = 0;
   // The same by pass (index into pass_stats), in the order first run; a
@@ -535,6 +548,13 @@ void update_linkage(FunctionStat &stat, tree decl)
     stat.asm_name = IDENTIFIER_POINTER(DECL_ASSEMBLER_NAME_RAW(decl));
   }
   tree origin = DECL_ORIGIN(decl);
+  // What GCC makes of a function (a clone, a variant) is that function.
+  if (!stat.identity) {
+    auto found = function_stats.find(DECL_UID(origin));
+    if (found != function_stats.end()) {
+      stat.identity = found->second.identity;
+    }
+  }
   stat.comdat = DECL_COMDAT(origin);
   stat.is_public = TREE_PUBLIC(origin);
   stat.declared_inline = DECL_DECLARED_INLINE_P(origin);
@@ -1013,6 +1033,43 @@ void start_sampling()
 class Identities
 {
 public:
+  // A function by where it is (its class or namespace), its name, its
+  // template arguments and the types of its parameters: what mangling tells
+  // it by, without mangling it.
+  std::uint64_t of_function(tree decl)
+  {
+    std::uint64_t id = combine(of_scope(DECL_CONTEXT(decl)), of_string(DECL_NAME(decl) ? IDENTIFIER_POINTER(DECL_NAME(decl)) : ""));
+    tree type = TREE_TYPE(decl);
+    if (DECL_LANG_SPECIFIC(decl) && DECL_TEMPLATE_INFO(decl) && DECL_USE_TEMPLATE(decl)) {
+      // Its own arguments; those of its class are in the scope. Instances of
+      // templates are told by their return types, too.
+      // Not INNERMOST_TEMPLATE_ARGS, which calls into the C++ front end.
+      tree arguments = DECL_TI_ARGS(decl);
+      if (TMPL_ARGS_HAVE_MULTIPLE_LEVELS(arguments)) {
+        arguments = TREE_VEC_ELT(arguments, TREE_VEC_LENGTH(arguments) - 1);
+      }
+      id = combine(id, of_arguments(arguments));
+      id = combine(id, of_argument(TREE_TYPE(type)));
+      // And by the template's own signature: two can make the same one.
+      if (&most_general_template) {
+        id = combine(id, of_function_template(most_general_template(DECL_TI_TEMPLATE(decl))));
+      }
+    }
+    if (DECL_CONV_FN_P(decl)) {
+      id = combine(id, of_argument(TREE_TYPE(type)));
+    }
+    // The object's parameter has the qualifiers of a member function.
+    tree parameter = TYPE_ARG_TYPES(type);
+    for (; parameter && parameter != void_list_node; parameter = TREE_CHAIN(parameter)) {
+      id = combine(id, of_argument(TREE_VALUE(parameter)));
+    }
+    id = combine(id, parameter ? 8 : 9);
+    if (FUNCTION_REF_QUALIFIED(type)) {
+      id = combine(id, FUNCTION_RVALUE_QUALIFIED(type) ? 10 : 11);
+    }
+    return id;
+  }
+
   std::uint64_t of_class(tree type)
   {
     auto found = m_of_class.find(type);
@@ -1031,6 +1088,39 @@ private:
     a ^= b + 0x9e3779b97f4a7c15u + (a << 6) + (a >> 2);
     a *= 0xff51afd7ed558ccdu;
     return a ^ (a >> 32);
+  }
+
+  // A function template by where it is defined: two of a name can make the
+  // same signature, and what they are written in terms of (the names of
+  // their parameters) depends on what came first in the unit. Not by its
+  // file, whose path is written as the unit includes it.
+  std::uint64_t of_function_template(tree tmpl)
+  {
+    if (!tmpl || TREE_CODE(tmpl) != TEMPLATE_DECL || !DECL_TEMPLATE_RESULT(tmpl)) {
+      return 17;
+    }
+    expanded_location loc = expand_location(DECL_SOURCE_LOCATION(DECL_TEMPLATE_RESULT(tmpl)));
+    return combine(combine(18, static_cast<std::uint64_t>(loc.line)), static_cast<std::uint64_t>(loc.column));
+  }
+
+  // A function's class or namespace, or the function a local class is in.
+  std::uint64_t of_scope(tree scope)
+  {
+    if (!scope || TREE_CODE(scope) == TRANSLATION_UNIT_DECL) {
+      return 12;
+    }
+    if (TREE_CODE(scope) == FUNCTION_DECL) {
+      return combine(13, of_function(scope));
+    }
+    if (TYPE_P(scope)) {
+      return combine(14, of_argument(scope));
+    }
+    const char *name = decl_as_string(scope, 0);
+    std::uint64_t id = combine(15, of_string(name));
+    if (std::strstr(name, "{anonymous}")) {
+      id = combine(id, of_string(main_input_filename ? main_input_filename : ""));
+    }
+    return id;
   }
 
   static std::uint64_t of_string(const char *s)
@@ -1100,6 +1190,12 @@ private:
 
   std::uint64_t made_of(tree t)
   {
+    // A value by what it is, not how it is written (a default, an enumerator,
+    // a cast): those are the same argument.
+    if (TREE_CODE(t) == INTEGER_CST) {
+      std::uint64_t id = combine(16, of_argument(TYPE_MAIN_VARIANT(TREE_TYPE(t))));
+      return combine(combine(id, TREE_INT_CST_LOW(t)), static_cast<std::uint64_t>(tree_int_cst_sgn(t)));
+    }
     if (!TYPE_P(t)) {
       return of_string(DECL_P(t) ? decl_as_string(t, 0) : expr_as_string(t, 0));
     }
@@ -1118,6 +1214,17 @@ private:
       id = of_class(TYPE_MAIN_VARIANT(type));
     } else {
       id = of_string(type_as_string(TYPE_MAIN_VARIANT(type), 0));
+      // Lambdas and local and unnamed classes are not told apart by their
+      // names: by where they are, which is in their names otherwise.
+      tree name = CLASS_TYPE_P(type) ? TYPE_NAME(TYPE_MAIN_VARIANT(type)) : NULL_TREE;
+      if (name && DECL_P(name)
+        && (LAMBDA_TYPE_P(type) || decl_function_context(name) || (DECL_NAME(name) && IDENTIFIER_ANON_P(DECL_NAME(name))))) {
+        expanded_location loc = expand_location(DECL_SOURCE_LOCATION(name));
+        id = combine(combine(id, static_cast<std::uint64_t>(loc.line)), static_cast<std::uint64_t>(loc.column));
+        if (std::strstr(type_as_string(type, 0), "{anonymous}")) {
+          id = combine(id, of_string(main_input_filename ? main_input_filename : ""));
+        }
+      }
     }
     return combine(id, static_cast<std::uint64_t>(quals));
   }
@@ -1280,6 +1387,60 @@ void name_requests()
 
 bool front_end_done;
 
+// The functions whose bodies the front end processed, until they are named.
+std::vector<tree> body_decls;
+
+// Tells the functions with a body apart, the same in all units, also those
+// that no unit emits and so have no mangled name: in C++ by what mangling
+// tells them by (Identities::of_function), in C by their names.
+void name_bodies()
+{
+  if (is_cxx && !identities) {
+    identities = new Identities;
+  }
+  int warn_abi_was = global_options.x_warn_abi;
+  int warn_noexcept_type_was = global_options.x_warn_noexcept_type;
+  global_options.x_warn_abi = 0;
+  global_options.x_warn_noexcept_type = 0;
+  for (tree decl : body_decls) {
+    auto found = function_stats.find(DECL_UID(decl));
+    if (found == function_stats.end() || found->second.identity) {
+      continue;
+    }
+    FunctionStat &stat = found->second;
+    tree source = decl;
+    if (is_cxx && DECL_LANG_SPECIFIC(decl) && DECL_CLONED_FUNCTION_P(decl)) {
+      source = DECL_CLONED_FUNCTION(decl);
+    }
+    if (is_cxx) {
+      stat.identity = identities->of_function(source);
+    } else {
+      // FNV-1a of the name.
+      stat.identity = 0xcbf29ce484222325u;
+      for (const char *c = DECL_NAME(source) ? IDENTIFIER_POINTER(DECL_NAME(source)) : ""; *c; ++c) {
+        stat.identity = (stat.identity ^ static_cast<unsigned char>(*c)) * 0x100000001b3u;
+      }
+    }
+    stat.identity |= stat.identity ? 0 : 1;
+    stat.is_public = TREE_PUBLIC(source);
+    stat.everywhere = DECL_DECLARED_INLINE_P(source) || DECL_ARTIFICIAL(source) || DECL_COMDAT(source);
+    if (is_cxx && DECL_LANG_SPECIFIC(source)) {
+      stat.everywhere |= DECL_TEMPLATE_INSTANTIATION(source) != 0;
+    }
+    if (config.verify_identities) {
+      if (!DECL_ASSEMBLER_NAME_SET_P(source)) {
+        lang_hooks.set_decl_assembler_name(source);
+      }
+      if (DECL_ASSEMBLER_NAME_SET_P(source)) {
+        stat.mangled = IDENTIFIER_POINTER(DECL_ASSEMBLER_NAME_RAW(source));
+      }
+    }
+  }
+  global_options.x_warn_abi = warn_abi_was;
+  global_options.x_warn_noexcept_type = warn_noexcept_type_was;
+  body_decls.clear();
+}
+
 void end_front_end()
 {
   if (front_end_done) {
@@ -1295,11 +1456,15 @@ void end_front_end()
   }
   OwnTime own(Hook::Samples);
   note_instances();
+  name_bodies();
   name_requests();
 }
 
 void on_ggc_marking(void *, void *)
 {
+  for (tree decl : body_decls) {
+    gt_ggc_mx_tree_node(decl);
+  }
   for (const RequestItem &item : request_items) {
     if (item.node) {
       gt_ggc_mx_tree_node(item.node);
@@ -1749,6 +1914,9 @@ void on_finish_parse_function(void *gcc_data, void *)
   FunctionStat &stat = function_stat(decl);
   stat.has_body = true;
   stat.body = body;
+  if (body.kind != BodyKind::Template) {
+    body_decls.push_back(decl);
+  }
   stat.request = body_stack[i].request;
   body_stack.resize(i);
   bodies_open_now = static_cast<sig_atomic_t>(body_stack.size());
@@ -2182,7 +2350,8 @@ bool write_file_atomically(const std::string &path, const std::string &contents)
 
 // Every function, in a compact form: file paths are listed once, and each
 // function is [name, assembler name or null, file index or -1, line,
-// passes_ns, flags] with flags 1 = comdat, 2 = public, 4 = declared inline.
+// passes_ns, flags] with flags 1 = comdat, 2 = public, 4 = declared inline, 8 =
+// compiled by every unit that uses it (of one with a body).
 void write_functions(JsonWriter &w, std::unordered_map<unsigned, std::size_t> &row_of_uid)
 {
   // The lists are parallel.
@@ -2217,7 +2386,7 @@ void write_functions(JsonWriter &w, std::unordered_map<unsigned, std::size_t> &r
     }
     w.value(f.line);
     w.value(f.passes_ns);
-    w.value((f.comdat ? 1 : 0) | (f.is_public ? 2 : 0) | (f.declared_inline ? 4 : 0));
+    w.value((f.comdat ? 1 : 0) | (f.is_public ? 2 : 0) | (f.declared_inline ? 4 : 0) | (f.everywhere ? 8 : 0));
     w.end_array();
   }
   w.end_array();
@@ -2226,6 +2395,30 @@ void write_functions(JsonWriter &w, std::unordered_map<unsigned, std::size_t> &r
     w.value(file);
   }
   w.end_array();
+  // Parallel to "list": what tells the function in the source apart, the same
+  // in all units (of a constructor's or destructor's variants, the one they
+  // are made from), null when not known; with verify-identities, also its
+  // mangled name.
+  w.key("identities").begin_array();
+  for (const FunctionStat *stat : functions) {
+    if (stat->identity) {
+      w.value(stat->identity);
+    } else {
+      w.null();
+    }
+  }
+  w.end_array();
+  if (config.verify_identities) {
+    w.key("mangled").begin_array();
+    for (const FunctionStat *stat : functions) {
+      if (stat->mangled.empty()) {
+        w.null();
+      } else {
+        w.value(stat->mangled);
+      }
+    }
+    w.end_array();
+  }
   // Parallel to "list": each function's [pass index, self ns] for every pass
   // run on it, the index into the record's "passes".
   w.key("passes").begin_array();
@@ -2553,6 +2746,8 @@ bool parse_args(const plugin_name_args *args)
     } else if (std::strcmp(arg.key, "sampling") == 0 && arg.value
       && (std::strcmp(arg.value, "0") == 0 || std::strcmp(arg.value, "1") == 0)) {
       config.sampling = arg.value[0] == '1';
+    } else if (std::strcmp(arg.key, "verify-identities") == 0 && arg.value && std::strcmp(arg.value, "1") == 0) {
+      config.verify_identities = true;
     } else if (std::strcmp(arg.key, "disable-version-check") == 0 && !arg.value) {
       config.version_check = false;
     } else {

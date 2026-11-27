@@ -29,7 +29,7 @@ use crate::scope;
 use crate::strings::{Sid, Strings};
 use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/17";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/18";
 
 /// The parts of the view.
 pub struct View<'a> {
@@ -169,6 +169,8 @@ struct Main<'a> {
 #[derive(Serialize)]
 struct FunctionPart {
     functions: FunctionColumns,
+    /// Those that no unit optimizes, but whose bodies some unit processes.
+    unoptimized: UnoptimizedColumns,
     function_bodies: FunctionBodyColumns,
     /// Those declared inline, also by being defined in a class or constexpr.
     inline_functions: Vec<Sid>,
@@ -268,6 +270,16 @@ struct RunColumns {
     /// Relative to the start of the build.
     start_ns: Vec<u64>,
     end_ns: Vec<u64>,
+}
+
+/// Functions that no unit optimizes; their bodies are in FunctionBodyColumns.
+#[derive(Serialize, Default)]
+struct UnoptimizedColumns {
+    key: Vec<Sid>,
+    name: Vec<Sid>,
+    group: Vec<Sid>,
+    file: Vec<Sid>,
+    line: Vec<i64>,
 }
 
 /// Functions with optimization time.
@@ -420,10 +432,22 @@ pub fn facts(session: &Session, summary: &Summary, limits: &Limits) -> Facts {
     let header_fronts =
         crate::headers::front_ends(records, &summary.project, &summary.headers, &by_file);
     let optimized = optimized_functions(records, functions, &mut strings);
-    let keys: HashSet<Sid> = optimized.key.iter().copied().collect();
+    let unoptimized = unoptimized_functions(records, functions, &optimized, &mut strings);
+    let keys: HashSet<Sid> = optimized
+        .key
+        .iter()
+        .chain(&unoptimized.key)
+        .copied()
+        .collect();
     let requested = function_requests.totals(&keys);
     Facts {
-        functions: function_facts(&optimized, functions, &requested, &strings.table),
+        functions: function_facts(
+            &optimized,
+            &unoptimized,
+            functions,
+            &requested,
+            &strings.table,
+        ),
         templates: requests.template_facts(limits),
         headers: header_facts(&summary.headers, &header_fronts),
     }
@@ -507,16 +531,29 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         limits: limits.resolved(),
     };
     let optimized = optimized_functions(records, functions, &mut strings);
-    let keys: std::collections::HashSet<Sid> = optimized.key.iter().copied().collect();
+    let unoptimized = unoptimized_functions(records, functions, &optimized, &mut strings);
+    let keys: HashSet<Sid> = optimized
+        .key
+        .iter()
+        .chain(&unoptimized.key)
+        .copied()
+        .collect();
     let (function_requests, requested) =
         requests.function_requests(function_requests, &keys, limits, &mut sources);
     let facts = Facts {
-        functions: function_facts(&optimized, functions, &requested, &strings.table),
+        functions: function_facts(
+            &optimized,
+            &unoptimized,
+            functions,
+            &requested,
+            &strings.table,
+        ),
         templates: requests.template_facts(limits),
         headers: header_facts(&summary.headers, &header_fronts),
     };
     let functions = FunctionPart {
         functions: optimized,
+        unoptimized,
         function_bodies: function_bodies(functions),
         inline_functions: inline_functions(records, functions),
         origins: requests.origins(&mut strings),
@@ -632,7 +669,9 @@ fn optimized_functions(
     let mut c = FunctionColumns::default();
     for (unit, (r, rows)) in records.iter().zip(&functions.rows).enumerate() {
         for (f, row) in r.functions.iter().zip(rows) {
-            let Some(key) = row.key else { continue };
+            let Some(key) = row.key.filter(|_| f.passes_ns > 0) else {
+                continue;
+            };
             c.unit.push(unit as u32);
             c.name.push(strings.id(&functions.names[row.name as usize]));
             c.key.push(key.into());
@@ -648,6 +687,37 @@ fn optimized_functions(
                 .filter(|&&(p, _)| r.passes.get(p).is_some_and(|p| p.list == "rest"));
             c.main_ns.push(main.map(|&(_, ns)| ns).sum());
             c.body_ns.push(f.body.map_or(0, |b| b.self_ns));
+        }
+    }
+    c
+}
+
+/// The functions that no unit optimizes, but whose bodies some unit
+/// processes: one row each.
+fn unoptimized_functions(
+    records: &[Invocation],
+    functions: &Functions,
+    optimized: &FunctionColumns,
+    strings: &mut Strings,
+) -> UnoptimizedColumns {
+    let known: HashSet<Sid> = optimized.key.iter().copied().collect();
+    let mut seen: HashSet<Sid> = HashSet::new();
+    let mut c = UnoptimizedColumns::default();
+    for (r, rows) in records.iter().zip(&functions.rows) {
+        for (f, row) in r.functions.iter().zip(rows) {
+            let Some(key) = row.key.map(Sid::from) else {
+                continue;
+            };
+            if known.contains(&key) || !seen.insert(key) {
+                continue;
+            }
+            c.key.push(key);
+            c.name.push(strings.id(&functions.names[row.name as usize]));
+            c.group
+                .push(strings.id(&functions.group_names[row.group as usize]));
+            let file = row.file.map(|id| functions.files[id as usize].as_str());
+            c.file.push(strings.opt(file));
+            c.line.push(f.line);
         }
     }
     c
@@ -893,9 +963,11 @@ fn timevars(records: &[Invocation], strings: &mut Strings) -> TimevarColumns {
     c
 }
 
-/// The functions of `optimized` by their numbers, with what they request.
+/// The functions of `optimized` and `unoptimized` by their numbers, with
+/// what they request.
 fn function_facts(
     optimized: &FunctionColumns,
+    unoptimized: &UnoptimizedColumns,
     functions: &Functions,
     requested: &requests::RequestedTotals,
     strings: &[String],
@@ -919,6 +991,15 @@ fn function_facts(
         of.passes_ns += optimized.passes_ns[i];
         of.body_ns += optimized.body_ns[i];
         of.units.insert(optimized.unit[i]);
+    }
+    for i in 0..unoptimized.key.len() {
+        by_key.entry(unoptimized.key[i]).or_insert_with(|| Of {
+            name: unoptimized.name[i],
+            file: unoptimized.file[i],
+            passes_ns: 0,
+            body_ns: 0,
+            units: BTreeSet::new(),
+        });
     }
     let requested: HashMap<Sid, crate::headers::Time> = (0..requested.key.len())
         .map(|i| {

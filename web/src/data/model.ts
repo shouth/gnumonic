@@ -20,7 +20,7 @@ export interface FnEntry {
   units: PerUnit;
   /** The part of its optimization in GCC's list all_passes. */
   main: number;
-  /** The front end's time in its body, in the units optimizing it. */
+  /** The front end's time in its body, in all units. */
   body: number;
   /** The same over all units, and in how many; undefined when not known. */
   bodies: { ns: number; units: number } | undefined;
@@ -424,10 +424,21 @@ export function buildModel(
     f.total += F.passes_ns[i];
     f.main += F.main_ns[i];
     f.body += F.body_ns[i];
-    add(f.units, F.unit[i], F.passes_ns[i]);
     g.total += F.passes_ns[i];
+    add(f.units, F.unit[i], F.passes_ns[i]);
     add(g.units, F.unit[i], F.passes_ns[i]);
   }
+  // Those that no unit optimizes: only their bodies.
+  const N = view.unoptimized;
+  N.key.forEach((k, i) => {
+    const g = groupMap.get(N.group[i]);
+    if (!g || fnMap.has(k)) return;
+    g.keys.push(k);
+    fnMap.set(k, {
+      key: k, name: N.name[i], group: g.group, file: N.file[i], line: N.line[i],
+      total: 0, main: 0, units: new Map(), body: 0, bodies: fnBodies.get(k), inline: inline.has(k), origin: origins.get(k),
+    });
+  });
 
   const T = view.timevars;
   const timevarMap = new Map<Sid, TimevarEntry>();

@@ -2241,7 +2241,7 @@ mod tests {
                 "list": [["outer<int>", "_Zo", 0, 1, 70, 1], ["helper<int>", "_Zh", 0, 2, 30, 1],
                          ["helper<int>.isra", "_Zh.isra.0", 0, 2, 5, 1]],
                 "files": ["/p/a.h"], "passes": [[], [], []],
-                "bodies": [[0, 0, 1, 1, 1], [0, 0, 1, 1, 2], null], "requests": [1, 3, -1]
+                "bodies": [[0, 0, 1, 1, 1], [0, 0, 1, 1, 2], null], "requests": [1, 3, -1], "identities": [null, null, null]
             },
             "requests": {
                 "items": [[4, -1, "", 0, 3, "", 0], [0, 0, "", -1, 0, "", 0], [1, -1, "Box<int>", -1, 0, "", 7],

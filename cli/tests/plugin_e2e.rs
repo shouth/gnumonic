@@ -6,6 +6,7 @@
 // (default: g++). A compiler without plugin headers is skipped, unless
 // GNUMONIC_TEST_REQUIRE=1 (used in CI), in which case the test fails.
 
+use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -84,6 +85,62 @@ int main() { return bad(1) + bad2(2) + ok(); }
 int after() { return ok(); }
 "#;
 
+/// Functions that are hard to tell apart, in a header two units include.
+const IDENT_H: &str = r#"
+#include <string>
+#include <utility>
+struct S {
+  std::string a;
+  S() = default;
+  int f(int) const & { return 1; } int f(int) && { return 2; } int f(long) { return 3; }
+  operator int() const { return 4; } operator long() const { return 5; }
+  virtual ~S() {}
+};
+template <class T> int g(T t) { auto l1 = [](T x) { return x; }; auto l2 = [](T x) { return x + 1; }; return l1(t) + l2(t); }
+template <class T> int h(T) { return 1; }
+template <class T> int h(T *) { return 2; }
+inline int local() { struct L { int v() { return 1; } }; return L().v(); }
+inline int other_local() { struct L { int v() { return 2; } }; return L().v(); }
+inline int over(int) { return 1; } inline int over(double) { return 2; }
+namespace { inline int hidden() { return 7; } }
+template <class... A> int many(A... a) { return sizeof...(a); }
+inline bool operator==(const S &, const S &) { return true; }
+inline int unused(int x) { return g(x) + h(&x); }
+// The same type, written with its default or not.
+enum class Kind { plain, sized };
+template <class T, Kind K = Kind::sized> struct Range {};
+template <class R> int sized(R) { return 1; }
+// Two templates that make the same signature.
+template <class T> struct Same { using type = T; };
+template <class T> bool eq(Range<T>, typename Same<Range<T>>::type) { return true; }
+template <class T> bool eq(typename Same<Range<T>>::type, Range<T>) { return false; }
+struct ToRange { operator Range<int>() const { return {}; } };
+// Declared before it is defined, in one unit.
+#ifdef FORWARD
+template <class T> int later(T);
+inline int early() { return later(1); }
+#endif
+template <class T> int later(T) { return 3; }
+"#;
+
+const IDENT_A: &str = r#"
+#define FORWARD
+#include "ident.h"
+int a() {
+  S s; S t = s; S u = std::move(t); int x = 0;
+  return static_cast<const S &>(s).f(1) + std::move(s).f(1) + s.f(1L) + g(1) + h(&x) + h(1) + local() + other_local() + over(1)
+    + hidden() + many(1, 2.0) + (s == u) + int(s) + long(s) + sized(Range<int>()) + eq(ToRange(), Range<int>()) + early();
+}
+"#;
+
+const IDENT_B: &str = r#"
+#include "ident.h"
+int b() {
+  S s;
+  return g(2L) + over(1.0) + many() + hidden() + local() + sized(Range<int, Kind::sized>()) + eq(Range<int>(), ToRange()) + later(2);
+}
+"#;
+
 fn compilers() -> Vec<PathBuf> {
     env::var("GNUMONIC_TEST_COMPILERS")
         .unwrap_or_else(|_| "g++".to_owned())
@@ -154,6 +211,9 @@ impl Fixture {
         fs::write(dir.path().join("bodies.cc"), BODIES_CXX).unwrap();
         fs::write(dir.path().join("requests.cc"), REQUESTS_CXX).unwrap();
         fs::write(dir.path().join("broken-bodies.cc"), BROKEN_BODIES_CXX).unwrap();
+        fs::write(dir.path().join("ident.h"), IDENT_H).unwrap();
+        fs::write(dir.path().join("ident-a.cc"), IDENT_A).unwrap();
+        fs::write(dir.path().join("ident-b.cc"), IDENT_B).unwrap();
         Fixture {
             cxx: cxx.to_path_buf(),
             version: query(cxx, "-dumpfullversion"),
@@ -357,6 +417,7 @@ fn check_compiler(cxx: &Path) {
     );
 
     check_requests(&f, &tag);
+    check_identities(&f, &tag);
     check_bodies(&f, &tag);
     check_includes(&f, &tag);
 }
@@ -762,6 +823,69 @@ fn check_requests(f: &Fixture, tag: &str) {
         .map(|n| n.2)
         .sum();
     assert!(heavy * 2 > sampled, "{tag}: {heavy} of {sampled}");
+}
+
+/// What tells functions apart is what their mangled names do, in every unit:
+/// one for each, also of those no unit emits. Internal ones are others in
+/// each unit.
+fn check_identities(f: &Fixture, tag: &str) {
+    let mut of_identity: HashMap<u64, String> = HashMap::new();
+    let mut of_mangled: HashMap<String, u64> = HashMap::new();
+    let mut told = 0;
+    for unit in ["ident-a", "ident-b"] {
+        let source = format!("{unit}.cc");
+        let without = f.compile(&source, "plain-i.o", None, &[]);
+        let with = f.compile(&source, "plugin-i.o", Some(&["verify-identities=1"]), &[]);
+        assert_same_output(&with, &without, &format!("{tag} {unit}"));
+        assert_eq!(
+            fs::read(f.path("plugin-i.o")).unwrap(),
+            fs::read(f.path("plain-i.o")).unwrap(),
+            "{tag} {unit}: object files differ"
+        );
+        let r = &f.take_records()[0];
+        let mangled = r.functions.mangled.as_ref().expect("mangled names");
+        let mut in_unit: HashMap<u64, String> = HashMap::new();
+        for (i, row) in r.functions.list.iter().enumerate() {
+            let (Some(identity), Some(name)) = (r.functions.identities[i], &mangled[i]) else {
+                continue;
+            };
+            told += 1;
+            let again = in_unit.insert(identity, name.clone());
+            assert!(
+                again.as_ref().is_none_or(|n| n == name),
+                "{tag} {unit}: {identity:x} is {name} and {again:?}"
+            );
+            if row.flags & 2 == 0 {
+                continue;
+            }
+            let other = of_identity.insert(identity, name.clone());
+            assert!(
+                other.as_ref().is_none_or(|n| n == name),
+                "{tag}: {identity:x} is {name} and {other:?}"
+            );
+            let other = of_mangled.insert(name.clone(), identity);
+            assert!(
+                other.is_none_or(|i| i == identity),
+                "{tag}: {name} is {identity:x} and {other:x?}"
+            );
+        }
+    }
+    // Overloads, variants, lambdas and the instances are all there.
+    for name in [
+        "_ZNKR1S1fEi",
+        "_ZNO1S1fEi",
+        "_ZN1S1fEl",
+        "_Z1hIiEiPT_",
+        "_Z1hIiEiT_",
+        "_Z6unusedi",
+    ] {
+        assert!(
+            of_mangled.contains_key(name),
+            "{tag}: {name} in {:?}",
+            of_mangled.keys()
+        );
+    }
+    assert!(told > 20, "{tag}: {told}");
 }
 
 fn check_phases(tag: &str, rec: &Invocation, tv: &[Timevar]) {

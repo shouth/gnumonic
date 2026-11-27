@@ -24,7 +24,8 @@ pub struct Functions {
     /// By the front end's and optimization time.
     pub groups: Vec<GroupTotal>,
     /// Names without clone suffixes, files as shown, and the identities of
-    /// those that some unit optimizes: what `rows` refer to.
+    /// those that some unit optimizes or processes the body of: what `rows`
+    /// refer to.
     #[serde(skip)]
     pub names: Vec<String>,
     #[serde(skip)]
@@ -38,7 +39,7 @@ pub struct Functions {
     /// Parallel to the records' functions.
     #[serde(skip)]
     pub rows: Vec<Vec<Row>>,
-    /// Parallel to `keys`; None for functions that cannot be told apart.
+    /// Parallel to `keys`; None for those without a body.
     #[serde(skip)]
     pub bodies: Vec<Option<Bodies>>,
 }
@@ -49,7 +50,8 @@ pub struct Row {
     pub name: u32,
     pub group: u32,
     pub file: Option<u32>,
-    /// Of one that the unit optimizes.
+    /// Of one that the unit optimizes or processes the body of (but a
+    /// template's definition).
     pub key: Option<u32>,
 }
 
@@ -124,12 +126,9 @@ pub fn analyze(records: &[Invocation], project: &Project) -> Functions {
     let mut group_units: Vec<HashMap<u32, u64>> = Vec::new();
     // The group of each name.
     let mut group_of: Vec<u32> = Vec::new();
-    // Functions by their identity; and bodies by name, file and line, as a
-    // function that is not optimized has no linkage or mangled name.
-    type Place = (u32, Option<u32>, i64);
-    let mut optimized: Vec<Total> = Vec::new();
-    let mut places: HashMap<Place, Total> = HashMap::new();
-    let mut place_keys: HashMap<Place, HashSet<u32>> = HashMap::new();
+    // Functions by their identity: their optimization and their bodies.
+    let mut optimized: HashMap<u32, Total> = HashMap::new();
+    let mut bodies: HashMap<u32, Total> = HashMap::new();
     let mut rows: Vec<Vec<Row>> = Vec::with_capacity(records.len());
     for (unit, r) in records.iter().enumerate() {
         let unit = unit as u32;
@@ -157,7 +156,8 @@ pub fn analyze(records: &[Invocation], project: &Project) -> Functions {
                 group_of.push(group);
             }
             let group = group_of[name as usize];
-            let key = (f.passes_ns > 0).then(|| {
+            let body = f.body.filter(|b| b.kind != BodyKind::Template);
+            let key = (f.passes_ns > 0 || body.is_some()).then(|| {
                 let file = file.map(|id| files.table[id as usize].as_str());
                 keys.number(&identity(&f, file))
             });
@@ -167,8 +167,7 @@ pub fn analyze(records: &[Invocation], project: &Project) -> Functions {
                 file,
                 key,
             });
-            let body = f.body.filter(|b| b.kind != BodyKind::Template);
-            if key.is_none() && body.is_none() {
+            if key.is_none() {
                 continue;
             }
             let g = &mut groups[group as usize];
@@ -178,34 +177,29 @@ pub fn analyze(records: &[Invocation], project: &Project) -> Functions {
                 let path = file.map(|id| files.table[id as usize].clone());
                 g.file = path.or(g.file.take());
             }
-            let place = (name, file, f.line);
-            if let Some(key) = key {
+            let key = key.unwrap_or_default();
+            if f.passes_ns > 0 {
                 g.passes_ns += f.passes_ns;
                 // Clones of a function (".isra", ".part", ...) add up.
-                if key as usize == optimized.len() {
-                    optimized.push(Total::new(group));
-                }
-                optimized[key as usize].add(unit, f.passes_ns);
-                place_keys.entry(place).or_default().insert(key);
+                let total = optimized.entry(key).or_insert_with(|| Total::new(group));
+                total.add(unit, f.passes_ns);
             }
             if let Some(b) = body {
                 g.front_end_ns += b.self_ns;
                 *front += b.self_ns;
-                places
-                    .entry(place)
-                    .or_insert_with(|| Total::new(group))
-                    .add(unit, b.self_ns);
+                let total = bodies.entry(key).or_insert_with(|| Total::new(group));
+                total.add(unit, b.self_ns);
             }
         }
         rows.push(of_unit);
     }
 
-    for t in places.values().chain(&optimized) {
+    for t in bodies.values().chain(optimized.values()) {
         if t.units.len() > 1 {
             groups[t.group as usize].in_several_ns += t.ns;
         }
     }
-    for t in &optimized {
+    for t in optimized.values() {
         groups[t.group as usize].instances += 1;
     }
     for (g, units) in groups.iter_mut().zip(group_units) {
@@ -241,37 +235,19 @@ pub fn analyze(records: &[Invocation], project: &Project) -> Functions {
         groups,
         names: names.table,
         files: files.table,
-        bodies: bodies_of(keys.table.len(), &places, &place_keys),
+        bodies: (0..keys.table.len() as u32)
+            .map(|k| {
+                let t = bodies.get(&k)?;
+                Some(Bodies {
+                    ns: t.ns,
+                    units: t.units.len() as u32,
+                })
+            })
+            .collect(),
         keys: keys.table,
         group_names,
         rows,
     }
-}
-
-/// The bodies of each function. One with several places (an IPA clone's name,
-/// say) adds them up; functions sharing a place cannot be told apart.
-fn bodies_of<P: std::hash::Hash + Eq>(
-    n: usize,
-    places: &HashMap<P, Total>,
-    place_keys: &HashMap<P, HashSet<u32>>,
-) -> Vec<Option<Bodies>> {
-    let mut found: Vec<(u64, HashSet<u32>)> = vec![Default::default(); n];
-    let mut shared = vec![false; n];
-    for (place, keys) in place_keys {
-        if keys.len() > 1 {
-            keys.iter().for_each(|&k| shared[k as usize] = true);
-        } else if let (Some(&k), Some(t)) = (keys.iter().next(), places.get(place)) {
-            let (ns, units) = &mut found[k as usize];
-            *ns += t.ns;
-            units.extend(&t.units);
-        }
-    }
-    std::iter::zip(found, shared)
-        .map(|((ns, units), shared)| {
-            let units = units.len() as u32;
-            (!shared && units > 0).then_some(Bodies { ns, units })
-        })
-        .collect()
 }
 
 pub fn group_key(name: &str) -> (String, bool) {
@@ -286,13 +262,15 @@ pub fn group_key(name: &str) -> (String, bool) {
 /// where they are defined, too: internal ones, and those of different programs
 /// (main).
 fn identity(f: &Function, file: Option<&str>) -> String {
-    let base = match f.asm_name {
-        Some(asm) => strip_clone_suffix(asm),
-        None => strip_clone_suffix(f.name),
+    let base = match (f.identity, f.asm_name) {
+        (Some(identity), _) => format!("#{identity:016x}"),
+        (None, Some(asm)) => strip_clone_suffix(asm).to_owned(),
+        (None, None) => strip_clone_suffix(f.name).to_owned(),
     };
-    // An instance that is instantiated explicitly is not COMDAT there.
-    if f.comdat || (f.public && template_key(f.name).is_some()) {
-        base.to_owned()
+    // An instance that is instantiated explicitly is not COMDAT there; one
+    // that is not emitted is not either.
+    if f.comdat || (f.public && (f.everywhere || template_key(f.name).is_some())) {
+        base
     } else {
         format!("{base}@{}:{}", file.unwrap_or("?"), f.line)
     }
@@ -358,15 +336,32 @@ mod tests {
     use crate::invocation::test_record;
 
     /// Name, mangled name, flags, optimization time, kind and time of the body.
+    /// One that is not optimized has no mangled name; all have an identity
+    /// made of it here.
     type Fn = (&'static str, &'static str, u8, u64, Option<(u8, u64)>);
+
+    fn id(mangled: &str) -> u64 {
+        mangled
+            .bytes()
+            .fold(7, |h, b| h.wrapping_mul(31).wrapping_add(u64::from(b)))
+    }
+
+    fn key(mangled: &str) -> String {
+        format!("#{:016x}", id(mangled))
+    }
 
     fn functions(units: &[&[Fn]]) -> Functions {
         let records: Vec<Invocation> = units
             .iter()
             .map(|fns| {
+                let optimized = |f: &&Fn| f.3 > 0 && !f.1.is_empty();
                 let list: Vec<_> = fns
                     .iter()
-                    .map(|f| serde_json::json!([f.0, f.1, 0, 1, f.3, f.2]))
+                    .map(|f| serde_json::json!([f.0, optimized(&f).then_some(f.1), 0, 1, f.3, f.2]))
+                    .collect();
+                let identities: Vec<_> = fns
+                    .iter()
+                    .map(|f| (!f.1.is_empty()).then(|| id(strip_clone_suffix(f.1))))
                     .collect();
                 let bodies: Vec<_> = fns
                     .iter()
@@ -374,7 +369,7 @@ mod tests {
                     .collect();
                 test_record(serde_json::json!({
                     "process": {"pid": 1, "ppid": 0, "cwd": "/p", "argv": []},
-                    "functions": {"list": list, "files": ["/p/a.h"], "passes": vec![[0; 0]; fns.len()], "bodies": bodies, "requests": vec![-1; fns.len()]},
+                    "functions": {"list": list, "files": ["/p/a.h"], "passes": vec![[0; 0]; fns.len()], "bodies": bodies, "requests": vec![-1; fns.len()], "identities": identities},
                 }))
             })
             .collect();
@@ -387,6 +382,8 @@ mod tests {
     #[test]
     fn groups_of_several_units() {
         const COMDAT: u8 = 1;
+        const PUBLIC: u8 = 2;
+        const EVERYWHERE: u8 = 8;
         let f = functions(&[
             &[
                 ("f<int>", "_Zfi", COMDAT, 100, Some((0, 7))),
@@ -398,8 +395,8 @@ mod tests {
             ],
             &[
                 ("f<int>", "_Zfi.isra.0", COMDAT, 50, Some((0, 8))),
-                // Not optimized here.
-                ("f<char>", "", 0, 0, Some((0, 2))),
+                // Not optimized here: told by its mangled name all the same.
+                ("f<char>", "_Zfc", PUBLIC | EVERYWHERE, 0, Some((0, 2))),
                 // With internal linkage, at the same place.
                 ("g", "_Zg", 0, 20, None),
                 ("h", "_Zh", 0, 0, Some((2, 3))),
@@ -421,7 +418,11 @@ mod tests {
         let bodies: HashMap<&str, (u64, u32)> = std::iter::zip(&f.keys, &f.bodies)
             .filter_map(|(k, b)| b.map(|b| (k.as_str(), (b.ns, b.units))))
             .collect();
-        assert_eq!(bodies, HashMap::from([("_Zfi", (15, 2)), ("_Zfc", (7, 2))]));
+        let h = format!("{}@a.h:1", key("_Zh"));
+        let expected = [(key("_Zfi"), (15, 2)), (key("_Zfc"), (7, 2)), (h, (3, 1))];
+        let expected: HashMap<&str, (u64, u32)> =
+            expected.iter().map(|(k, b)| (k.as_str(), *b)).collect();
+        assert_eq!(bodies, expected);
         // Rows refer to the groups in their order.
         let group = |u: usize, i: usize| &f.group_names[f.rows[u][i].group as usize];
         assert_eq!(group(0, 3), "only<...>");

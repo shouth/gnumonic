@@ -228,7 +228,7 @@ export function functionTree(m: Model, f: FnEntry): FlameNode {
   const rows = [...F.key.keys()].filter((i) => F.key[i] === f.key);
   const body = bodyOf(m, f, bodiesByUnit(m, rows).get(f.key) ?? new Map());
   const its = unitsTogether(node("its body", "part", body.value, undefined, body.children), body.units);
-  its.title = "Parsing its body (or instantiating it), by the units that optimize it";
+  its.title = "Parsing its body (or instantiating it), by unit";
   const front = unitsTogether(node("front end", "phase", body.value, "frontend", [its]), body.units);
   const requested = m.requestsOf(f.key);
   const total = m.requested(f.key);

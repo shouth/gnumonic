@@ -92,7 +92,7 @@ export function FunctionsPage({ m }: { m: Model }) {
       />
       {rest > 0 && (
         <div className="notes">
-          <p className="note">Not in these: {dur(rest)} of the front end in functions that no unit optimizes, or that cannot be told apart.</p>
+          <p className="note">Not in these: {dur(rest)} of the front end in the bodies of functions that cannot be told apart.</p>
         </div>
       )}
     </div>

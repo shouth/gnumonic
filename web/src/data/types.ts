@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The embedded view data (gnumonic.view/17), as built by cli/src/view.rs.
+// The embedded view data (gnumonic.view/18), as built by cli/src/view.rs.
 // Columns are parallel arrays; strings are indices into `strings` (-1: none).
 
 export type Sid = number;
@@ -13,6 +13,8 @@ export interface View extends Main, FunctionPart {
 /** The functions that some unit optimizes, by number (`key`). */
 export interface FunctionPart {
   functions: Functions;
+  /** Those that no unit optimizes, but whose bodies some unit processes: one row each. */
+  unoptimized: { key: number[]; name: Sid[]; group: Sid[]; file: Sid[]; line: number[] };
   /** The front end's time in their bodies, over all units; functions that cannot be told apart are not here. */
   function_bodies: { key: number[]; ns: number[]; units: number[] };
   /** Those declared inline, also by being defined in a class or constexpr. */
