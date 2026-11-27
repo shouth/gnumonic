@@ -130,6 +130,8 @@ export interface Model {
   view: View;
   nUnits: number;
   str(i: Sid): string;
+  /** A file as it is shown: one from outside as the project includes it (<vector>), else its path. */
+  fileName(file: Sid): string;
   unitName(u: number): string;
   /** A pass of the tree, told apart from those of the same name beside it. */
   passName(node: number): string;
@@ -476,6 +478,10 @@ export function buildModel(
   const headerMap = new Map(headers.map((h) => [h.file, h]));
   return {
     view, nUnits, str, unitName, passName, wall,
+    fileName: (() => {
+      const spelled = new Map(view.spelled.file.map((f, i) => [f, view.spelled.name[i]]));
+      return (file: Sid) => str(spelled.get(file) ?? file);
+    })(),
     phase: (p, u) => (u === null ? U.phases[p].reduce((a, b) => a + b, 0) : U.phases[p][u]),
     units: [...Array(nUnits).keys()],
     unitsOf: (() => {

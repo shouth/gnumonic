@@ -116,9 +116,15 @@ export function TemplatesPage({ m }: { m: Model }) {
         columns={[
           { id: "name", label: "Template", value: (t) => m.str(t.name), render: (t) => <span className="mono" title={m.str(t.name)}><Name parts={functionParts(abbreviate(m.str(t.name)))} /></span> },
           {
-            id: "front", label: "With requests", num: true, bar: true, tone: "front", overlaps: true,
+            id: "front", label: "With what it requests", num: true, bar: true, tone: "front", overlaps: true,
             title: "The front end's time processing its instances and all they request (what they need others for), estimated from samples, summed over units; templates request the same others",
             value: (t) => t.front, render: (t) => estimate(t.front, t.samples),
+          },
+          {
+            id: "own", label: "Itself", num: true,
+            title: "The same for its instances alone, without what they request; rows do not overlap",
+            // Of so many of its samples as its time is of the whole.
+            value: (t) => t.own, render: (t) => estimate(t.own, (t.samples * t.own) / Math.max(t.front, 1)),
           },
           { id: "instances", label: "Instances", num: true, title: "Distinct instances (with which arguments) that units instantiate; – when it is only matched", value: (t) => t.instances, render: (t) => t.instances || "–" },
           { id: "units", label: "Units", num: true, title: "Units that instantiate it; – when it is only matched", value: (t) => t.units, render: (t) => t.units || "–" },
@@ -149,10 +155,10 @@ export function HeadersPage({ m }: { m: Model }) {
         sort="below"
         search={(h) => m.str(h.file)}
         columns={[
-          { id: "name", label: "Header", value: (h) => m.str(h.file), render: (h) => <span className="mono" title={m.str(h.file)}><Name parts={pathParts(m.str(h.file))} /></span> },
+          { id: "name", label: "Header", value: (h) => m.str(h.file), render: (h) => <span className="mono" title={m.str(h.file)}><Name parts={pathParts(m.fileName(h.file))} /></span> },
           { id: "below", label: "With includes", num: true, bar: true, title: "The front end's time for the header and all it includes: reading them, their functions' bodies, what they declare and what their lines request; summed over units. Headers include the same files", value: (h) => h.total, overlaps: true, render: (h) => headerTime(h, "total") },
-          { id: "units", label: "Units", num: true, title: "Units whose includes lead to it", value: (h) => h.byUnit.size },
           { id: "own", label: "Itself", num: true, title: "The same for the header, without what it includes", value: (h) => h.own, render: (h) => headerTime(h, "own") },
+          { id: "units", label: "Units", num: true, title: "Units whose includes lead to it", value: (h) => h.byUnit.size },
         ]}
       />
     </div>

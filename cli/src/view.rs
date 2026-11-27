@@ -29,7 +29,7 @@ use crate::scope;
 use crate::strings::{Sid, Strings};
 use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/18";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/19";
 
 /// The parts of the view.
 pub struct View<'a> {
@@ -158,6 +158,9 @@ struct Main<'a> {
     /// The includes the project's files have.
     project_graph: ProjectGraphColumns,
     headers: HeaderColumns,
+    /// Files from outside of the project as `#include <...>` names them, by
+    /// the name most includes have: shorter than their paths.
+    spelled: SpelledColumns,
     /// Templates, with what they make the front end process.
     templates: RequestColumns,
     timevars: TimevarColumns,
@@ -526,6 +529,7 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         includes: includes(records, summary, &mut strings),
         project_graph: project_graph(records, summary, &mut strings),
         headers: headers(&summary.headers, &header_fronts, &mut strings),
+        spelled: spelled(records, summary, &mut strings),
         templates,
         timevars: timevars(records, &mut strings),
         limits: limits.resolved(),
@@ -876,6 +880,49 @@ fn passes(
     parts.into_iter().for_each(|part| all.merge(part));
     c.pass_functions = all.finish();
     (c, units)
+}
+
+#[derive(Serialize, Default)]
+struct SpelledColumns {
+    file: Vec<Sid>,
+    name: Vec<Sid>,
+}
+
+fn spelled(records: &[Invocation], summary: &Summary, strings: &mut Strings) -> SpelledColumns {
+    let mut names: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
+    for r in records {
+        let Some(inc) = &r.includes else { continue };
+        for (d, &file) in inc.directives.iter().zip(&inc.directive_files) {
+            let Some(f) = usize::try_from(file).ok().and_then(|f| inc.files.get(f)) else {
+                continue;
+            };
+            if d.3 != 1 {
+                continue;
+            }
+            let path = summary.project.display(&r.process.cwd, &f.path);
+            if summary.project.contains(&path) {
+                continue;
+            }
+            *names
+                .entry(path)
+                .or_default()
+                .entry(format!("<{}>", d.2))
+                .or_default() += 1;
+        }
+    }
+    let mut c = SpelledColumns::default();
+    for (path, of) in names {
+        // The most usual, then the shortest.
+        let Some((name, _)) = of
+            .iter()
+            .max_by_key(|(n, k)| (**k, std::cmp::Reverse(n.len())))
+        else {
+            continue;
+        };
+        c.file.push(strings.id(&path));
+        c.name.push(strings.id(name));
+    }
+    c
 }
 
 fn includes(records: &[Invocation], summary: &Summary, strings: &mut Strings) -> IncludeColumns {

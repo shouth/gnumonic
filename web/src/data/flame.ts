@@ -401,8 +401,20 @@ function frontEnd(m: Model, unit: number | null, value: number): FlameNode {
   if (pre.value > 0) front.children.push(pre);
   const byFile = m.frontEndOf(unit);
   if (!byFile) {
-    // By kind, then function or template, then function.
-    front.children.push(...m.bodiesOf(unit).map((b) => bodyNode(m, unit, b)), ...apart(m, unit, [frontEndPhase(m)]));
+    // Not by files (in C, what is read is parsed as it is): the functions'
+    // bodies, as kinds of bodies tell nothing more there.
+    const items = m.bodiesOf(unit).flatMap((b) => bodyNode(m, unit, b).children);
+    const omitted = items.filter((n) => n.kind === "omitted");
+    const functions = items.filter((n) => n.kind !== "omitted");
+    functions.forEach((n) => (n.listOf = "functions"));
+    if (omitted.length > 0) {
+      const count = omitted.reduce((a, n) => a + (Number(/^\d+/.exec(n.label)?.[0]) || 0), 0);
+      const rest = node(plural(count, "other"), "omitted", omitted.reduce((a, n) => a + n.value, 0));
+      rest.title = omitted[0].title;
+      functions.push(rest);
+    }
+    front.children.push(...functions, ...apart(m, unit, [frontEndPhase(m)]));
+    listedOf(front);
   } else {
     // The rest by the files it is for.
     const files = filesOf(m, byFile);
@@ -433,7 +445,8 @@ function filesOf(m: Model, f: UnitFrontEnd): FlameNode[] {
       n = node("no place in the source", "part", value);
       n.title = "Where GCC tells no place: what it does at the end of the unit, say";
     } else if (what === 4) {
-      n = node(m.str(t.name[i]), "header", value, m.headerMap.has(t.name[i]) ? t.name[i] : undefined);
+      n = node(m.fileName(t.name[i]), "header", value, m.headerMap.has(t.name[i]) ? t.name[i] : undefined);
+      n.name = m.str(t.name[i]);
       n.title = "What is done for this file, but reading it: its functions' bodies, what it declares, and what its lines request";
     } else if (what === 13) {
       n = node("its body", "part", value);

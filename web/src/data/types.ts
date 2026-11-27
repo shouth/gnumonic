@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The embedded view data (gnumonic.view/18), as built by cli/src/view.rs.
+// The embedded view data (gnumonic.view/19), as built by cli/src/view.rs.
 // Columns are parallel arrays; strings are indices into `strings` (-1: none).
 
 export type Sid = number;
@@ -123,6 +123,8 @@ export interface Main {
   /** The includes the project's files have: edges, and each unit's edges. */
   project_graph: { from: Sid[]; to: Sid[]; to_project: boolean[]; unit: number[]; edge: number[]; read: boolean[] };
   headers: Headers;
+  /** Files from outside of the project as `#include <...>` names them most: shorter than their paths. */
+  spelled: { file: Sid[]; name: Sid[] };
   templates: Templates;
   timevars: Timevars;
 }

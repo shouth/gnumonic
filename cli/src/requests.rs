@@ -226,8 +226,10 @@ struct InstancesTold {
 #[derive(Debug, Clone)]
 pub struct TemplateFact {
     pub name: String,
-    /// The front end's time with what it requests, and the samples that tell it.
+    /// The front end's time with what it requests, without, and the samples
+    /// that tell it.
     pub ns: u64,
+    pub own_ns: u64,
     pub samples: u64,
     pub units: u32,
     pub instances: u32,
@@ -1293,6 +1295,7 @@ impl Analysis<'_> {
                 TemplateFact {
                     name: self.names[t as usize].clone(),
                     ns: total.front_ns(),
+                    own_ns: total.own_ns,
                     samples: total.samples,
                     units: total.units.count(),
                     instances: of.instantiated,

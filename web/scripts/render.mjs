@@ -43,12 +43,13 @@ async function checkTrees(server, m, wrong) {
     const I = V.includes;
     let read = 0;
     for (let i = 0; i < I.unit.length; i++) if (I.parent[i] < 0 && (unit === null || I.unit[i] === unit)) read += I.preprocess_ns[i];
-    const part = (kind) => sum(front.children.filter((c) => c.kind === kind).map((c) => c.value));
     const pre = front.children.find((c) => c.label === "preprocessing");
     if (pre) total(`${what} preprocessing`, pre, read);
     // Trees by files have their bodies elsewhere; their total is checked above.
     if (m.frontEndOf(unit)) return;
-    if (part("part") - (pre?.value ?? 0) !== bodies) wrong(`${what}: bodies are ${part("part") - (pre?.value ?? 0)} instead of ${bodies}`);
+    // The bodies are what is not preprocessing, garbage collection or left over.
+    const listed = sum(front.children.filter((c) => c !== pre && c.kind !== "gc" && c.kind !== "rest").map((c) => c.value));
+    if (listed !== bodies) wrong(`${what}: bodies are ${listed} instead of ${bodies}`);
   };
   for (const u of units) measured(`unit ${u}`, F.unitTree(m, u), u);
   const all = F.buildTree(m);

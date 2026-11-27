@@ -353,6 +353,8 @@ fn templates_section(out: &mut String, facts: &Facts, top: usize) {
             vec![
                 abbreviate_templates(&t.name, MAX_NAME),
                 estimate(t.ns, t.samples),
+                // Of so many of its samples as its time is of the whole.
+                estimate(t.own_ns, t.samples * t.own_ns / t.ns.max(1)),
                 t.units.to_string(),
                 t.instances.to_string(),
                 short_location(t.file.as_deref().unwrap_or("")).to_owned(),
@@ -361,14 +363,21 @@ fn templates_section(out: &mut String, facts: &Facts, top: usize) {
         .collect();
     table(
         out,
-        &["template", "time", "units", "instances", "defined in"],
-        &[false, true, true, true, false],
+        &[
+            "template",
+            "with requests*",
+            "itself",
+            "units",
+            "instances",
+            "defined in",
+        ],
+        &[false, true, true, true, true, false],
         &rows,
     );
     let _ = writeln!(
         out,
-        "  time: processing its instances and what they request, estimated from samples (\u{2248});\n  \
-         what several templates request is in the time of each"
+        "  itself: processing its instances, estimated from samples (\u{2248})\n  \
+         * and what they request; what several templates request is in the time of each, so rows overlap"
     );
 }
 
@@ -384,16 +393,16 @@ fn headers_section(out: &mut String, facts: &Facts, top: usize) {
         .map(|h| {
             vec![
                 h.path.clone(),
-                h.units.to_string(),
                 time(h.with),
                 time(h.itself),
+                h.units.to_string(),
                 h.bytes.map(bytes_short).unwrap_or_default(),
             ]
         })
         .collect();
     table(
         out,
-        &["header", "units", "with includes", "itself", "size"],
+        &["header", "with includes", "itself", "units", "size"],
         &[false, true, true, true, true],
         &rows,
     );
