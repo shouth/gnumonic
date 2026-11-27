@@ -385,7 +385,18 @@ fn check_capture(cxx: &Path) {
     let function_passes = fs::read_to_string(dir.join("csv/function_passes.csv")).unwrap();
     assert!(function_passes.starts_with("unit,function,pass,self_ns\n"));
     assert!(function_passes.lines().count() > 3);
+    // How templates came to be processed, joined on (unit, item).
+    let requests = fs::read_to_string(dir.join("csv/requests.csv")).unwrap();
+    assert!(requests.starts_with("unit,node,parent,item,cpu_ns,samples,"));
+    let items = fs::read_to_string(dir.join("csv/request_items.csv")).unwrap();
+    assert!(items.starts_with("unit,item,kind,function,name,arguments,"));
+    assert_eq!(
+        requests.lines().count() > 1,
+        items.lines().count() > 1,
+        "{requests}\n{items}"
+    );
     for table in [
+        "class_instances.csv",
         "includes.csv",
         "include_directives.csv",
         "passes.csv",

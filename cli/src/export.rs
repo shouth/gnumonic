@@ -13,6 +13,15 @@
 // GCC's pipeline), `pass` their index in the unit and `parent` the enclosing
 // instance's; function_passes.csv joins functions.csv on (unit, function) and
 // passes.csv on (unit, pass).
+//
+// How templates came to be processed is in requests.csv: trees of requests,
+// `node` their index in the unit and `parent` the one that needed it, each
+// of an item of request_items.csv (on (unit, item)), which is a function of
+// functions.csv where it has one. The CPU time of the front end's samples
+// taken in each is there, not scaled: a unit's estimates are these times
+// scaled to its measured front end. A function's body that some request
+// needed has that request's node in functions.csv. class_instances.csv has
+// every class a unit instantiated.
 
 use std::fs;
 use std::io::{BufWriter, Write};
@@ -21,7 +30,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use crate::checks;
-use crate::invocation::{Body, Invocation, Phase};
+use crate::invocation::{Body, Invocation, Phase, RequestKind, Requests};
 use crate::summary::Session;
 
 pub struct Args {
@@ -35,7 +44,7 @@ pub fn run(args: Args) -> Result<()> {
         .with_context(|| format!("cannot create {}", args.out.display()))?;
     write_tables(&args.out, &records)?;
     println!(
-        "wrote units, functions, function_passes, includes, include_directives, passes, gc_events, plugin_time and timevars tables ({} units) to {}",
+        "wrote units, functions, function_passes, requests, request_items, class_instances, includes, include_directives, passes, gc_events, plugin_time and timevars tables ({} units) to {}",
         records.len(),
         args.out.display()
     );
@@ -45,6 +54,7 @@ pub fn run(args: Args) -> Result<()> {
 pub fn write_tables(out: &Path, records: &[Invocation]) -> Result<()> {
     units(out, records)?;
     functions(out, records)?;
+    requests(out, records)?;
     includes(out, records)?;
     include_directives(out, records)?;
     plugin_time(out, records)?;
@@ -75,6 +85,11 @@ fn units(out: &Path, records: &[Invocation]) -> Result<()> {
         "gc_ns",
         "errors",
         "configure_check",
+        // The front end's samples: how many, the CPU time of those taken while
+        // preprocessing, and of those that were not kept.
+        "samples",
+        "samples_preprocessing_ns",
+        "samples_lost_ns",
     ];
     let phase_columns: Vec<String> = Phase::ALL
         .iter()
@@ -104,6 +119,18 @@ fn units(out: &Path, records: &[Invocation]) -> Result<()> {
             r.status.errors.to_string(),
             checks::is_check(&r.process.cwd).to_string(),
         ];
+        let sampled = |get: &dyn Fn(&Requests) -> u64| {
+            r.requests
+                .as_ref()
+                .map(get)
+                .map(|n| n.to_string())
+                .unwrap_or_default()
+        };
+        row.extend([
+            sampled(&|q| q.samples),
+            sampled(&|q| q.lexing_ns),
+            sampled(&|q| q.lost_ns),
+        ]);
         row.extend(r.phases().into_iter().map(|(_, ns)| ns.to_string()));
         row.push(r.process.argv.join(" "));
         units.row(&row)?;
@@ -126,6 +153,9 @@ fn functions(out: &Path, records: &[Invocation]) -> Result<()> {
         "body_clone",
         "body_inclusive_ns",
         "body_self_ns",
+        "body_end_line",
+        // The request in requests.csv that needed its body, if any.
+        "request",
         "comdat",
         "public",
         "declared_inline",
@@ -155,6 +185,13 @@ fn functions(out: &Path, records: &[Invocation]) -> Result<()> {
                 body(&|b| b.clone.to_string()),
                 body(&|b| b.inclusive_ns.to_string()),
                 body(&|b| b.self_ns.to_string()),
+                body(&|b| b.end_line.to_string()),
+                r.functions
+                    .requests
+                    .get(i)
+                    .filter(|&&n| n >= 0)
+                    .map(|n| n.to_string())
+                    .unwrap_or_default(),
                 f.comdat.to_string(),
                 f.public.to_string(),
                 f.declared_inline.to_string(),
@@ -163,6 +200,105 @@ fn functions(out: &Path, records: &[Invocation]) -> Result<()> {
     }
     functions.finish()?;
     function_passes.finish()
+}
+
+fn requests(out: &Path, records: &[Invocation]) -> Result<()> {
+    let mut requests = Table::create(out, "requests.csv")?;
+    requests.row(&[
+        "unit",
+        "node",
+        "parent",
+        "item",
+        // The CPU time of the samples taken there, how many those are, and the
+        // same of those taken while no function body was being processed.
+        "cpu_ns",
+        "samples",
+        "outside_cpu_ns",
+        "outside_samples",
+    ])?;
+    let mut items = Table::create(out, "request_items.csv")?;
+    items.row(&[
+        "unit",
+        "item",
+        "kind",
+        // Its row in functions.csv, if it has one.
+        "function",
+        "name",
+        "arguments",
+        "file",
+        "line",
+        // Of a class: what it is told by in all units.
+        "identity",
+        // Of a variable: whether the unit instantiated it.
+        "instantiated",
+    ])?;
+    let mut classes = Table::create(out, "class_instances.csv")?;
+    classes.row(&[
+        "unit",
+        "template",
+        "template_file",
+        "template_line",
+        "identity",
+    ])?;
+    for (u, r) in records.iter().enumerate() {
+        let Some(q) = &r.requests else { continue };
+        for (n, &(parent, item, cpu, samples, outside_cpu, outside_samples)) in
+            q.nodes.iter().enumerate()
+        {
+            requests.row(&[
+                u.to_string(),
+                n.to_string(),
+                if parent < 0 {
+                    String::new()
+                } else {
+                    parent.to_string()
+                },
+                item.to_string(),
+                cpu.to_string(),
+                samples.to_string(),
+                outside_cpu.to_string(),
+                outside_samples.to_string(),
+            ])?;
+        }
+        let instantiated: std::collections::HashSet<usize> = q.instances.iter().copied().collect();
+        for (i, item) in q.items.iter().enumerate() {
+            let function = usize::try_from(item.function).ok();
+            let name = match function.and_then(|f| r.functions.list.get(f)) {
+                Some(f) => f.name.clone(),
+                None => item.name.clone(),
+            };
+            let file = usize::try_from(item.file).ok().and_then(|f| q.files.get(f));
+            items.row(&[
+                u.to_string(),
+                i.to_string(),
+                item.kind.name().to_owned(),
+                function.map(|f| f.to_string()).unwrap_or_default(),
+                name,
+                item.arguments.clone(),
+                file.cloned().unwrap_or_default(),
+                item.line.to_string(),
+                if item.identity == 0 {
+                    String::new()
+                } else {
+                    item.identity.to_string()
+                },
+                (item.kind == RequestKind::Variable && instantiated.contains(&i)).to_string(),
+            ])?;
+        }
+        for &(template, identity) in &q.classes {
+            let (name, file, line) = q.class_templates.get(template).cloned().unwrap_or_default();
+            classes.row(&[
+                u.to_string(),
+                name,
+                file,
+                line.to_string(),
+                identity.to_string(),
+            ])?;
+        }
+    }
+    requests.finish()?;
+    items.finish()?;
+    classes.finish()
 }
 
 fn includes(out: &Path, records: &[Invocation]) -> Result<()> {

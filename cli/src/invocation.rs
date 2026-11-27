@@ -395,6 +395,17 @@ pub enum RequestKind {
 }
 
 impl RequestKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            RequestKind::Function => "function",
+            RequestKind::Class => "class",
+            RequestKind::Template => "template",
+            RequestKind::Variable => "variable",
+            RequestKind::Place => "place",
+            RequestKind::File => "file",
+        }
+    }
+
     fn from_code(code: u8) -> Self {
         match code {
             0 => RequestKind::Function,

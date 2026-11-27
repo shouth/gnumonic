@@ -26,8 +26,10 @@ templates and included headers, as the HTML report lists them. `--brief` shows a
 compiler and the system is counted but not included (`--configure-checks`
 includes it).
 `gnumonic export --out DIR` writes the data as CSV tables (units, functions,
-the time of each pass on each function, includes and every #include directive,
-passes, garbage collections, gnumonic's own time, timevars) for DuckDB, pandas or SQLite,
+the time of each pass on each function, how templates came to be processed with
+the front end's samples in each, the classes units instantiated, includes and every
+#include directive, passes, garbage collections, gnumonic's own time, timevars) for
+DuckDB, pandas or SQLite,
 with `configure_check` for such units.
 
 `gnumonic report --html` writes a single self-contained HTML file
