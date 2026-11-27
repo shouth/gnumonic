@@ -40,6 +40,45 @@ pub struct View<'a> {
     templates: Vec<TemplateDetails>,
     /// What functions request, in parts by their numbers.
     function_requests: Vec<requests::FunctionRequestChunk>,
+    /// What a text report lists of the same.
+    pub facts: Facts,
+}
+
+/// The lists of a report, as a text report has them: the same as the HTML
+/// report's, the largest first.
+#[derive(Default)]
+pub struct Facts {
+    pub functions: Vec<FunctionFact>,
+    pub templates: Vec<requests::TemplateFact>,
+    pub headers: Vec<HeaderFact>,
+}
+
+/// A function that some unit optimizes.
+pub struct FunctionFact {
+    pub name: String,
+    /// The front end's time in its body and optimization: measured.
+    pub itself_ns: u64,
+    /// The instances it requests first; estimated so much of so many samples.
+    pub requested: crate::headers::Time,
+    pub units: u32,
+    pub file: Option<String>,
+}
+
+impl FunctionFact {
+    pub fn with_ns(&self) -> u64 {
+        self.itself_ns + self.requested.ns
+    }
+}
+
+/// A header the project includes.
+pub struct HeaderFact {
+    pub path: String,
+    pub units: usize,
+    /// The front end's time for it and what it includes, and for it alone:
+    /// reading and the rest, estimated so much of so many samples.
+    pub with: crate::headers::Time,
+    pub itself: crate::headers::Time,
+    pub bytes: Option<u64>,
 }
 
 /// About the characters of a part of the strings.
@@ -138,6 +177,8 @@ struct FunctionPart {
     /// The front end of all units, and of each header with a page, as that
     /// of a unit is.
     front_ends: requests::FrontEnds,
+    /// Of each function: what it requests first, in all.
+    requested: requests::RequestedTotals,
 }
 
 /// What only the pages of a unit and of its functions show.
@@ -434,14 +475,20 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
     };
     let optimized = optimized_functions(records, functions, &mut strings);
     let keys: std::collections::HashSet<Sid> = optimized.key.iter().copied().collect();
-    let function_requests =
+    let (function_requests, requested) =
         requests.function_requests(function_requests, &keys, limits, &mut sources);
+    let facts = Facts {
+        functions: function_facts(&optimized, functions, &requested, &strings.table),
+        templates: main.templates.facts(&strings.table),
+        headers: header_facts(&summary.headers, &header_fronts),
+    };
     let functions = FunctionPart {
         functions: optimized,
         function_bodies: function_bodies(functions),
         inline_functions: inline_functions(records, functions),
         origins: requests.origins(&mut strings),
         front_ends: all_front_ends,
+        requested,
     };
     main.string_parts = string_parts(&strings.table).len();
     View {
@@ -450,6 +497,7 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         strings: strings.table,
         templates: template_details,
         function_requests,
+        facts,
         units: std::iter::zip(std::iter::zip(unit_passes, unit_bodies), front_ends)
             .map(
                 |(((function_passes, pass_functions), body_tree), front_end)| UnitDetails {
@@ -810,4 +858,105 @@ fn timevars(records: &[Invocation], strings: &mut Strings) -> TimevarColumns {
         }
     }
     c
+}
+
+/// The functions of `optimized` by their numbers, with what they request.
+fn function_facts(
+    optimized: &FunctionColumns,
+    functions: &Functions,
+    requested: &requests::RequestedTotals,
+    strings: &[String],
+) -> Vec<FunctionFact> {
+    struct Of {
+        name: Sid,
+        file: Sid,
+        passes_ns: u64,
+        body_ns: u64,
+        units: BTreeSet<u32>,
+    }
+    let mut by_key: HashMap<Sid, Of> = HashMap::new();
+    for i in 0..optimized.key.len() {
+        let of = by_key.entry(optimized.key[i]).or_insert_with(|| Of {
+            name: optimized.name[i],
+            file: optimized.file[i],
+            passes_ns: 0,
+            body_ns: 0,
+            units: BTreeSet::new(),
+        });
+        of.passes_ns += optimized.passes_ns[i];
+        of.body_ns += optimized.body_ns[i];
+        of.units.insert(optimized.unit[i]);
+    }
+    let requested: HashMap<Sid, crate::headers::Time> = (0..requested.key.len())
+        .map(|i| {
+            let time = crate::headers::Time {
+                ns: requested.ns[i],
+                estimated_ns: requested.estimated_ns[i],
+                samples: requested.samples[i],
+            };
+            (requested.key[i], time)
+        })
+        .collect();
+    let name = |s: Sid| usize::try_from(s).ok().map(|s| strings[s].clone());
+    let mut facts: Vec<FunctionFact> = by_key
+        .into_iter()
+        .map(|(key, of)| {
+            // As the HTML report has it: all units' bodies, where known.
+            let bodies = usize::try_from(key)
+                .ok()
+                .and_then(|k| functions.bodies.get(k))
+                .and_then(|b| b.as_ref());
+            let body_ns = of.body_ns.max(bodies.map_or(0, |b| b.ns));
+            let units = (of.units.len() as u32).max(bodies.map_or(0, |b| b.units));
+            FunctionFact {
+                name: name(of.name).unwrap_or_default(),
+                itself_ns: of.passes_ns + body_ns,
+                requested: requested.get(&key).copied().unwrap_or_default(),
+                units,
+                file: name(of.file),
+            }
+        })
+        .collect();
+    facts.sort_by(|a, b| {
+        b.with_ns()
+            .cmp(&a.with_ns())
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    facts
+}
+
+/// The headers the project includes, by the front end's time for them and
+/// what they include.
+fn header_facts(
+    headers: &[HeaderTotal],
+    fronts: &[Vec<crate::headers::HeaderFront>],
+) -> Vec<HeaderFact> {
+    let mut facts: Vec<HeaderFact> = headers
+        .iter()
+        .zip(fronts)
+        .filter(|(h, _)| h.included_by_project && !h.is_source)
+        .map(|(h, fronts)| {
+            let mut with = crate::headers::Time {
+                ns: h.below_ns,
+                ..Default::default()
+            };
+            let mut itself = crate::headers::Time {
+                ns: h.own_ns,
+                ..Default::default()
+            };
+            for f in fronts {
+                with.add(f.below);
+                itself.add(f.own);
+            }
+            HeaderFact {
+                path: h.path.clone(),
+                units: h.units_including,
+                with,
+                itself,
+                bytes: h.bytes,
+            }
+        })
+        .collect();
+    facts.sort_by(|a, b| b.with.ns.cmp(&a.with.ns).then_with(|| a.path.cmp(&b.path)));
+    facts
 }

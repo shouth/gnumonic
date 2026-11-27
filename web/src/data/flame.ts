@@ -231,8 +231,9 @@ export function functionTree(m: Model, f: FnEntry): FlameNode {
   its.title = "Parsing its body (or instantiating it), by the units that optimize it";
   const front = unitsTogether(node("front end", "phase", body.value, "frontend", [its]), body.units);
   const requested = m.requestsOf(f.key);
-  if (requested && "small" in requested) {
-    const { ns, estimated, samples } = requested.small;
+  const total = m.requested(f.key);
+  if (!requested && total) {
+    const { ns, estimated, samples } = total;
     const n = node("what it requests", "omitted", ns);
     if (estimated * 2 > ns) n.samples = samples;
     n.title = "Instances it requests, less than 10 ms in all: what they are is not kept, as samples tell little of so little";
@@ -244,7 +245,6 @@ export function functionTree(m: Model, f: FnEntry): FlameNode {
     const t = requests.tree;
     const nodes: FlameNode[] = [];
     let listed = 0;
-    let measuredBody = 0;
     t.parent.forEach((parent, i) => {
       const what = t.what[i];
       const n = what === 2 ? node(plural(t.name[i], "other"), "omitted", t.ns[i]) : node(i === 0 ? "" : strings[t.name[i]], "request", t.ns[i], t.key[i] >= 0 ? t.key[i] : undefined);
@@ -260,21 +260,17 @@ export function functionTree(m: Model, f: FnEntry): FlameNode {
       if (parent === 0 && what === 0 && i > 0 && t.line[i] === 0) {
         n.title = "Requested by it, as an instance: which line of the template does is not known";
       }
-      if (what === 2) n.title = "Each less than 1% of what it requests, or more than this report keeps; " + limitNote(m.view, "unit-front-end", "under each, the largest first");
+      if (what === 2) n.title = "Each less than 1% of what it requests, or more than this report keeps; " + limitNote(m.view, "front-end", "under each, the largest first");
       nodes.push(n);
       if (i === 0) return;
-      if (what === 13) {
-        measuredBody += t.ns[i];
-        return;
-      }
+      if (what === 13) return;
       nodes[parent].children.push(n);
       if (parent === 0) listed += t.ns[i];
     });
     for (const n of nodes.slice(1)) withRest(n, "itself", "Without what it requests");
     front.children.push(...nodes[0].children);
     // What else is done for it: of an instance, what is not its body.
-    const other = t.ns[0] - listed - (measuredBody > 0 ? measuredBody : body.value);
-    front.value = body.value + listed + Math.max(other, 0);
+    front.value = body.value + Math.max(total?.ns ?? 0, listed);
     withRest(front, "itself, but its body", "What is done for it but its body and what it requests: of an instance, instantiating its declaration, say");
   }
   listedOf(front);
@@ -447,7 +443,7 @@ function filesOf(m: Model, f: UnitFrontEnd): FlameNode[] {
       n.title = "Parsing what the file declares and defines, outside of function bodies";
     } else if (what === 2) {
       n = node(plural(t.name[i], "other"), "omitted", value);
-      n.title = "Each less than 1% of the front end and not among the largest few of a large part, or more than this report keeps; " + limitNote(m.view, "unit-front-end", "under each, the largest first");
+      n.title = "Each less than 1% of the front end and not among the largest few of a large part, or more than this report keeps; " + limitNote(m.view, "front-end", "under each, the largest first");
     } else if (what === 12) {
       n = node("files from outside", "list", value);
       n.title = "Files from outside of the project, like the standard library's: what is done for them but reading them. Listed by time; those that are small or many are counted together";

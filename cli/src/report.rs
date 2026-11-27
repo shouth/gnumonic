@@ -14,11 +14,13 @@
 
 use std::fmt::Write;
 
+use crate::headers::Time;
 use crate::invocation::Phase;
 use crate::summary::{SessionExit, Summary, UnitStats};
+use crate::view::Facts;
 
 /// The overview.
-pub fn render_overview(summary: &Summary) -> String {
+pub fn render_overview(summary: &Summary, facts: &Facts) -> String {
     let mut out = String::new();
     build_section(&mut out, summary);
     if summary.build.compiler_runs == 0 {
@@ -26,13 +28,13 @@ pub fn render_overview(summary: &Summary) -> String {
         return out;
     }
     units_section(&mut out, summary, 5);
-    groups_section(&mut out, summary, 3);
+    functions_section(&mut out, facts, 3);
     notes(&mut out, summary);
     out
 }
 
 /// Every section, `top` rows each.
-pub fn render_details(summary: &Summary, top: usize) -> String {
+pub fn render_details(summary: &Summary, facts: &Facts, top: usize) -> String {
     let mut out = String::new();
     let top = top.max(1);
     build_section(&mut out, summary);
@@ -44,8 +46,9 @@ pub fn render_details(summary: &Summary, top: usize) -> String {
     phases_section(&mut out, summary);
     timevars_section(&mut out, summary, top);
     passes_section(&mut out, summary, top);
-    groups_section(&mut out, summary, top);
-    headers_section(&mut out, summary, top);
+    functions_section(&mut out, facts, top);
+    templates_section(&mut out, facts, top);
+    headers_section(&mut out, facts, top);
     notes(&mut out, summary);
     out
 }
@@ -297,88 +300,144 @@ fn passes_section(out: &mut String, summary: &Summary, top: usize) {
     );
 }
 
-fn groups_section(out: &mut String, summary: &Summary, top: usize) {
-    let _ = writeln!(
-        out,
-        "\nFunctions and templates (front end and optimization, all units)"
-    );
-    let rows: Vec<Vec<String>> = summary
+fn functions_section(out: &mut String, facts: &Facts, top: usize) {
+    let _ = writeln!(out, "\nFunctions (front end and optimization, all units)");
+    let rows: Vec<Vec<String>> = facts
         .functions
-        .groups
         .iter()
         .take(top)
-        .map(|g| {
+        .map(|f| {
+            let with = Time {
+                ns: f.with_ns(),
+                ..f.requested
+            };
             vec![
-                abbreviate_templates(&g.name, MAX_NAME),
-                duration(g.time_ns()),
-                duration(g.front_end_ns),
-                if g.in_several_ns == 0 {
-                    "-".to_owned()
-                } else {
-                    duration(g.in_several_ns)
-                },
-                g.units.to_string(),
-                if g.instances == 0 {
-                    "-".to_owned()
-                } else {
-                    g.instances.to_string()
-                },
-                short_location(g.file.as_deref().unwrap_or("")).to_owned(),
+                abbreviate_templates(&f.name, MAX_NAME),
+                time(with),
+                duration(f.itself_ns),
+                f.units.to_string(),
+                short_location(f.file.as_deref().unwrap_or("")).to_owned(),
             ]
         })
         .collect();
     table(
         out,
         &[
-            "function or template",
-            "time",
-            "front end",
-            "several units*",
+            "function",
+            "with requests*",
+            "itself",
             "units",
-            "instances",
             "defined in",
         ],
-        &[false, true, true, true, true, true, false],
+        &[false, true, true, true, false],
         &rows,
     );
     let _ = writeln!(
         out,
-        "  instances: distinct functions (template instances) that some unit optimizes\n  \
-         * the time of those of them that several units process"
+        "  itself: the front end's time in its body, and optimization; measured\n  \
+         * and the instances it requests first, estimated from samples (\u{2248}); an instance is in\n  \
+         the time of each function that requests it first in some unit, so rows overlap"
     );
 }
 
-fn headers_section(out: &mut String, summary: &Summary, top: usize) {
+fn templates_section(out: &mut String, facts: &Facts, top: usize) {
     let _ = writeln!(
         out,
-        "\nHeaders included by the project (preprocessing time, all units)"
+        "\nTemplates (front end with what they request, all units)"
     );
-    let rows: Vec<Vec<String>> = summary
+    let rows: Vec<Vec<String>> = facts
+        .templates
+        .iter()
+        .take(top)
+        .map(|t| {
+            vec![
+                abbreviate_templates(&t.name, MAX_NAME),
+                estimate(t.ns, t.samples),
+                t.units.to_string(),
+                t.instances.to_string(),
+                short_location(t.file.as_deref().unwrap_or("")).to_owned(),
+            ]
+        })
+        .collect();
+    table(
+        out,
+        &["template", "time", "units", "instances", "defined in"],
+        &[false, true, true, true, false],
+        &rows,
+    );
+    let _ = writeln!(
+        out,
+        "  time: processing its instances and what they request, estimated from samples (\u{2248});\n  \
+         what several templates request is in the time of each"
+    );
+}
+
+fn headers_section(out: &mut String, facts: &Facts, top: usize) {
+    let _ = writeln!(
+        out,
+        "\nHeaders included by the project (front end, all units)"
+    );
+    let rows: Vec<Vec<String>> = facts
         .headers
         .iter()
-        .filter(|h| h.included_by_project && !h.is_source)
         .take(top)
         .map(|h| {
             vec![
                 h.path.clone(),
-                h.units_including.to_string(),
-                duration(h.below_ns),
-                duration(h.own_ns),
+                h.units.to_string(),
+                time(h.with),
+                time(h.itself),
                 h.bytes.map(bytes_short).unwrap_or_default(),
             ]
         })
         .collect();
     table(
         out,
-        &["header", "units", "below it", "itself", "size"],
+        &["header", "units", "with includes", "itself", "size"],
         &[false, true, true, true, true],
         &rows,
     );
     let _ = writeln!(
         out,
-        "  below it: preprocessing the header and all it includes, also what was already read; headers\n  \
+        "  the front end's time for the header (and all it includes): reading it, what it declares, its\n  \
+         functions' bodies and what their lines request, partly estimated from samples (\u{2248}); headers\n  \
          include the same files, so rows overlap, and it is not what leaving one out would save"
     );
+}
+
+/// A time, as an estimate when most of it is estimated.
+fn time(t: Time) -> String {
+    if t.estimated_ns * 2 > t.ns {
+        estimate(t.ns, t.samples)
+    } else {
+        duration(t.ns)
+    }
+}
+
+/// An estimated time: with no more digits than its samples tell.
+pub fn estimate(ns: u64, samples: u64) -> String {
+    let digits = match samples {
+        2500.. => 3,
+        100.. => 2,
+        _ => 1,
+    };
+    let round = |x: f64| {
+        if x <= 0.0 {
+            return 0.0;
+        }
+        let scale = 10f64.powi(digits - 1 - x.log10().floor() as i32);
+        (x * scale).round() / scale
+    };
+    let ms = round(ns as f64 / 1e6);
+    if ms < 1.0 {
+        return "\u{2248} < 1 ms".to_owned();
+    }
+    if ms < 1000.0 {
+        return format!("\u{2248} {ms} ms");
+    }
+    let s = round(ns as f64 / 1e9);
+    let decimals = (digits - 1 - s.log10().floor() as i32).max(0) as usize;
+    format!("\u{2248} {s:.decimals$} s")
 }
 
 fn notes(out: &mut String, summary: &Summary) {
@@ -609,6 +668,14 @@ mod tests {
         assert_eq!(duration(12_400_000), "12 ms");
         assert_eq!(duration(3_070_000_000), "3.07 s");
         assert_eq!(duration(125_000_000_000), "2m 05s");
+    }
+
+    #[test]
+    fn estimates() {
+        assert_eq!(estimate(1_234_567_890, 5000), "\u{2248} 1.23 s");
+        assert_eq!(estimate(1_234_567_890, 50), "\u{2248} 1 s");
+        assert_eq!(estimate(45_600_000, 200), "\u{2248} 46 ms");
+        assert_eq!(estimate(300_000, 10), "\u{2248} < 1 ms");
     }
 
     #[test]

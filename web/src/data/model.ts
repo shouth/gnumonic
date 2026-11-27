@@ -161,7 +161,9 @@ export interface Model {
   /** Whether the details of these units were read; what says so below needs them. */
   hasDetails(units: number[], template?: TemplateEntry, fn?: number): boolean;
   readDetails(units: number[], template?: TemplateEntry, fn?: number): Promise<void>;
-  /** What a function requests, once read; null when it requests nothing. */
+  /** What a function requests first, in all: the time, the part estimated, from so many samples. */
+  requested(key: number): { ns: number; estimated: number; samples: number } | undefined;
+  /** What a function requests, once read; null when it requests nothing, or little. */
   requestsOf(key: number): FunctionRequested | null;
   /** What was read of a template. */
   templateDetails(t: TemplateEntry): TemplateDetails;
@@ -313,6 +315,9 @@ function unitDetails(load: (unit: number) => Promise<UnitDetails>) {
 /** The front end's time in a function's body and that of its optimization. */
 export const timeOfFn = (f: FnEntry) => f.total + Math.max(f.bodies?.ns ?? 0, f.body);
 
+/** A function's time with what it requests first; those of different functions overlap. */
+export const timeWithRequests = (m: Model, f: FnEntry) => timeOfFn(f) + (m.requested(f.key)?.ns ?? 0);
+
 /** The front end's and optimization time of a function or template. */
 export const timeOf = (g: GroupEntry) => g.total + g.frontEnd;
 
@@ -354,10 +359,7 @@ function functionRequests(load: (chunk: number) => Promise<FunctionRequestChunk>
       const c = chunk(key);
       await at(reading, c, async () => {
         const part = await load(c);
-        const S = part.small;
-        const all = part.key.map((k, i): [number, FunctionRequested] => [k, { all: part.requests[i], strings: part.strings }]);
-        const small = S.key.map((k, i): [number, FunctionRequested] => [k, { small: { ns: S.ns[i], estimated: S.estimated_ns[i], samples: S.samples[i] } }]);
-        read.set(c, new Map([...all, ...small]));
+        read.set(c, new Map(part.key.map((k, i) => [k, { all: part.requests[i], strings: part.strings }])));
       });
     },
     of: (key: number) => {
@@ -537,6 +539,14 @@ export function buildModel(
     hasDetails: (units, template, fn) => details.has(units) && ofTemplates.has(template) && ofFunctions.has(fn),
     readDetails: async (units, template, fn) => void (await Promise.all([details.read(units), ofTemplates.read(template), ofFunctions.read(fn)])),
     requestsOf: (key) => ofFunctions.of(key),
+    requested: (() => {
+      const R = view.requested;
+      const index = new Map(R.key.map((k, i) => [k, i]));
+      return (key: number) => {
+        const i = index.get(key);
+        return i === undefined ? undefined : { ns: R.ns[i], estimated: R.estimated_ns[i], samples: R.samples[i] };
+      };
+    })(),
     templateDetails: ofTemplates.of,
     passesOf: (unit, key) => details.of(unit).passes().get(key),
   };

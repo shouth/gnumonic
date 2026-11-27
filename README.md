@@ -21,9 +21,8 @@ sessions, and the plugins and the preload library in `cache`. Set
 
 `gnumonic report` shows the build as a whole, the slowest translation units (with
 their share of the build's wall time, accounting for parallel compiles), compile
-time by phase, GCC's timevars where available, optimization passes, functions
-and templates (with what those that several units process take) and included
-headers. `--brief` shows an overview. What CMake compiles to find out about the
+time by phase, GCC's timevars where available, optimization passes, functions,
+templates and included headers, as the HTML report lists them. `--brief` shows an overview. What CMake compiles to find out about the
 compiler and the system is counted but not included (`--configure-checks`
 includes it).
 `gnumonic export --out DIR` writes the data as CSV tables (units, functions,
@@ -35,11 +34,12 @@ with `configure_check` for such units.
 (`report.html` in the session directory) to explore the same data:
 when each compiler ran, what compile time went to, how the project's headers
 get into its units, and lists of units, functions, templates, headers and passes with
-a page for each. The time of functions is that of the front end and
-of optimization, of those that some unit optimizes. Bars that are hatched are
-times that overlap, and do not add up. Functions are
-single ones, of templates their instances with arguments, with their measured time and
-where in the source they came to be processed. Templates are listed with what they
+a page for each. Functions are those that some unit optimizes: single ones, of
+templates their instances with arguments. Their time is that of the front end in
+their bodies and of optimization (measured), and with what they request first
+(the instances their lines or they need, estimated); where they came to be
+processed is told too. Bars that are hatched are times that overlap, and do not
+add up. Templates are listed with what they
 request: what their instances need others for, as GCC tells it in errors ("required
 from here"), down from each instance and up to the places in the source it starts at.
 Their times are estimates (≈), of samples of the front end taken every millisecond of

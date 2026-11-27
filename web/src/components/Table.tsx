@@ -25,7 +25,7 @@ export interface Column<T> {
   /** What the bar measures, which its color tells (as in the trees). */
   tone?: Tone;
   /** The parts of the bar, from the left, when it is of several things that add up. */
-  parts?: (r: T) => { value: number; tone: Tone }[];
+  parts?: (r: T) => { value: number; tone: Tone; hatched?: boolean }[];
   /** The values overlap between rows, so that they do not add up: the bars are hatched. */
   overlaps?: boolean;
 }
@@ -127,7 +127,7 @@ export function Table<T>(p: Props<T>) {
               <span key={c.id} className="td num with-bar">
                 <span className="td-bar">
                   {(c.parts?.(r) ?? [{ value: Number(c.value(r)) || 0, tone: c.tone ?? "unit" }]).map((q, i) => (
-                    <span key={i} className={"tone-" + q.tone + (c.overlaps ? " hatched" : "")} style={{ width: `${(100 * q.value) / (maxOf.get(c.id) ?? 1)}%` }} />
+                    <span key={i} className={"tone-" + q.tone + (c.overlaps || ("hatched" in q && q.hatched) ? " hatched" : "")} style={{ width: `${(100 * q.value) / (maxOf.get(c.id) ?? 1)}%` }} />
                   ))}
                 </span>
                 <span>{c.render ? c.render(r) : c.value(r)}</span>

@@ -3,7 +3,7 @@
 // Every item of a kind, in one table.
 
 import { useMemo } from "react";
-import { timeOfFn, type FnEntry, type HeaderEntry, type Model, type TemplateEntry } from "../data/model";
+import { timeOfFn, timeWithRequests, type FnEntry, type HeaderEntry, type Model, type TemplateEntry } from "../data/model";
 import { abbreviate, bytes, dur, estimate, functionParts, headerTime, pathParts, pct, plural } from "../format";
 import { href } from "../route";
 import { Table } from "../components/Table";
@@ -60,15 +60,31 @@ export function FunctionsPage({ m }: { m: Model }) {
         rowKey={(f) => f.key}
         href={(f) => href.fn(f.key)}
         noun="functions"
-        sort="time"
+        sort="with"
         search={(f) => m.str(f.name)}
         columns={[
           { id: "name", label: "Function", value: (f) => m.str(f.name), render: (f) => <span className="mono" title={m.str(f.name)}><Name parts={functionParts(m.str(f.name))} /></span> },
           {
-            id: "time", label: "Time", num: true, bar: true,
-            title: "The front end's time in its body (blue) and optimization (orange), summed over units",
+            id: "with", label: "With what it requests", num: true, bar: true,
+            title:
+              "Its own time (the front end's in its body, blue; optimization, orange) and that of the instances it requests first (hatched, estimated from samples), summed over units. " +
+              "An instance is in the time of each function that requests it first in some unit, as well as in its own: rows overlap, and it is not what leaving one out would save",
+            value: (f) => timeWithRequests(m, f),
+            parts: (f) => [
+              { value: timeOfFn(f) - f.total, tone: "front" },
+              { value: m.requested(f.key)?.ns ?? 0, tone: "front", hatched: true },
+              { value: f.total, tone: "back" },
+            ],
+            render: (f) => {
+              const r = m.requested(f.key);
+              const all = timeWithRequests(m, f);
+              return r && r.estimated * 2 > all ? estimate(all, r.samples) : dur(all);
+            },
+          },
+          {
+            id: "itself", label: "Itself", num: true,
+            title: "The front end's time in its body and optimization, summed over units; measured, and rows do not overlap",
             value: timeOfFn,
-            parts: (f) => [{ value: timeOfFn(f) - f.total, tone: "front" }, { value: f.total, tone: "back" }],
             render: (f) => dur(timeOfFn(f)),
           },
           { id: "units", label: "Units", num: true, title: "Units that process it", value: unitsOfFn },

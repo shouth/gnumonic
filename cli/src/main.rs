@@ -3,7 +3,7 @@
 use gnumonic::run::{RunArgs, TimevarsMode};
 use gnumonic::scope::Scope;
 use gnumonic::summary::Session;
-use gnumonic::{doctor, export, html, limits, report, run, setup, sources, summary};
+use gnumonic::{doctor, export, html, limits, report, run, setup, sources, summary, view};
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -253,11 +253,13 @@ fn report_command(
         println!("{}", path.display());
         return Ok(());
     }
+    // The lists are those of the HTML report.
+    let view = view::build(&session, &summary, &limits);
     let text = match brief {
-        true => report::render_overview(&summary),
+        true => report::render_overview(&summary, &view.facts),
         false => format!(
             "{}\nSession: {}\n",
-            report::render_details(&summary, top),
+            report::render_details(&summary, &view.facts, top),
             dir.display()
         ),
     };

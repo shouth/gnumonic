@@ -21,6 +21,8 @@ export interface FunctionPart {
   origins: { key: number[]; place: Sid[]; units: number[]; places: number[] };
   /** The front end of all units, and of each header with a page (by file, a Sid), as that of a unit is. */
   front_ends: { all: UnitFrontEnd; files: Sid[]; trees: UnitFrontEnd[] };
+  /** Of each function that requests any: what it requests first, in all; the part estimated from so many samples. */
+  requested: { key: number[]; ns: number[]; estimated_ns: number[]; samples: number[] };
 }
 
 /**
@@ -38,12 +40,13 @@ export interface FunctionRequestChunk {
   key: number[];
   requests: FunctionRequests[];
   strings: string[];
-  /** Those that request less than 10 ms in all: only how much, estimated so much from so many samples. */
-  small: { key: number[]; ns: number[]; estimated_ns: number[]; samples: number[] };
 }
 
-/** What a function requests: all of it, or only how much when that is small. */
-export type FunctionRequested = { all: FunctionRequests; strings: string[] } | { small: { ns: number; estimated: number; samples: number } };
+/** What a function requests, with the strings its names are of; only of those that request at least 10 ms in all. */
+export interface FunctionRequested {
+  all: FunctionRequests;
+  strings: string[];
+}
 
 /** What only the pages of a unit and of its functions show, read when they do. */
 export interface UnitDetails {

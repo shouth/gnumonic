@@ -59,10 +59,9 @@ async function checkTrees(server, m, wrong) {
   for (const f of m.fns.slice(0, 300)) {
     await m.readDetails([], undefined, f.key);
     const t = F.functionTree(m, f);
-    // Its optimization, and at least its body in the front end.
-    const front = t.children.find((c) => c.ref === "frontend")?.value ?? 0;
-    total(`function ${m.str(f.name)}`, t, f.total + front);
-    if (front < Math.max(f.bodies?.ns ?? 0, f.body)) wrong(`function ${m.str(f.name)}: front end ${front} without all its body`);
+    // As the list has it: its own time and what it requests.
+    const requested = m.requested(f.key)?.ns ?? 0;
+    total(`function ${m.str(f.name)}`, t, f.total + Math.max(f.bodies?.ns ?? 0, f.body) + requested);
     walk(`function ${m.str(f.name)}`, t);
   }
   for (const n of m.passSelf(null).keys()) {

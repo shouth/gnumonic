@@ -58,12 +58,12 @@ pub const LISTS: &[List] = &[
     },
     List {
         name: "body-functions",
-        what: "functions and templates under a kind of function body",
+        what: "functions and templates under a kind of function body, where a unit's front end is not told by files (in C)",
         default: Limit::Count(200),
     },
     List {
         name: "body-instances",
-        what: "functions under a template or a name several have, by their bodies",
+        what: "functions under a template or a name several have, by their bodies, where a unit's front end is not told by files (in C)",
         default: Limit::Count(5),
     },
     List {
@@ -77,8 +77,8 @@ pub const LISTS: &[List] = &[
         default: Limit::Count(20),
     },
     List {
-        name: "unit-front-end",
-        what: "files, lines and requests at every level of what a unit's front end does outside of function bodies; without \"all\" none below 1% of it but the largest five of a part over 5%",
+        name: "front-end",
+        what: "files, functions, lines and instances at every level of the front end of a unit, of all units and of a header, and of what a function requests; without \"all\" none below 1% of it but the largest five of a part over 5%",
         default: Limit::Count(10),
     },
     List {
