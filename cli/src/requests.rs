@@ -214,6 +214,14 @@ pub struct RequestColumns {
     all_samples: u64,
 }
 
+/// What is told of a template by its instances.
+struct InstancesTold {
+    instantiated: u32,
+    kind: Option<usize>,
+    file: Option<u32>,
+    line: i64,
+}
+
 /// A template as a text report lists it.
 #[derive(Debug, Clone)]
 pub struct TemplateFact {
@@ -224,23 +232,6 @@ pub struct TemplateFact {
     pub units: u32,
     pub instances: u32,
     pub file: Option<String>,
-}
-
-impl RequestColumns {
-    /// The templates listed, the slowest first, their names of `strings`.
-    pub fn facts(&self, strings: &[String]) -> Vec<TemplateFact> {
-        let name = |s: Sid| usize::try_from(s).ok().map(|s| strings[s].clone());
-        (0..self.name.len())
-            .map(|i| TemplateFact {
-                name: name(self.name[i]).unwrap_or_default(),
-                ns: self.front.iter().map(|f| f[i]).sum(),
-                samples: self.samples[i],
-                units: self.units[i],
-                instances: self.instances[i],
-                file: name(self.file[i]),
-            })
-            .collect()
-    }
 }
 
 /// Where in the source functions came to be processed, by their number.
@@ -346,6 +337,8 @@ enum Here {
 pub struct Files<'a> {
     pub project: &'a Project,
     pub pages: &'a std::collections::HashSet<&'a str>,
+    /// Whether the trees are made, or only the totals by file and function.
+    pub trees: bool,
 }
 
 /// What a function requests in one unit.
@@ -369,6 +362,55 @@ struct Requests {
 
 /// What functions request, by their number.
 pub struct FunctionsRequests(HashMap<Sid, Requests>);
+
+impl Requests {
+    /// The time of what it requests, the part estimated and of how many
+    /// samples: all of it but its body, which is measured (of an instance,
+    /// what is of no instance it requests and not estimated). None when it
+    /// requests no instance.
+    fn requested(&self) -> Option<(u64, u64, u64)> {
+        let tree = &self.tree;
+        if !tree.children.keys().any(|h| matches!(h, Here::Instance(_))) {
+            return None;
+        }
+        let body = tree.children.get(&Here::Body);
+        let below = tree
+            .children
+            .values()
+            .fold((0, 0), |(a, b), p| (a + p.ns, b + p.estimated_ns));
+        let own = tree.ns.saturating_sub(below.0);
+        let own_estimated = tree.estimated_ns.saturating_sub(below.1);
+        let measured = own.saturating_sub(own_estimated) + body.map_or(0, |b| b.ns);
+        let ns = tree.ns.saturating_sub(measured);
+        let estimated_ns = tree
+            .estimated_ns
+            .saturating_sub(body.map_or(0, |b| b.estimated_ns));
+        let samples = tree.samples.saturating_sub(body.map_or(0, |b| b.samples));
+        (ns > 0).then_some((ns, estimated_ns, samples))
+    }
+}
+
+impl FunctionsRequests {
+    /// Of the functions of `keys`: what each requests, in all.
+    pub fn totals(&self, keys: &std::collections::HashSet<Sid>) -> RequestedTotals {
+        let mut totals = RequestedTotals::default();
+        let mut list: Vec<_> = self
+            .0
+            .iter()
+            .filter(|(key, _)| keys.contains(key))
+            .collect();
+        list.sort_by_key(|(key, _)| **key);
+        for (key, requests) in list {
+            if let Some((ns, estimated_ns, samples)) = requests.requested() {
+                totals.key.push(*key);
+                totals.ns.push(ns);
+                totals.estimated_ns.push(estimated_ns);
+                totals.samples.push(samples);
+            }
+        }
+        totals
+    }
+}
 
 /// What a function requests, as written: its body (BODY), and the instances
 /// it requests (INSTANCE, LEFT_OUT), with the line of the function's that
@@ -1182,24 +1224,14 @@ impl Analysis<'_> {
             c.own_ns.push(total.own_ns);
             c.samples.push(total.samples);
             c.units.push(total.units.count());
-            let instances = || list.iter().map(|&i| &self.instances[i as usize]);
-            let instantiated = || instances().filter(|i| i.units.count() > 0);
-            c.instances.push(instantiated().count() as u32);
+            let of = self.instances_told(list);
+            c.instances.push(of.instantiated);
             c.several_ns.push(several[t as usize]);
-            // Where most units have it.
-            let place = |i: &&Instance| {
-                let file = i.file.map(|f| self.files[f as usize].as_str());
-                (std::cmp::Reverse(i.units.count()), file, i.line)
-            };
-            let instance = instantiated().min_by_key(place);
-            let instance = instance.or_else(|| instances().min_by_key(place));
-            let kinds = || instances().map(|i| i.key.kind);
-            let kind = [0, 1, 3].into_iter().find(|&k| kinds().any(|i| i == k));
+            let kind = of.kind;
             c.kind.push(kind.unwrap_or(MATCHING) as u8);
-            let file = instance.and_then(|i| i.file);
             c.file
-                .push(strings.opt(file.map(|f| self.files[f as usize].as_str())));
-            c.line.push(instance.map_or(0, |i| i.line));
+                .push(strings.opt(of.file.map(|f| self.files[f as usize].as_str())));
+            c.line.push(of.line);
 
             let mut local = Strings::default();
             let down = self.instance_tree(down, &mut local);
@@ -1213,6 +1245,61 @@ impl Analysis<'_> {
             });
         }
         (c, details)
+    }
+
+    /// What is told of a template by its instances: how many there are, what
+    /// they are, and where it is defined (where most units have one).
+    fn instances_told(&self, list: &[u32]) -> InstancesTold {
+        let instances = || list.iter().map(|&i| &self.instances[i as usize]);
+        let instantiated = || instances().filter(|i| i.units.count() > 0);
+        let place = |i: &&Instance| {
+            let file = i.file.map(|f| self.files[f as usize].as_str());
+            (std::cmp::Reverse(i.units.count()), file, i.line)
+        };
+        let instance = instantiated().min_by_key(place);
+        let instance = instance.or_else(|| instances().min_by_key(place));
+        let kinds = || instances().map(|i| i.key.kind);
+        InstancesTold {
+            instantiated: instantiated().count() as u32,
+            kind: [0, 1, 3].into_iter().find(|&k| kinds().any(|i| i == k)),
+            file: instance.and_then(|i| i.file),
+            line: instance.map_or(0, |i| i.line),
+        }
+    }
+
+    /// The templates a report lists, the slowest first: what `columns` has
+    /// of them, without their trees.
+    pub fn template_facts(&self, limits: &Limits) -> Vec<TemplateFact> {
+        let totals = self.totals();
+        let mut order: Vec<u32> = (0..totals.len() as u32)
+            .filter(|&t| totals[t as usize].samples >= MIN_SAMPLES)
+            .collect();
+        order.sort_by_key(|&t| {
+            let total = &totals[t as usize];
+            (std::cmp::Reverse(total.front_ns()), &self.names[t as usize])
+        });
+        order.truncate(limits.get("templates").keep(order.len()));
+        let mut position: Vec<Option<u32>> = vec![None; totals.len()];
+        for (i, &t) in order.iter().enumerate() {
+            position[t as usize] = Some(i as u32);
+        }
+        let of_template = self.instances_of(&position);
+        order
+            .iter()
+            .zip(&of_template)
+            .map(|(&t, list)| {
+                let total = &totals[t as usize];
+                let of = self.instances_told(list);
+                TemplateFact {
+                    name: self.names[t as usize].clone(),
+                    ns: total.front_ns(),
+                    samples: total.samples,
+                    units: total.units.count(),
+                    instances: of.instantiated,
+                    file: of.file.map(|f| self.files[f as usize].clone()),
+                }
+            })
+            .collect()
     }
 
     /// Each unit's front end but for preprocessing, by files, by records: none
@@ -1231,7 +1318,11 @@ impl Analysis<'_> {
         FrontEnds,
         FunctionsRequests,
     ) {
-        let Files { project, pages } = files;
+        let Files {
+            project,
+            pages,
+            trees: make_trees,
+        } = files;
         let limit = limits.get("front-end");
         let numbered: Vec<usize> = (0..self.units.len()).collect();
         let tree_of = |&n: &usize| {
@@ -1295,16 +1386,34 @@ impl Analysis<'_> {
             // it, so that units' whole trees are not kept together.
             let mut of_functions = HashMap::new();
             self.functions_in(&part, &bodies.rows, -1, &mut of_functions);
-            let shallow = part.pruned(MERGED_DEPTH);
-            together_from_outside(&mut part, &files.table, project);
-            let rows = part.rows(limit, limit, false);
+            let of_files: Vec<FileFrontEnd> = part
+                .children
+                .iter()
+                .filter_map(|(here, file)| match here {
+                    Here::File(f) => Some(FileFrontEnd {
+                        path: files.table[*f as usize].clone(),
+                        ns: file.ns,
+                        estimated_ns: file.estimated_ns,
+                        samples: file.samples,
+                    }),
+                    _ => None,
+                })
+                .collect();
+            let trees = match make_trees {
+                false => (Part::default(), Vec::new()),
+                true => {
+                    let shallow = part.pruned(MERGED_DEPTH);
+                    together_from_outside(&mut part, &files.table, project);
+                    (shallow, part.rows(limit, limit, false))
+                }
+            };
             (
                 n,
                 rest,
                 files.table,
-                shallow,
+                trees,
                 bodies.rows,
-                rows,
+                of_files,
                 of_functions,
             )
         };
@@ -1320,21 +1429,25 @@ impl Analysis<'_> {
         // In batches, so that what units' trees need is not all kept at once.
         for batch in numbered.chunks(BATCH) {
             let trees = in_parallel(batch, tree_of);
-            for (n, rest, files, part, within, rows, of_functions) in trees {
+            for (n, rest, files, (part, rows), within, of_files, of_functions) in trees {
                 let unit = &self.units[n];
-                by_file[unit.record] = part
-                    .children
-                    .iter()
-                    .filter_map(|(here, file)| match here {
-                        Here::File(f) => Some(FileFrontEnd {
-                            path: files[*f as usize].clone(),
-                            ns: file.ns,
-                            estimated_ns: file.estimated_ns,
-                            samples: file.samples,
-                        }),
-                        _ => None,
-                    })
-                    .collect();
+                by_file[unit.record] = of_files;
+                all_rest += rest;
+                for (key, of) in of_functions {
+                    let all = by_function.entry(key).or_default();
+                    all.tree.merge(&of.tree, &|here| here, &unit.unit);
+                    for (instance, line) in of.lines {
+                        let units: &mut HashMap<i64, Units> =
+                            all.lines.entry(instance).or_default();
+                        units.entry(line).or_default().add(&unit.unit);
+                    }
+                    if let Some(f) = of.file {
+                        all.file.get_or_insert_with(|| files[f as usize].clone());
+                    }
+                }
+                if !make_trees {
+                    continue;
+                }
                 let of_files: Vec<u32> = files.iter().map(|f| all_files.number(f)).collect();
                 let of_within: Vec<u32> = within
                     .iter()
@@ -1355,19 +1468,6 @@ impl Analysis<'_> {
                     },
                     &unit.unit,
                 );
-                all_rest += rest;
-                for (key, of) in of_functions {
-                    let all = by_function.entry(key).or_default();
-                    all.tree.merge(&of.tree, &|here| here, &unit.unit);
-                    for (instance, line) in of.lines {
-                        let units: &mut HashMap<i64, Units> =
-                            all.lines.entry(instance).or_default();
-                        units.entry(line).or_default().add(&unit.unit);
-                    }
-                    if let Some(f) = of.file {
-                        all.file.get_or_insert_with(|| files[f as usize].clone());
-                    }
-                }
                 let tree = Tree {
                     rest_ns: rest,
                     rows,
@@ -1438,28 +1538,9 @@ impl Analysis<'_> {
                 .collect();
         list.sort_by_key(|(key, _)| *key);
         for (key, requests) in list {
-            // All of it but its body, which is measured: of an instance, what
-            // is of no instance it requests and not estimated.
-            let tree = &requests.tree;
-            let body = tree.children.get(&Here::Body);
-            let below = tree
-                .children
-                .values()
-                .fold((0, 0), |(a, b), p| (a + p.ns, b + p.estimated_ns));
-            let own = tree.ns.saturating_sub(below.0);
-            let own_estimated = tree.estimated_ns.saturating_sub(below.1);
-            let measured = own.saturating_sub(own_estimated) + body.map_or(0, |b| b.ns);
-            let ns = tree.ns.saturating_sub(measured);
-            let estimated_ns = tree
-                .estimated_ns
-                .saturating_sub(body.map_or(0, |b| b.estimated_ns));
-            let samples = tree.samples.saturating_sub(body.map_or(0, |b| b.samples));
-            if !tree.children.keys().any(|h| matches!(h, Here::Instance(_))) {
+            let Some((ns, estimated_ns, samples)) = requests.requested() else {
                 continue;
-            }
-            if ns == 0 {
-                continue;
-            }
+            };
             totals.key.push(key);
             totals.ns.push(ns);
             totals.estimated_ns.push(estimated_ns);
@@ -2350,6 +2431,7 @@ mod tests {
             Files {
                 project: &project,
                 pages: &Default::default(),
+                trees: true,
             },
             &mut sources,
             &mut strings,

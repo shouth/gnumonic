@@ -254,12 +254,12 @@ fn report_command(
         return Ok(());
     }
     // The lists are those of the HTML report.
-    let view = view::build(&session, &summary, &limits);
+    let facts = view::facts(&session, &summary, &limits);
     let text = match brief {
-        true => report::render_overview(&summary, &view.facts),
+        true => report::render_overview(&summary, &facts),
         false => format!(
             "{}\nSession: {}\n",
-            report::render_details(&summary, &view.facts, top),
+            report::render_details(&summary, &facts, top),
             dir.display()
         ),
     };

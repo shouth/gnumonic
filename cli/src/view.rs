@@ -397,6 +397,38 @@ struct TimevarColumns {
     wall_ns: Vec<u64>,
 }
 
+/// What a text report lists: the same as the HTML report, without what only
+/// that shows (trees, pages).
+pub fn facts(session: &Session, summary: &Summary, limits: &Limits) -> Facts {
+    let records = session.records.as_slice();
+    let functions = &summary.functions;
+    let requests = requests::analyze(records, functions, &summary.project);
+    let mut sources = requests::Sources::new(summary.project.root(), None);
+    let mut strings = Strings::default();
+    let (_, by_file, _, function_requests) = requests.unit_front_ends(
+        records,
+        functions,
+        limits,
+        requests::Files {
+            project: &summary.project,
+            pages: &HashSet::new(),
+            trees: false,
+        },
+        &mut sources,
+        &mut strings,
+    );
+    let header_fronts =
+        crate::headers::front_ends(records, &summary.project, &summary.headers, &by_file);
+    let optimized = optimized_functions(records, functions, &mut strings);
+    let keys: HashSet<Sid> = optimized.key.iter().copied().collect();
+    let requested = function_requests.totals(&keys);
+    Facts {
+        functions: function_facts(&optimized, functions, &requested, &strings.table),
+        templates: requests.template_facts(limits),
+        headers: header_facts(&summary.headers, &header_fronts),
+    }
+}
+
 pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> View<'a> {
     let records = session.records.as_slice();
     let mut strings = Strings::default();
@@ -423,6 +455,7 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         requests::Files {
             project: &summary.project,
             pages: &pages,
+            trees: true,
         },
         &mut sources,
         &mut strings,
@@ -479,7 +512,7 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         requests.function_requests(function_requests, &keys, limits, &mut sources);
     let facts = Facts {
         functions: function_facts(&optimized, functions, &requested, &strings.table),
-        templates: main.templates.facts(&strings.table),
+        templates: requests.template_facts(limits),
         headers: header_facts(&summary.headers, &header_fronts),
     };
     let functions = FunctionPart {
