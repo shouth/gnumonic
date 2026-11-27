@@ -224,7 +224,8 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
   const by = useMemo(() => new Map([...(h?.byUnit ?? [])].map(([u, t]) => [u, t.total])), [h]);
   const around = useMemo(() => {
     const map = buildIncludeMap(m);
-    return map && mapAround(map, file);
+    const around = map && mapAround(map, file);
+    return around;
   }, [m, file]);
   if (!h) return <NotFound />;
   return (
@@ -255,7 +256,7 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
       </Section>
       {around ? (
         <Section title="Includes around it">
-          <IncludeMap key={file} m={m} graph={around} focus={file} keep={40} />
+          <IncludeMap key={file} m={m} graph={around} focus={file} />
         </Section>
       ) : (
       <Section title="Included from">

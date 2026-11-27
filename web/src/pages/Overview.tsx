@@ -17,7 +17,9 @@ import { useMemo } from "react";
 export function Overview({ m }: { m: Model }) {
   const b = m.view.build;
   const tree = useMemo(() => buildTree(m), [m]);
-  const graph = useMemo(() => buildIncludeMap(m), [m]);
+  const graph = useMemo(() => {
+    return buildIncludeMap(m);
+  }, [m]);
   const runs = useMemo(() => runsTree(m), [m]);
   const again = useMemo(() => repeatedRuns(m), [m]);
   const write = m.view.units.write_ns.reduce((a, x) => a + x, 0);

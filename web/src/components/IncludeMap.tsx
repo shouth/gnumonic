@@ -1,86 +1,65 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Includes from units' sources on the left, through project headers, to
-// headers from outside on the right. Boxes are filled by their time, and the
-// more it is the stronger; those of headers are hatched: they overlap, as
-// headers include the same files. A file or an include that is selected shows
-// the paths through it. Files that do not fit into a column are counted below
-// it, and how many of them a selection reaches.
+// headers from outside on the right, laid out once, in columns by the longest
+// way from a source, so that every include goes to the right. It is a map: a
+// view moves over it as it is dragged, and zooms with the wheel at the
+// pointer; boxes have the files' names when they are large enough. It is
+// drawn once at a size, lines and all: moving it moves what is drawn.
+// Boxes are filled by their time, the more the stronger; those of headers are
+// hatched: they overlap, as headers include the same files. A file or an
+// include that is selected shows the paths through it.
 
-import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
 import { at, type Model } from "../data/model";
 import { highlightEdge, highlightNode, type Highlight, type IncludeMap as Graph, type MapEdge, type MapNode } from "../data/includeMap";
 import type { Sid } from "../data/types";
 import { dur, pathParts, plural } from "../format";
 import { href } from "../route";
-import { Tooltip, usePointer, useScheme, useWidth } from "./hooks";
+import { Tooltip, usePointer, useWidth } from "./hooks";
 import { Fact, Name, SelectionBar } from "./ui";
 
 const ROW = 22;
 const BOX = 17;
+/** A box's width, and the room from a column to the next. */
+const WIDE = 170;
+const STEP = 220;
+/** About how wide a letter of a name is. */
+const LETTER = 6.2;
+/** The height of the view, at most. */
+const VIEW = 600;
 const HEAD = 22;
 /** The least of its color a fill has, in percent. */
 const FAINT = 35;
+/** How far it zooms, and from how near names are shown. */
+const ZOOM = [0.04, 2] as const;
+const NAMED = 0.7;
 
-/** How near to a line the pointer is at it. */
+/** How near to a line the pointer is at it, on the screen. */
 const NEAR = 5;
 
 /** The curve of an edge: its ends and the points between that bend it. */
 type Curve = [number, number, number, number, number, number, number, number];
 
-/** How a line looks: its color (a custom property), opacity, also around its middle, and width. */
-interface Stroke {
-  color: string;
-  alpha: number;
-  middle?: number;
-  width: number;
+/** Where the view is: a point of the map at (x, y) on the screen is at (x, y) * k + (dx, dy). */
+interface View {
+  dx: number;
+  dy: number;
+  k: number;
 }
 
-/**
- * Draws lines. They are on canvases below the boxes: there can be many
- * thousands, which are slow as elements.
- */
-function drawLines(canvas: HTMLCanvasElement, width: number, height: number, lines: { curve: Curve; dashed: boolean; stroke: Stroke }[]) {
-  const scale = window.devicePixelRatio || 1;
-  canvas.width = Math.round(width * scale);
-  canvas.height = Math.round(height * scale);
-  const g = canvas.getContext("2d");
-  if (!g) return;
-  g.setTransform(scale, 0, 0, scale, 0, HEAD * scale);
-  const style = getComputedStyle(canvas);
-  const colors = new Map<string, string>();
-  const color = (name: string) => colors.get(name) ?? (colors.set(name, style.getPropertyValue(name).trim()), colors.get(name)!);
-  for (const { curve, dashed, stroke } of lines) {
-    g.globalAlpha = stroke.alpha;
-    g.strokeStyle = color(stroke.color);
-    if (stroke.middle !== undefined) {
-      // As #rrggbbaa, like the colors are: there are many to read.
-      const faint = color(stroke.color) + Math.round((255 * stroke.middle) / stroke.alpha).toString(16).padStart(2, "0");
-      const along = g.createLinearGradient(curve[0], curve[1], curve[6], curve[7]);
-      along.addColorStop(0, color(stroke.color));
-      along.addColorStop(0.35, faint);
-      along.addColorStop(0.65, faint);
-      along.addColorStop(1, color(stroke.color));
-      g.strokeStyle = along;
-    }
-    g.lineWidth = stroke.width;
-    g.setLineDash(dashed ? [3, 3] : []);
-    g.beginPath();
-    g.moveTo(curve[0], curve[1]);
-    g.bezierCurveTo(curve[2], curve[3], curve[4], curve[5], curve[6], curve[7]);
-    g.stroke();
-  }
-}
+const pathOf = ([x0, y0, x1, y1, x2, y2, x3, y3]: Curve) => `M${x0} ${y0}C${x1} ${y1} ${x2} ${y2} ${x3} ${y3}`;
 
-/** The line at a place, of those allowed. */
-function lineAt(lines: { edge: MapEdge; curve: Curve }[], x: number, y: number, allowed: (e: MapEdge) => boolean): MapEdge | null {
+
+/** The line at a place of the map, within a distance, of those allowed. */
+function lineAt(lines: { edge: MapEdge; curve: Curve }[], x: number, y: number, near: number, allowed: (e: MapEdge) => boolean): MapEdge | null {
   let best: MapEdge | null = null;
-  let least = NEAR * NEAR;
+  let least = near * near;
   for (const { edge, curve: [x0, y0, x1, y1, x2, y2, x3, y3] } of lines) {
     // A curve is inside the box of its points.
-    if (x < Math.min(x0, x1, x2, x3) - NEAR || x > Math.max(x0, x1, x2, x3) + NEAR) continue;
-    if (y < Math.min(y0, y3) - NEAR || y > Math.max(y0, y3) + NEAR || !allowed(edge)) continue;
-    const steps = Math.ceil((Math.abs(x3 - x0) + Math.abs(y3 - y0)) / NEAR) + 8;
+    if (x < Math.min(x0, x1, x2, x3) - near || x > Math.max(x0, x1, x2, x3) + near) continue;
+    if (y < Math.min(y0, y3) - near || y > Math.max(y0, y3) + near || !allowed(edge)) continue;
+    const steps = Math.ceil((Math.abs(x3 - x0) + Math.abs(y3 - y0)) / near) + 8;
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
       const s = 1 - t;
@@ -97,6 +76,40 @@ type Target = MapNode | MapEdge;
 const isEdge = (t: Target): t is MapEdge => "id" in t;
 
 const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+/** A name cut to so many letters. */
+const cut = (name: string, letters: number) => {
+  if (name.length <= letters) return name;
+  // Of directories and a name, the name is kept.
+  const slash = name.lastIndexOf("/");
+  if (slash > 0 && name.length - slash <= letters) return "…" + name.slice(name.length - letters + 1);
+  return name.slice(0, Math.max(letters - 1, 1)) + "…";
+};
+
+/** Names of files: the last part of their paths, with as many directories before as tell them apart. */
+const shortNames = new WeakMap<Model, Map<Sid, string>>();
+function short(m: Model, file: Sid): string {
+  let names = shortNames.get(m);
+  if (!names) {
+    names = new Map();
+    shortNames.set(m, names);
+    const files = [...new Set([...m.view.project_graph.from, ...m.view.project_graph.to])];
+    const parts = new Map(files.map((f) => [f, m.str(f).split("/")]));
+    let left = files;
+    for (let k = 1; left.length; k++) {
+      const of = (f: Sid) => parts.get(f)!.slice(-k).join("/");
+      const count = new Map<string, number>();
+      for (const f of left) count.set(of(f), (count.get(of(f)) ?? 0) + 1);
+      const next: Sid[] = [];
+      for (const f of left) {
+        if (count.get(of(f)) === 1 || k >= parts.get(f)!.length) names.set(f, of(f));
+        else next.push(f);
+      }
+      left = next;
+    }
+  }
+  return names.get(file) ?? base(m.str(file));
+}
+
 /** The pages of a file: a header's, or those of a source's units. */
 function pagesOf(m: Model, n: MapNode): { label: string; to: string }[] {
   if (n.kind !== "source") return m.headerMap.has(n.file) ? [{ label: "Open page", to: href.header(n.file) }] : [];
@@ -106,46 +119,39 @@ function pagesOf(m: Model, n: MapNode): { label: string; to: string }[] {
 
 const KINDS = { source: "Units", project: "Project headers", external: "Headers from outside" };
 
+const same = (a: Target | null, b: Target) => !!a && isEdge(a) === isEdge(b) && (isEdge(a) ? a.id === (b as MapEdge).id : a.file === (b as MapNode).file);
+const clamp = (k: number) => Math.min(ZOOM[1], Math.max(ZOOM[0], k));
+
 interface Props {
   m: Model;
   graph: Graph;
-  /** The files a column shows. */
-  keep?: number;
   /** The file the graph is about. */
   focus?: Sid;
   /** It is of one unit. */
   single?: boolean;
 }
 
-export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props) {
-  const [box, width] = useWidth(1150);
-  const pointer = usePointer<{ title: string; text: string }>(box);
+export function IncludeMap({ m, graph, focus, single = false }: Props) {
+  const [outer, room] = useWidth(1150);
+  const pointer = usePointer<{ title: string; text: string }>(outer);
   const hatch = "im" + useId().replace(/\W/g, "");
   const [hovered, setHovered] = useState<Target | null>(null);
   const [selected, setSelected] = useState<Target | null>(null);
-  /** The column whose other files are listed. */
-  const [listed, setListed] = useState<number | null>(null);
 
   const layout = useMemo(() => {
     const columns: MapNode[][] = Array.from({ length: graph.columns }, () => []);
     for (const n of graph.nodes.values()) columns[n.column].push(n);
-    const more = new Map<number, MapNode[]>();
-    columns.forEach((list, c) => {
-      list.sort((a, b) => b.value - a.value);
-      if (list.length > keep + 1) more.set(c, list.splice(keep));
-    });
-    const shown = new Set(columns.flat());
-    const edges = graph.edges.filter((e) => shown.has(e.from) && shown.has(e.to));
-    const rows = Math.max(...columns.map((l, c) => l.length + (more.has(c) ? 1 : 0)));
+    for (const list of columns) list.sort((a, b) => b.value - a.value);
+    const rows = Math.max(...columns.map((l) => l.length));
     const y = new Map<MapNode, number>();
     const put = () =>
-      columns.forEach((list, c) => {
-        const first = more.has(c) ? 0 : ((rows - list.length) / 2) * ROW;
-        list.forEach((n, i) => y.set(n, first + i * ROW));
+      columns.forEach((list) => {
+        const top = HEAD + ((rows - list.length) / 2) * ROW;
+        list.forEach((n, i) => y.set(n, top + i * ROW));
       });
     put();
     const ofNode = new Map<MapNode, [MapNode, number][]>();
-    for (const e of edges) {
+    for (const e of graph.edges) {
       at(ofNode, e.from, () => []).push([e.to, e.units.size]);
       at(ofNode, e.to, () => []).push([e.from, e.units.size]);
     }
@@ -169,26 +175,75 @@ export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props
     }
     const most = (of: (n: MapNode) => boolean) => Math.max(1, ...[...graph.nodes.values()].filter(of).map((n) => n.value));
     const headers = most((n) => n.kind !== "source");
-    return { columns, more, edges, y, height: rows * ROW, max: { source: most((n) => n.kind === "source"), project: headers, external: headers } };
-  }, [graph, keep]);
+    const width = (graph.columns - 1) * STEP + WIDE;
+    return { columns, y, width, height: HEAD + rows * ROW + 4, max: { source: most((n) => n.kind === "source"), project: headers, external: headers } };
+  }, [graph]);
+  const x = (c: number) => c * STEP;
+  const share = (n: MapNode) => n.value / layout.max[n.kind];
+
+  // The view: as tall as the map at its size, up to VIEW.
+  const height = Math.min(VIEW, layout.height);
+  /** All of the map in the view; or a file in the middle of it, at its size. */
+  const fit = (): View => {
+    const k = clamp(Math.min(room / layout.width, height / layout.height, 1));
+    return { k, dx: (room - layout.width * k) / 2, dy: (height - layout.height * k) / 2 };
+  };
+  const at1 = (n: MapNode): View => ({ k: 1, dx: room / 2 - x(n.column) - WIDE / 2, dy: height / 2 - layout.y.get(n)! - BOX / 2 });
+  const [view, setView] = useState<View | null>(null);
+  // At first, when the width of the view is known.
+  useLayoutEffect(() => {
+    if (view) return;
+    const n = focus !== undefined ? graph.nodes.get(focus) : undefined;
+    setView(n && (layout.width > room || layout.height > height) ? at1(n) : fit());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room]);
+  const v = view ?? fit();
+  // The map is drawn once at a size, on a layer that moves under the view:
+  // dragging only moves it, and zooming scales it, until it stops and is
+  // drawn at the new size.
+  const drawn = useRef(v);
+  drawn.current = v;
+  const live = useRef<View | null>(null);
+  const pane = useRef<HTMLDivElement>(null);
+  const current = () => live.current ?? drawn.current;
+  const place = (n: View) => {
+    const s = n.k / drawn.current.k;
+    if (pane.current) pane.current.style.transform = `translate(${n.dx}px, ${n.dy}px)` + (s === 1 ? "" : ` scale(${s})`);
+  };
+  const move = (n: View) => {
+    live.current = n;
+    place(n);
+  };
+  useLayoutEffect(() => {
+    live.current = null;
+    place(v);
+  }, [v.dx, v.dy, v.k]);
+  const settle = useRef<number | undefined>(undefined);
+  const stop = () => {
+    clearTimeout(settle.current);
+    if (live.current) setView(live.current);
+  };
+  /** Zooms by a factor, keeping a point of the view (its middle, if not told) where it is; drawn at once, or when it stops. */
+  const zoom = (by: number, px = room / 2, py = height / 2, now = true) => {
+    const w = current();
+    const k = clamp(w.k * by);
+    move({ k, dx: px - ((px - w.dx) * k) / w.k, dy: py - ((py - w.dy) * k) / w.k });
+    clearTimeout(settle.current);
+    if (now) stop();
+    else settle.current = window.setTimeout(stop, 150);
+  };
 
   const show = (t: Target | null) => (t ? (isEdge(t) ? highlightEdge(graph, t) : highlightNode(graph, t)) : null);
   const active = hovered ?? selected;
   const light = useMemo(() => show(active), [graph, active]);
   const fixed = useMemo(() => show(selected), [graph, selected]);
 
-  const C = graph.columns;
-  const w = Math.min(120, Math.max((width / C) * 0.6, 8));
-  const share = (n: MapNode) => n.value / layout.max[n.kind];
-  /** Room for words below a column. */
-  const roomy = width / C >= 90;
-  const x = (c: number) => (c * (width - w)) / Math.max(C - 1, 1);
   const name = (n: MapNode) => m.str(n.file);
   const leave = () => {
     setHovered(null);
     pointer.leave();
   };
-  const click = (t: Target) => setSelected(selected === t ? null : t);
+  const click = (t: Target) => setSelected(same(selected, t) ? null : t);
   const what = (n: MapNode) =>
     n.kind === "source"
       ? `${dur(n.value)} front end` + (single ? "" : ` in ${plural(n.units.size, "unit")}`)
@@ -196,10 +251,9 @@ export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props
   const about = (e: MapEdge) =>
     single ? (e.read.size ? "It read the file" : "The file was already read") : `in ${plural(e.units.size, "unit")}; it read the file in ${e.read.size}, in the others that was already read`;
 
-  const height = layout.height + HEAD + 4;
   const lines = useMemo(() => {
     const curve = (e: MapEdge): Curve => {
-      const x0 = x(e.from.column) + w;
+      const x0 = x(e.from.column) + WIDE;
       const y0 = layout.y.get(e.from)! + BOX / 2;
       const x1 = x(e.to.column);
       const y1 = layout.y.get(e.to)! + BOX / 2;
@@ -207,42 +261,67 @@ export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props
       const d = e.to.column > e.from.column ? Math.max((x1 - x0) / 2, 12) : 40;
       return [x0, y0, x0 + d, y0, x1 - d, y1, x1, y1];
     };
-    return layout.edges.map((edge) => ({ edge, curve: curve(edge), dashed: edge.read.size === 0 }));
-  }, [layout, width]);
+    return graph.edges.map((edge) => ({ edge, curve: curve(edge), dash: edge.read.size === 0 ? [3, 3] : [] }));
+  }, [graph, layout]);
   const part = single || focus !== undefined;
-  const scheme = useScheme();
-  const below = useRef<HTMLCanvasElement>(null);
-  const above = useRef<HTMLCanvasElement>(null);
-  useLayoutEffect(() => {
-    // What they connect is told at their ends, where there is room for them.
-    const stroke = part ? { color: "--muted", alpha: 0.6, middle: 0.15, width: 1.2 } : { color: "--muted", alpha: 0.3, middle: 0.075, width: 1.2 };
-    drawLines(below.current!, width, height, lines.map((l) => ({ ...l, stroke })));
-  }, [lines, width, height, part, scheme]);
-  // What is selected, above all lines.
-  useLayoutEffect(() => {
-    const on: Stroke = { color: "--accent", alpha: part ? 0.8 : 0.7, width: 1.2 };
-    const stroke = (e: MapEdge): Stroke | null => {
-      if (!light) return null;
-      if (active === e) return { color: "--accent", alpha: 1, width: 2.2 };
-      if (light.edges.has(e.id)) return on;
-      return light.other?.has(e.id) ? { color: "--ph-opt", alpha: 0.9, width: 1.2 } : null;
+  // All lines, once: faint, the more in the middle, so that what they connect
+  // is told at their ends. Lines go from left to right, about level: the
+  // fading is along x only, the same for all between the same two columns.
+  const [strong, middle] = part ? [0.6, 0.15] : [0.3, 0.075];
+  const allLines = useMemo(() => {
+    const spans = new Map<string, [number, number]>();
+    const spanOf = (c: Curve) => {
+      const key = `${c[0]}:${c[6]}`;
+      if (!spans.has(key)) spans.set(key, [c[0], c[6]]);
+      return key;
     };
-    const lit = lines.flatMap((l) => {
-      const s = stroke(l.edge);
-      return s ? [{ ...l, stroke: s }] : [];
+    const paths = lines.map(({ edge, curve, dash }) => (
+      <path key={edge.id} d={pathOf(curve)} stroke={`url(#${hatch}-${spanOf(curve).replace(/[^\d-]/g, "_")})`} strokeDasharray={dash.length ? dash.join(" ") : undefined} />
+    ));
+    return (
+      <>
+        <defs>
+          {[...spans].map(([key, [x0, x1]]) => (
+            <linearGradient key={key} id={`${hatch}-${key.replace(/[^\d-]/g, "_")}`} gradientUnits="userSpaceOnUse" x1={x0} y1={0} x2={x1} y2={0}>
+              <stop offset={0} style={{ stopColor: "var(--muted)", stopOpacity: strong }} />
+              <stop offset={0.35} style={{ stopColor: "var(--muted)", stopOpacity: middle }} />
+              <stop offset={0.65} style={{ stopColor: "var(--muted)", stopOpacity: middle }} />
+              <stop offset={1} style={{ stopColor: "var(--muted)", stopOpacity: strong }} />
+            </linearGradient>
+          ))}
+        </defs>
+        {paths}
+      </>
+    );
+  }, [lines, hatch, strong, middle]);
+  // What is selected, above all lines.
+  const litLines = useMemo(() => {
+    if (!light) return null;
+    return lines.flatMap(({ edge, curve, dash }) => {
+      const sel = !!active && same(active, edge);
+      const cls = sel ? "sel" : light.edges.has(edge.id) ? "on" : light.other?.has(edge.id) ? "other" : null;
+      return cls ? [<path key={edge.id} className={cls} d={pathOf(curve)} strokeDasharray={dash.length ? dash.join(" ") : undefined} />] : [];
     });
-    drawLines(above.current!, width, height, lit);
-  }, [lines, width, height, part, scheme, light, active]);
-  // Of a selection, only its lines can be pointed at.
+  }, [lines, light, active]);
+
+  // Lines can be pointed at only while something is selected, and only its:
+  // of all of them, looking for the one at the pointer is slow.
+  const pickable = useMemo(() => (fixed ? lines.filter(({ edge }) => fixed.edges.has(edge.id) || !!fixed.other?.has(edge.id)) : []), [lines, fixed]);
   const lineUnder = (ev: MouseEvent) => {
-    if ((ev.target as Element).closest(".im-node, .im-more")) return null;
-    const r = box.current!.getBoundingClientRect();
-    return lineAt(lines, ev.clientX - r.left, ev.clientY - r.top - HEAD, (e) => !fixed || fixed.edges.has(e.id) || !!fixed.other?.has(e.id));
+    if (pickable.length === 0 || (ev.target as Element).closest(".im-node, .im-zoom")) return null;
+    const r = outer.current!.getBoundingClientRect();
+    const c = current();
+    const [mx, my] = [(ev.clientX - r.left - c.dx) / c.k, (ev.clientY - r.top - c.dy) / c.k];
+    return lineAt(pickable, mx, my, NEAR / c.k, () => true);
   };
   const point = (ev: MouseEvent) => {
-    if ((ev.target as Element).closest(".im-node")) return;
+    if (from.current?.moved || (ev.target as Element).closest(".im-node")) return;
+    if (pickable.length === 0) {
+      if (hovered && isEdge(hovered)) setHovered(null);
+      return;
+    }
     const e = lineUnder(ev);
-    if (e !== hovered) setHovered(e);
+    if (e !== hovered && (e || (hovered && isEdge(hovered)))) setHovered(e);
     if (e) pointer.point(ev, { title: `${base(name(e.from))} includes ${base(name(e.to))}`, text: about(e) });
     else if (pointer.at) pointer.leave();
   };
@@ -250,27 +329,81 @@ export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props
     const e = lineUnder(ev);
     if (e) click(e);
   };
-  const reached = (list: MapNode[], h: Highlight | null) => (h ? list.filter((n) => h.nodes.has(n.file)) : list);
 
+  // The map moves under the view as it is dragged; a drag is no click.
+  const [dragging, setDragging] = useState(false);
+  const from = useRef<{ x: number; y: number; view: View; moved: boolean } | null>(null);
+  const drag = {
+    down: (ev: PointerEvent) => {
+      if (ev.button !== 0 || (ev.target as Element).closest(".im-zoom")) return;
+      from.current = { x: ev.clientX, y: ev.clientY, view: current(), moved: false };
+    },
+    move: (ev: PointerEvent) => {
+      const f = from.current;
+      if (!f) return;
+      const [mx, my] = [ev.clientX - f.x, ev.clientY - f.y];
+      if (!f.moved && Math.hypot(mx, my) < 4) return;
+      if (!f.moved) {
+        f.moved = true;
+        setDragging(true);
+        outer.current?.setPointerCapture(ev.pointerId);
+        leave();
+      }
+      move({ ...f.view, dx: f.view.dx + mx, dy: f.view.dy + my });
+    },
+    up: (ev: PointerEvent) => {
+      if (outer.current?.hasPointerCapture(ev.pointerId)) outer.current.releasePointerCapture(ev.pointerId);
+      setDragging(false);
+      if (from.current?.moved) stop();
+      // The click that ends a drag comes after this.
+      setTimeout(() => (from.current = null));
+    },
+    click: (ev: MouseEvent) => {
+      if (from.current?.moved) ev.stopPropagation();
+    },
+  };
+  // The wheel zooms, at the pointer, as on maps (a pinch is the wheel with Ctrl).
+  useEffect(() => {
+    const el = outer.current;
+    if (!el) return;
+    const wheel = (ev: WheelEvent) => {
+      ev.preventDefault();
+      const r = el.getBoundingClientRect();
+      // Lines or pixels, by what the device tells.
+      const by = ev.deltaMode === 1 ? ev.deltaY * 20 : ev.deltaY;
+      zoom(Math.exp(-by / (ev.ctrlKey ? 100 : 400)), ev.clientX - r.left, ev.clientY - r.top, false);
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room, height, layout]);
+
+  const named = v.k >= NAMED;
+  const letters = Math.floor((WIDE - 10) / LETTER);
   const boxes = useMemo(
     () =>
-      layout.columns.flat().map((n) => (
+      [...graph.nodes.values()].map((n) => (
         <g
           key={n.file}
           transform={`translate(${x(n.column)} ${layout.y.get(n)})`}
-          className={"im-node " + n.kind + (!light || light.nodes.has(n.file) ? "" : " dim") + (active === n ? " sel" : "") + (n.file === focus ? " focus" : "")}
-          onMouseEnter={() => setHovered(n)}
+          className={"im-node " + n.kind + (!light || light.nodes.has(n.file) ? "" : " dim") + (active && same(active, n) ? " sel" : "") + (n.file === focus ? " focus" : "")}
+          onMouseEnter={() => !from.current?.moved && setHovered(n)}
           onMouseLeave={leave}
-          onMouseMove={(ev) => pointer.point(ev, { title: name(n), text: what(n) })}
+          onMouseMove={(ev) => !from.current?.moved && pointer.point(ev, { title: name(n), text: what(n) })}
           onClick={() => click(n)}
         >
-          <rect className="ground" x={-1} y={-1} width={w + 2} height={BOX + 2} rx={4} />
-          <rect className="box" width={w} height={BOX} rx={3} />
-          <rect className="fill" width={Math.max(w * share(n), 2)} height={BOX} rx={3} style={{ "--strength": `${FAINT + (100 - FAINT) * share(n)}%` } as CSSProperties} />
-          {n.kind !== "source" && <rect className="over" width={Math.max(w * share(n), 2)} height={BOX} rx={3} fill={`url(#${hatch})`} />}
+          <rect className="ground" x={-1} y={-1} width={WIDE + 2} height={BOX + 2} rx={4} />
+          <rect className="box" width={WIDE} height={BOX} rx={3} />
+          <rect className="fill" width={Math.max(WIDE * share(n), 2)} height={BOX} rx={3} style={{ "--strength": `${FAINT + (100 - FAINT) * share(n)}%` } as CSSProperties} />
+          {n.kind !== "source" && <rect className="over" width={Math.max(WIDE * share(n), 2)} height={BOX} rx={3} fill={`url(#${hatch})`} />}
+          {named && (
+            <text className="im-label" x={5} y={12}>
+              {cut(short(m, n.file), letters)}
+            </text>
+          )}
         </g>
       )),
-    [layout, width, light, active, selected, focus, hatch],
+    [graph, layout, light, active, selected, focus, hatch, named],
   );
   return (
     <div className={"include-map" + (part ? " part" : "")}>
@@ -281,90 +414,68 @@ export function IncludeMap({ m, graph, keep = 28, focus, single = false }: Props
           <Legend single={single} most={layout.max.project} />
         </div>
       )}
-      <div ref={box} className="im-box" onMouseLeave={leave}>
-        <canvas ref={below} className={light ? "dim" : undefined} style={{ width, height }} />
-        <canvas ref={above} style={{ width, height }} />
-        <svg
-          width={width}
-          height={height}
-          role="img"
-          aria-label="Includes of the project"
-          className={hovered && isEdge(hovered) ? "on-line" : undefined}
-          onMouseMove={point}
-          onClick={clickLine}
-        >
-          <defs>
-            <pattern id={hatch} className="im-hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-              <line x1="0" y1="0" x2="0" y2="5" />
-            </pattern>
-          </defs>
-          {layout.columns.map((list, c) => {
-            const kind = list[0]?.kind;
-            return kind && layout.columns[c - 1]?.[0]?.kind !== kind ? (
-              <text key={c} className="im-head" x={c > 0 && c === C - 1 ? width : x(c)} y={12} textAnchor={c > 0 && c === C - 1 ? "end" : "start"}>
-                {KINDS[kind]}
-              </text>
-            ) : null;
-          })}
-          <g transform={`translate(0 ${HEAD})`}>
-            {boxes}
-            {[...layout.more].map(([c, list]) => {
-              const n = reached(list, light).length;
-              return (
-                <text
-                  key={c}
-                  className={"im-more" + (light && n === 0 ? " dim" : "") + (listed === c ? " open" : "")}
-                  x={x(c) + 4}
-                  y={keep * ROW + 12.5}
-                  onClick={() => setListed(listed === c ? null : c)}
-                >
-                  {light ? (roomy ? `${n} of ${list.length} more` : `${n}/${list.length}`) : roomy ? `${list.length} more` : `+${list.length}`}
-                  {!roomy && <title>{light ? `${n} of ${list.length} more` : `${list.length} more`}</title>}
-                </text>
-              );
-            })}
-          </g>
-        </svg>
+      <div
+        ref={outer}
+        className={"im-view" + (dragging ? " dragging" : "")}
+        style={{ height }}
+        onMouseLeave={leave}
+        onPointerDown={drag.down}
+        onPointerMove={drag.move}
+        onPointerUp={drag.up}
+        onPointerCancel={drag.up}
+        onClickCapture={drag.click}
+      >
+        <div ref={pane} className="im-pane">
+          <svg
+            width={layout.width * v.k}
+            height={layout.height * v.k}
+            role="img"
+            aria-label="Includes of the project"
+            className={hovered && isEdge(hovered) ? "on-line" : undefined}
+            onMouseMove={point}
+            onClick={clickLine}
+          >
+            <defs>
+              <pattern id={hatch} className="im-hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                <line x1="0" y1="0" x2="0" y2="5" />
+              </pattern>
+            </defs>
+            <g transform={`scale(${v.k})`}>
+              <g className={"im-lines" + (light ? " dim" : "")}>{allLines}</g>
+              <g className="im-lit">{litLines}</g>
+              {layout.columns.map((list, c) => {
+                const kind = list[0]?.kind;
+                return kind && layout.columns[c - 1]?.[0]?.kind !== kind ? (
+                  <text key={c} className="im-head" x={x(c)} y={12}>
+                    {KINDS[kind]}
+                  </text>
+                ) : null;
+              })}
+              {boxes}
+            </g>
+          </svg>
+        </div>
+        <div className="im-zoom">
+          <button onClick={() => zoom(1.5)} title="Zoom in (or the wheel, or a pinch)">+</button>
+          <button onClick={() => zoom(1 / 1.5)} title="Zoom out">−</button>
+          <button
+            onClick={() => {
+              move(fit());
+              stop();
+            }}
+            title="All of the map"
+          >
+            All
+          </button>
+        </div>
         {pointer.at && (
-          <Tooltip at={pointer.at} width={width} title={pointer.at.of.title}>
+          <Tooltip at={pointer.at} width={room} title={pointer.at.of.title}>
             <div>{pointer.at.of.text}</div>
           </Tooltip>
         )}
       </div>
-      {listed !== null && layout.more.has(listed) && <More m={m} all={layout.more.get(listed)!} list={reached(layout.more.get(listed)!, fixed)} of={fixed !== null} />}
+      <p className="im-hint muted">Drag to move; zoom with the wheel, a pinch or the buttons. Names show when the boxes are large enough.</p>
     </div>
-  );
-}
-
-function FileName({ m, n }: { m: Model; n: MapNode }) {
-  const path = m.str(n.file);
-  const pages = pagesOf(m, n);
-  return pages.length === 1 ? (
-    <a className="mono" href={pages[0].to} title={path}>
-      {base(path)}
-    </a>
-  ) : (
-    <span className="mono" title={path}>
-      {base(path)}
-    </span>
-  );
-}
-
-/** The files of a column that are not shown as boxes: all, or those a selection reaches. */
-function More({ m, all, list, of }: { m: Model; all: MapNode[]; list: MapNode[]; of: boolean }) {
-  const what = all[0].kind === "source" ? "preprocessing" : "below each";
-  return (
-    <p className="im-detail">
-      {of ? `${list.length} of the ${all.length} more` : `${all.length} more`}, at most {dur((list[0] ?? all[0]).value)} {what}
-      {list.length > 0 && ": "}
-      {list.map((n, i) => (
-        <span key={n.file}>
-          {i > 0 && ", "}
-          <FileName m={m} n={n} />
-        </span>
-      ))}
-      .
-    </p>
   );
 }
 
@@ -398,7 +509,16 @@ function Legend({ single, most }: { single: boolean; most: number }) {
 }
 
 /** What is selected: its name and pages, and what is known of it. */
-function Selected({ m, target, light, edges, single, focus, onClose }: { m: Model; target: Target; light: Highlight; edges: MapEdge[]; single: boolean; focus?: Sid; onClose: () => void }) {
+function Selected(p: {
+  m: Model;
+  target: Target;
+  light: Highlight;
+  edges: MapEdge[];
+  single: boolean;
+  focus?: Sid;
+  onClose: () => void;
+}) {
+  const { m, target, light, edges, single, focus, onClose } = p;
   const here = (n: MapNode) => n.file === focus || (single && n.kind === "source");
   // A file with one page leads to it by its name; those of a source's units are listed.
   const named = (n: MapNode, name: string) => {
