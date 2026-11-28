@@ -254,6 +254,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .im-node.external, .im-swatch.external { --kind: var(--im-external); }
 .im-node .box { fill: var(--bg-2); stroke: color-mix(in oklab, var(--kind) 55%, var(--bg)); }
 .im-node .fill { fill: color-mix(in oklab, var(--kind) var(--strength), var(--bg)); pointer-events: none; }
+.im-node .fill.back { fill: color-mix(in oklab, var(--ph-opt) var(--strength), var(--bg)); }
 .im-node .over { pointer-events: none; }
 .im-hatch line { stroke: var(--bg); stroke-width: 3; opacity: 0.3; }
 /* The lines of a selection are seen through what is not in it. */
@@ -286,6 +287,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .im-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; color: var(--muted); font-size: 12px; }
 .im-legend > span { display: inline-flex; align-items: center; gap: 6px; }
 .im-swatch { width: 18px; height: 10px; border-radius: 2px; background: var(--kind); }
+.im-swatch.back { background: var(--ph-opt); }
 /* Solid or dotted is whether it read the file; the color is what a selection makes of a line. */
 .im-sample { width: 20px; border-top: 2px solid var(--muted); }
 .im-sample.skipped { border-top-style: dashed; }

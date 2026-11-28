@@ -252,6 +252,8 @@ pub struct TemplateFact {
     pub ns: u64,
     pub own_ns: u64,
     pub samples: u64,
+    /// Optimizing its instances that are functions: measured.
+    pub back_ns: u64,
     pub units: u32,
     pub instances: u32,
     pub file: Option<String>,
@@ -582,6 +584,28 @@ pub struct FileFrontEnd {
     pub ns: u64,
     pub estimated_ns: u64,
     pub samples: u64,
+    /// Optimizing the functions whose bodies are in it, but instances.
+    pub back_ns: u64,
+}
+
+/// What a unit's front end has of each file, and where it has each function:
+/// the file its body is under (of an instance, the one that requests it
+/// first), by index in the record's functions. Both are empty for a unit whose
+/// front end is not told by files (C).
+#[derive(Debug, Clone, Default)]
+pub struct UnitFiles {
+    pub files: Vec<FileFrontEnd>,
+    pub placed: Vec<Option<String>>,
+}
+
+/// Of the time under a file, what is of the file itself, as including it
+/// brings it: not the instances its lines request, which are where they are
+/// requested first and so depend on what was requested before.
+fn of_file_itself(path: &[Here]) -> Option<u32> {
+    match path.first() {
+        Some(&Here::File(file)) if !path.iter().any(|h| matches!(h, Here::Instance(_))) => Some(file),
+        _ => None,
+    }
 }
 
 /// Where the bodies of a unit's functions are: by file, (first line, last line,
@@ -1215,7 +1239,7 @@ impl Analysis<'_> {
         c.few_samples = totals.iter().filter(|t| t.samples > 0).count() - order.len();
         order.sort_by_key(|&t| {
             let total = &totals[t as usize];
-            (std::cmp::Reverse(total.front_ns()), &self.names[t as usize])
+            (std::cmp::Reverse(total.own_ns), &self.names[t as usize])
         });
         let kept = limits.get("templates").keep(order.len());
         c.omitted = order.len() - kept;
@@ -1368,7 +1392,7 @@ impl Analysis<'_> {
             .collect();
         order.sort_by_key(|&t| {
             let total = &totals[t as usize];
-            (std::cmp::Reverse(total.front_ns()), &self.names[t as usize])
+            (std::cmp::Reverse(total.own_ns), &self.names[t as usize])
         });
         order.truncate(limits.get("templates").keep(order.len()));
         let mut position: Vec<Option<u32>> = vec![None; totals.len()];
@@ -1387,6 +1411,7 @@ impl Analysis<'_> {
                     ns: total.front_ns(),
                     own_ns: total.own_ns,
                     samples: total.samples,
+                    back_ns: 0,
                     units: total.units.count(),
                     instances: of.instantiated,
                     file: of.file.map(|f| self.files[f as usize].clone()),
@@ -1407,7 +1432,7 @@ impl Analysis<'_> {
         strings: &mut Strings,
     ) -> (
         Vec<Option<UnitFrontEnd>>,
-        Vec<Vec<FileFrontEnd>>,
+        Vec<UnitFiles>,
         FrontEnds,
         FunctionsRequests,
     ) {
@@ -1430,9 +1455,17 @@ impl Analysis<'_> {
             let mut way = Vec::new();
             // Bodies: those of instances where they are requested, the others
             // where they are defined.
+            // What is of the files themselves: the front end's (ns, estimated
+            // ns, samples), and optimizing their functions.
+            let mut itself: HashMap<u32, (u64, u64, u64)> = HashMap::new();
+            let mut back_of: HashMap<u32, u64> = HashMap::new();
+            let mut placed: Vec<Option<u32>> = vec![None; r.functions.list.len()];
             let functions_of = r.functions.iter().zip(rows).zip(&r.functions.requests);
             for (i, ((f, row), &request)) in functions_of.enumerate() {
-                let Some(body) = f.body else { continue };
+                let body = f.body;
+                if body.is_none() && f.passes_ns == 0 {
+                    continue;
+                }
                 path.clear();
                 if let Ok(request) = usize::try_from(request) {
                     self.requested_at(unit, request, &mut files, &bodies, &mut way, &mut path);
@@ -1458,7 +1491,18 @@ impl Analysis<'_> {
                     }
                     path.push(Here::Body);
                 }
-                part.add(path.iter(), body.self_ns, 0, &none);
+                if let Some(&Here::File(file)) = path.first() {
+                    placed[i] = Some(file);
+                }
+                if let Some(file) = of_file_itself(&path) {
+                    *back_of.entry(file).or_default() += f.passes_ns;
+                    if let Some(body) = body {
+                        itself.entry(file).or_default().0 += body.self_ns;
+                    }
+                }
+                if let Some(body) = body {
+                    part.add(path.iter(), body.self_ns, 0, &none);
+                }
             }
             // The rest, as the samples outside of bodies tell.
             let rest = rest_ns(r);
@@ -1477,6 +1521,12 @@ impl Analysis<'_> {
                     path.push(Here::Declarations);
                 }
                 let ns = (node.4 as f64 * scale) as u64;
+                if let Some(file) = of_file_itself(&path) {
+                    let t = itself.entry(file).or_default();
+                    t.0 += ns;
+                    t.1 += ns;
+                    t.2 += node.5;
+                }
                 part.add(path.iter(), ns, node.5, &none);
             }
             // What the unit's own tree, the functions' and all units' need of
@@ -1488,19 +1538,31 @@ impl Analysis<'_> {
                 }
             }
             self.functions_in(&part, &bodies.rows, -1, &mut of_functions);
-            let of_files: Vec<FileFrontEnd> = part
-                .children
-                .iter()
-                .filter_map(|(here, file)| match here {
-                    Here::File(f) => Some(FileFrontEnd {
-                        path: files.table[*f as usize].clone(),
-                        ns: file.ns,
-                        estimated_ns: file.estimated_ns,
-                        samples: file.samples,
-                    }),
-                    _ => None,
+            let mut of_files: Vec<FileFrontEnd> = itself
+                .into_iter()
+                .map(|(f, (ns, estimated_ns, samples))| FileFrontEnd {
+                    path: files.table[f as usize].clone(),
+                    ns,
+                    estimated_ns,
+                    samples,
+                    back_ns: back_of.remove(&f).unwrap_or(0),
                 })
                 .collect();
+            // Files with no front end's time of their own but optimization.
+            of_files.extend(back_of.into_iter().map(|(f, back_ns)| FileFrontEnd {
+                path: files.table[f as usize].clone(),
+                ns: 0,
+                estimated_ns: 0,
+                samples: 0,
+                back_ns,
+            }));
+            let of_files = UnitFiles {
+                files: of_files,
+                placed: placed
+                    .iter()
+                    .map(|f| f.map(|f| files.table[f as usize].clone()))
+                    .collect(),
+            };
             let trees = match make_trees {
                 false => (Part::default(), Vec::new()),
                 true => {
@@ -1520,7 +1582,7 @@ impl Analysis<'_> {
             )
         };
         let mut out: Vec<Option<UnitFrontEnd>> = (0..records.len()).map(|_| None).collect();
-        let mut by_file = vec![Vec::new(); records.len()];
+        let mut by_file = vec![UnitFiles::default(); records.len()];
         // All units' together, by the files and functions of all.
         let mut all = Part::default();
         let mut all_files = Strings::default();

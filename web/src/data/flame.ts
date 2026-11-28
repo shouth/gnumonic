@@ -5,7 +5,7 @@
 // not attribute to children is left as a "not attributed" node, so that the
 // chart never suggests more is known than was measured.
 
-import { at, limitNote, once, rowsOf, type BodyNode, type FnEntry, type FnPasses, type GroupEntry, type Model, type PerUnit, type TemplateEntry } from "./model";
+import { at, limitNote, once, rowsOf, timeOfFn, type BodyNode, type FnEntry, type FnPasses, type GroupEntry, type Model, type PerUnit, type TemplateEntry } from "./model";
 import type { Sid, TemplateDetails, UnitFrontEnd } from "./types";
 import { plural } from "../format";
 
@@ -230,49 +230,6 @@ export function functionTree(m: Model, f: FnEntry): FlameNode {
   const its = unitsTogether(node("its body", "part", body.value, undefined, body.children), body.units);
   its.title = "Parsing its body (or instantiating it), by unit";
   const front = unitsTogether(node("front end", "phase", body.value, "frontend", [its]), body.units);
-  const requested = m.requestsOf(f.key);
-  const total = m.requested(f.key);
-  if (!requested && total) {
-    const { ns, estimated, samples } = total;
-    const n = node("what it requests", "omitted", ns);
-    if (estimated * 2 > ns) n.samples = samples;
-    n.title = "Instances it requests, less than 10 ms in all: what they are is not kept, as samples tell little of so little";
-    front.children.push(n);
-    front.value += ns;
-  } else if (requested) {
-    const requests = requested.all;
-    const { strings } = requested;
-    const t = requests.tree;
-    const nodes: FlameNode[] = [];
-    let listed = 0;
-    t.parent.forEach((parent, i) => {
-      const what = t.what[i];
-      const n = what === 2 ? node(plural(t.name[i], "other"), "omitted", t.ns[i]) : node(i === 0 ? "" : strings[t.name[i]], "request", t.ns[i], t.key[i] >= 0 ? t.key[i] : undefined);
-      if (t.estimated_ns[i] * 2 > t.ns[i]) n.samples = t.samples[i];
-      if (t.units[i] >= 0) n.unitCount = t.units[i];
-      n.listOf = "instances";
-      if (t.line[i] > 0) {
-        n.gloss = `line ${t.line[i]}` + (t.text[i] >= 0 ? `  ${strings[t.text[i]]}` : "");
-        n.glossIsCode = true;
-        const others = requests.other_lines[i];
-        n.title = `Requested first from line ${t.line[i]} of its body in the most units` + (others > 0 ? `, and from ${plural(others, "other line")} in others` : "");
-      }
-      if (parent === 0 && what === 0 && i > 0 && t.line[i] === 0) {
-        n.title = "Requested by it, as an instance: which line of the template does is not known";
-      }
-      if (what === 2) n.title = "Each less than 1% of what it requests, or more than this report keeps; " + limitNote(m.view, "front-end", "under each, the largest first");
-      nodes.push(n);
-      if (i === 0) return;
-      if (what === 13) return;
-      nodes[parent].children.push(n);
-      if (parent === 0) listed += t.ns[i];
-    });
-    for (const n of nodes.slice(1)) withRest(n, "itself", "Without what it requests");
-    front.children.push(...nodes[0].children);
-    // What else is done for it: of an instance, what is not its body.
-    front.value = body.value + Math.max(total?.ns ?? 0, listed);
-    withRest(front, "itself, but its body", "What is done for it but its body and what it requests: of an instance, instantiating its declaration, say");
-  }
   listedOf(front);
   const back = unitsTogether(node("optimization", "phase", f.total, "backend", optimizedIn(m, f)), f.units.size);
   return frontAndBack(m.str(f.name), front, back);
@@ -344,13 +301,15 @@ const BODY_LISTS: Record<number, [string, string, string]> = {
 export function fileTree(m: Model, file: number): FlameNode | null {
   const sum = (ns: FlameNode[]) => ns.reduce((a, n) => a + n.value, 0);
   const F = m.view.functions;
-  const groups = optimized(m, [...F.file.keys()].filter((i) => F.file[i] === file), null);
+  // Where the front end has their bodies: of an instance, the file that requests it first.
+  const groups = optimized(m, [...F.placed.keys()].filter((i) => F.placed[i] === file), null);
   // As in a unit's front end, but reading it.
   const tree = m.frontEndOfFile(file);
   const front = node("front end", "phase", tree?.tree.ns[0] ?? 0, "frontend", tree ? filesOf(m, tree) : []);
   front.title = "What is done for it but reading it: what it declares, its functions' bodies, and what their lines request";
   listedOf(front);
   const back = node("optimization", "phase", sum(groups), "backend", groups);
+  back.title = "Optimizing the functions whose bodies the front end has here: those defined in it, and the instances its lines request first";
   return front.value + back.value > 0 ? frontAndBack(m.str(file), front, back) : null;
 }
 
@@ -636,25 +595,15 @@ function unitTimesTree(m: Model, times: Iterable<UnitTime>, total: number, sampl
 }
 
 /** A function's time in each unit: the front end's for it and that of the passes run on it. */
-export function functionUnits(m: Model, f: FnEntry, total: number): FlameNode {
+/** A function's time in each unit: its body, where a unit optimizes it, and its optimization; the rest of its bodies by no unit. */
+export function functionUnits(m: Model, f: FnEntry): FlameNode {
   const by = new Map<number, UnitTime>();
   const at = (unit: number) => by.get(unit) ?? by.set(unit, { unit, ns: 0, estimated: 0, samples: 0 }).get(unit)!;
-  const front = m.frontByUnit(f.key);
-  if (front) {
-    front.unit.forEach((u, i) => {
-      const t = at(u);
-      t.ns += front.ns[i];
-      t.estimated += front.estimated_ns[i];
-      t.samples += front.samples[i];
-    });
-  } else {
-    // Where units' front ends are not told (C): its body in the units optimizing it.
-    const F = m.view.functions;
-    const rows = [...F.key.keys()].filter((i) => F.key[i] === f.key);
-    for (const [u, ns] of bodiesByUnit(m, rows).get(f.key) ?? []) at(u).ns += ns;
-  }
+  const F = m.view.functions;
+  const rows = [...F.key.keys()].filter((i) => F.key[i] === f.key);
+  for (const [u, ns] of bodiesByUnit(m, rows).get(f.key) ?? []) at(u).ns += ns;
   for (const [u, ns] of f.units) at(u).ns += ns;
-  return unitTimesTree(m, by.values(), total);
+  return unitTimesTree(m, by.values(), timeOfFn(f));
 }
 
 /** A template's time with what it requests in each unit, estimated. */

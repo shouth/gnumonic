@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The embedded view data (gnumonic.view/24), as built by cli/src/view.rs.
+// The embedded view data (gnumonic.view/26), as built by cli/src/view.rs.
 // Columns are parallel arrays; strings are indices into `strings` (-1: none).
 
 export type Sid = number;
@@ -224,6 +224,8 @@ export interface Functions {
   file: Sid[];
   line: number[];
   passes_ns: number[];
+  /** The file whose code it is, as the front end has its body: of an instance, the one that requests it first. */
+  placed: Sid[];
   /** The part of it in GCC's list all_passes. */
   main_ns: number[];
   /** The front end's time in its body in this unit. */
@@ -307,7 +309,7 @@ export interface Headers {
   /** Files below it, in any unit. */
   below_files: number[];
   /**
-   * The front end's time for the file but reading it (its functions' bodies, what it declares, what its lines request), summed
+   * The front end's time for the file but reading it (its functions' bodies, what it declares; not the instances of templates its lines request), summed
    * over units; the part of it estimated from samples, and how many those are. Then the same with the files below it.
    */
   front_own_ns: number[];
@@ -316,8 +318,11 @@ export interface Headers {
   front_below_ns: number[];
   front_below_estimated_ns: number[];
   front_below_samples: number[];
+  /** Optimizing the functions defined in it, but templates' instances, summed over units; and with the files below it. */
+  back_own_ns: number[];
+  back_below_ns: number[];
   /** The same times in each unit whose includes lead to it (row in this). */
-  by_unit: { row: number[]; unit: number[]; own_ns: number[]; below_ns: number[]; front_own_ns: number[]; front_below_ns: number[] };
+  by_unit: { row: number[]; unit: number[]; own_ns: number[]; below_ns: number[]; front_own_ns: number[]; front_below_ns: number[]; back_own_ns: number[]; back_below_ns: number[] };
 }
 
 /**

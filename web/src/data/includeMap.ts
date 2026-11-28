@@ -15,10 +15,16 @@ export interface MapNode {
   kind: MapKind;
   /** 0 for sources, then by depth; externals last. */
   column: number;
-  /** Time: the front end of a source's units; of a header, it and what is below it. */
+  /**
+   * Time: of a source, its units' compiler runs; of a header, the front end's for it and what is below it, and optimizing the
+   * functions defined in those; not the instances of templates their lines request.
+   */
   value: number;
   /** The part of it that is the file itself, not what it includes; all of it for a source. */
   own: number;
+  /** Of those, optimization. */
+  back: number;
+  backOwn: number;
   units: Set<number>;
 }
 
@@ -57,7 +63,7 @@ export const buildIncludeMap = once((m: Model): IncludeMap | null => {
     let n = nodes.get(file);
     if (!n) {
       const kind: MapKind = sources.has(file) ? "source" : project ? "project" : "external";
-      nodes.set(file, (n = { file, kind, column: 0, value: 0, own: 0, units: new Set() }));
+      nodes.set(file, (n = { file, kind, column: 0, value: 0, own: 0, back: 0, backOwn: 0, units: new Set() }));
     }
     return n;
   };
@@ -105,14 +111,16 @@ export const buildIncludeMap = once((m: Model): IncludeMap | null => {
     if (n.kind === "source") n.column = 0;
     const header = m.included.get(n.file);
     if (n.kind === "source" || !header) continue;
-    n.value = header.total;
-    n.own = header.own;
+    Object.assign(n, timeOf(header));
   }
   for (const u of m.units) {
     const n = nodes.get(m.view.units.source[u]);
     if (!n) continue;
-    n.value += m.frontEndWork(u);
+    const t = unitTime(m, u);
+    n.value += t.value;
+    n.back += t.back;
     n.own = n.value;
+    n.backOwn = n.back;
   }
   return { nodes, edges, columns: deepest + 2, byUnit };
 });
@@ -240,14 +248,29 @@ export function highlightEdge(map: IncludeMap, edge: MapEdge): Highlight {
   return h;
 }
 
+type Times = Pick<MapNode, "value" | "own" | "back" | "backOwn">;
+const NO_TIME: Times = { value: 0, own: 0, back: 0, backOwn: 0 };
+
+/** A header's times, as a node has them: the front end's and optimization. */
+function timeOf(t: { own: number; total: number; back: { own: number; total: number } }): Times {
+  return { value: t.total + t.back.total, own: t.own + t.back.own, back: t.back.total, backOwn: t.back.own };
+}
+
+/** A unit's run, as its source's node has it. */
+function unitTime(m: Model, u: number): Times {
+  const value = m.unitWork(u);
+  const back = m.unitOptimization(u);
+  return { value, own: value, back, backOwn: back };
+}
+
 /** A part of a graph: edges with the units they are in there, and the nodes at their ends. Columns that get empty are left out. */
-function part(nodes: Iterable<MapNode>, edges: { edge: MapEdge; units: Set<number> }[], time: (n: MapNode) => { total: number; own: number }): IncludeMap {
+function part(nodes: Iterable<MapNode>, edges: { edge: MapEdge; units: Set<number> }[], time: (n: MapNode) => Times): IncludeMap {
   const list = [...new Set(nodes)];
   const used = [...new Set(list.map((n) => n.column))].sort((a, b) => a - b);
   const copy = new Map<MapNode, MapNode>(
     list.map((n) => {
       const t = time(n);
-      return [n, { ...n, column: used.indexOf(n.column), value: t.total, own: t.own, units: new Set<number>() }];
+      return [n, { ...n, ...t, column: used.indexOf(n.column), units: new Set<number>() }];
     }),
   );
   const byUnit = new Map<number, MapEdge[]>();
@@ -276,7 +299,7 @@ export function mapAround(map: IncludeMap, file: Sid): IncludeMap | null {
       const bits = edges.get(edge);
       return bits ? [{ edge, units: unitsIn(bits) }] : [];
     }),
-    (x) => ({ total: x.value, own: x.own }),
+    (x) => x,
   );
 }
 
@@ -284,12 +307,15 @@ export function mapAround(map: IncludeMap, file: Sid): IncludeMap | null {
 export function mapOfUnit(m: Model, map: IncludeMap, u: number): IncludeMap | null {
   const edges = map.byUnit.get(u);
   if (!edges) return null;
-  const own = m.frontEndWork(u);
   const source = m.view.units.source[u];
   return part(
     new Set(edges.flatMap((e) => [e.from, e.to])),
     edges.map((edge) => ({ edge, units: new Set([u]) })),
-    (n) => (n.file === source ? { total: own, own } : m.included.get(n.file)?.byUnit.get(u) ?? { total: 0, own: 0 }),
+    (n) => {
+      if (n.file === source) return unitTime(m, u);
+      const t = m.included.get(n.file)?.byUnit.get(u);
+      return t ? timeOf(t) : NO_TIME;
+    },
   );
 }
 

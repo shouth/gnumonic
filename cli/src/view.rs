@@ -29,7 +29,7 @@ use crate::scope;
 use crate::strings::{Sid, Strings};
 use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/24";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/26";
 
 /// The parts of the view.
 pub struct View<'a> {
@@ -58,26 +58,20 @@ pub struct FunctionFact {
     pub name: String,
     /// The front end's time in its body and optimization: measured.
     pub itself_ns: u64,
-    /// The instances it requests first; estimated so much of so many samples.
-    pub requested: crate::headers::Time,
     pub units: u32,
     pub file: Option<String>,
-}
-
-impl FunctionFact {
-    pub fn with_ns(&self) -> u64 {
-        self.itself_ns + self.requested.ns
-    }
 }
 
 /// A header the project includes.
 pub struct HeaderFact {
     pub path: String,
     pub units: usize,
-    /// The front end's time for it and what it includes, and for it alone:
-    /// reading and the rest, estimated so much of so many samples.
-    pub with: crate::headers::Time,
+    /// The front end's time for it alone, without what it includes: reading
+    /// and the rest, estimated so much of so many samples; not the instances
+    /// its lines request. Then optimizing the functions defined in it, but
+    /// instances.
     pub itself: crate::headers::Time,
+    pub back_ns: u64,
     pub bytes: Option<u64>,
 }
 
@@ -304,6 +298,9 @@ struct FunctionColumns {
     file: Vec<Sid>,
     line: Vec<i64>,
     passes_ns: Vec<u64>,
+    /// The file whose code it is, as the front end has its body: of an
+    /// instance, the one that requests it first.
+    placed: Vec<Sid>,
     /// The part of it in the passes of all_passes, where GCC optimizes a
     /// function and generates its code after looking at the whole unit.
     main_ns: Vec<u64>,
@@ -413,7 +410,8 @@ struct HeaderColumns {
     /// With the files below it.
     below_ns: Vec<u64>,
     /// The front end's time for the file but reading it (its functions'
-    /// bodies, what it declares, what its lines request), summed over units;
+    /// bodies, what it declares; not the instances its lines request), summed over
+    /// units;
     /// the part of it estimated from samples, and how many those are.
     front_own_ns: Vec<u64>,
     front_own_estimated_ns: Vec<u64>,
@@ -422,6 +420,10 @@ struct HeaderColumns {
     front_below_ns: Vec<u64>,
     front_below_estimated_ns: Vec<u64>,
     front_below_samples: Vec<u64>,
+    /// Optimizing the functions defined in it, but instances, summed over
+    /// units; and with the files below it.
+    back_own_ns: Vec<u64>,
+    back_below_ns: Vec<u64>,
     /// Files below it, in any unit.
     below_files: Vec<u32>,
     /// The times in each unit whose includes lead to it.
@@ -439,6 +441,8 @@ struct HeaderUnitColumns {
     /// below it.
     front_own_ns: Vec<u64>,
     front_below_ns: Vec<u64>,
+    back_own_ns: Vec<u64>,
+    back_below_ns: Vec<u64>,
 }
 
 #[derive(Serialize, Default)]
@@ -470,7 +474,7 @@ pub fn facts(session: &Session, summary: &Summary, limits: &Limits) -> Facts {
     let requests = requests::analyze(records, functions, &summary.project);
     let mut sources = requests::Sources::new(summary.project.root(), None);
     let mut strings = Strings::default();
-    let (_, by_file, _, function_requests) = requests.unit_front_ends(
+    let (_, by_file, _, _) = requests.unit_front_ends(
         records,
         functions,
         limits,
@@ -484,24 +488,16 @@ pub fn facts(session: &Session, summary: &Summary, limits: &Limits) -> Facts {
     );
     let header_fronts =
         crate::headers::front_ends(records, &summary.project, &summary.headers, &by_file);
-    let optimized = optimized_functions(records, functions, &mut strings);
+    let optimized = optimized_functions(records, functions, &by_file, &mut strings);
     let unoptimized = unoptimized_functions(records, functions, &optimized, &mut strings);
-    let keys: HashSet<Sid> = optimized
-        .key
-        .iter()
-        .chain(&unoptimized.key)
-        .copied()
-        .collect();
-    let requested = function_requests.totals(&keys);
     Facts {
         functions: function_facts(
             &optimized,
             &unoptimized,
             functions,
-            &requested,
             &strings.table,
         ),
-        templates: requests.template_facts(limits),
+        templates: template_facts(requests.template_facts(limits), functions),
         headers: header_facts(&summary.headers, &header_fronts),
     }
 }
@@ -585,7 +581,7 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         timevars: timevars(records, &mut strings),
         limits: limits.resolved(),
     };
-    let optimized = optimized_functions(records, functions, &mut strings);
+    let optimized = optimized_functions(records, functions, &by_file, &mut strings);
     let unoptimized = unoptimized_functions(records, functions, &optimized, &mut strings);
     let keys: HashSet<Sid> = optimized
         .key
@@ -600,10 +596,9 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
             &optimized,
             &unoptimized,
             functions,
-            &requested,
             &strings.table,
         ),
-        templates: requests.template_facts(limits),
+        templates: template_facts(requests.template_facts(limits), functions),
         headers: header_facts(&summary.headers, &header_fronts),
     };
     let file_groups = {
@@ -747,11 +742,13 @@ fn groups(functions: &Functions, strings: &mut Strings) -> GroupColumns {
 fn optimized_functions(
     records: &[Invocation],
     functions: &Functions,
+    by_file: &[requests::UnitFiles],
     strings: &mut Strings,
 ) -> FunctionColumns {
     let mut c = FunctionColumns::default();
     for (unit, (r, rows)) in records.iter().zip(&functions.rows).enumerate() {
-        for (f, row) in r.functions.iter().zip(rows) {
+        let placed = &by_file[unit].placed;
+        for (i, (f, row)) in r.functions.iter().zip(rows).enumerate() {
             let Some(key) = row.key.filter(|_| f.passes_ns > 0) else {
                 continue;
             };
@@ -764,6 +761,12 @@ fn optimized_functions(
             c.file.push(strings.opt(file));
             c.line.push(f.line);
             c.passes_ns.push(f.passes_ns);
+            // Where the front end is not told by files (C): where it is defined.
+            let at = match placed.is_empty() {
+                true => file,
+                false => placed.get(i).and_then(Option::as_deref),
+            };
+            c.placed.push(strings.opt(at));
             let main = f
                 .pass_times
                 .iter()
@@ -1091,10 +1094,15 @@ fn headers(
     for ((row, h), fronts) in headers.iter().enumerate().zip(fronts) {
         let mut own = crate::headers::Time::default();
         let mut below = crate::headers::Time::default();
+        let (mut back_own, mut back_below) = (0, 0);
         for f in fronts {
             own.add(f.own);
             below.add(f.below);
+            back_own += f.back_own;
+            back_below += f.back_below;
         }
+        c.back_own_ns.push(back_own);
+        c.back_below_ns.push(back_below);
         c.front_own_ns.push(own.ns);
         c.front_own_estimated_ns.push(own.estimated_ns);
         c.front_own_samples.push(own.samples);
@@ -1115,6 +1123,8 @@ fn headers(
             c.by_unit.below_ns.push(u.below_ns);
             c.by_unit.front_own_ns.push(f.own.ns);
             c.by_unit.front_below_ns.push(f.below.ns);
+            c.by_unit.back_own_ns.push(f.back_own);
+            c.by_unit.back_below_ns.push(f.back_below);
         }
     }
     c
@@ -1139,7 +1149,6 @@ fn function_facts(
     optimized: &FunctionColumns,
     unoptimized: &UnoptimizedColumns,
     functions: &Functions,
-    requested: &requests::RequestedTotals,
     strings: &[String],
 ) -> Vec<FunctionFact> {
     struct Of {
@@ -1171,16 +1180,6 @@ fn function_facts(
             units: BTreeSet::new(),
         });
     }
-    let requested: HashMap<Sid, crate::headers::Time> = (0..requested.key.len())
-        .map(|i| {
-            let time = crate::headers::Time {
-                ns: requested.ns[i],
-                estimated_ns: requested.estimated_ns[i],
-                samples: requested.samples[i],
-            };
-            (requested.key[i], time)
-        })
-        .collect();
     let name = |s: Sid| usize::try_from(s).ok().map(|s| strings[s].clone());
     let mut facts: Vec<FunctionFact> = by_key
         .into_iter()
@@ -1195,15 +1194,14 @@ fn function_facts(
             FunctionFact {
                 name: name(of.name).unwrap_or_default(),
                 itself_ns: of.passes_ns + body_ns,
-                requested: requested.get(&key).copied().unwrap_or_default(),
                 units,
                 file: name(of.file),
             }
         })
         .collect();
     facts.sort_by(|a, b| {
-        b.with_ns()
-            .cmp(&a.with_ns())
+        b.itself_ns
+            .cmp(&a.itself_ns)
             .then_with(|| a.name.cmp(&b.name))
     });
     facts
@@ -1211,6 +1209,24 @@ fn function_facts(
 
 /// The headers the project includes, by the front end's time for them and
 /// what they include.
+/// Templates with the optimization of their instances, by their time.
+fn template_facts(
+    mut facts: Vec<requests::TemplateFact>,
+    functions: &Functions,
+) -> Vec<requests::TemplateFact> {
+    let back: HashMap<&str, u64> = functions
+        .groups
+        .iter()
+        .map(|g| (g.name.as_str(), g.passes_ns))
+        .collect();
+    for t in &mut facts {
+        t.back_ns = back.get(t.name.as_str()).copied().unwrap_or(0);
+    }
+    let time = |t: &requests::TemplateFact| t.own_ns + t.back_ns;
+    facts.sort_by(|a, b| time(b).cmp(&time(a)).then_with(|| a.name.cmp(&b.name)));
+    facts
+}
+
 fn header_facts(
     headers: &[HeaderTotal],
     fronts: &[Vec<crate::headers::HeaderFront>],
@@ -1220,27 +1236,25 @@ fn header_facts(
         .zip(fronts)
         .filter(|(h, _)| h.included_by_project && !h.is_source)
         .map(|(h, fronts)| {
-            let mut with = crate::headers::Time {
-                ns: h.below_ns,
-                ..Default::default()
-            };
             let mut itself = crate::headers::Time {
                 ns: h.own_ns,
                 ..Default::default()
             };
+            let mut back_ns = 0;
             for f in fronts {
-                with.add(f.below);
                 itself.add(f.own);
+                back_ns += f.back_own;
             }
             HeaderFact {
                 path: h.path.clone(),
                 units: h.units_including,
-                with,
                 itself,
+                back_ns,
                 bytes: h.bytes,
             }
         })
         .collect();
-    facts.sort_by(|a, b| b.with.ns.cmp(&a.with.ns).then_with(|| a.path.cmp(&b.path)));
+    let time = |h: &HeaderFact| h.itself.ns + h.back_ns;
+    facts.sort_by(|a, b| time(b).cmp(&time(a)).then_with(|| a.path.cmp(&b.path)));
     facts
 }

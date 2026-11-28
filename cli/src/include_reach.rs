@@ -4,9 +4,9 @@
 // directives of a unit, also those that read nothing because the file was
 // already read, and the time the unit spent preprocessing these files.
 //
-// A file that was read several times (one without an include guard) counts with
-// the reads from files below the header, and any file with at least its longest
-// read, wherever that was.
+// A file that was read several times (one without an include guard) counts
+// with all its reads in the unit, as any other file below counts with all the
+// front end did for it, wherever it was read from.
 //
 // Where a file was read first depends on the order of includes; what is below
 // a header does not. It is what the unit spends on it now, not what leaving
@@ -24,8 +24,6 @@ pub struct Reach {
     /// Time preprocessing each file itself, without the files it includes;
     /// all reads of it.
     pub own_ns: Vec<u64>,
-    /// The reads of each file: the file it was included from, and that time.
-    reads: Vec<Vec<(usize, u64)>>,
     /// For each file, the files below it and itself, as bits.
     below: Vec<Vec<u64>>,
 }
@@ -51,7 +49,8 @@ impl Reach {
             })
             .collect();
 
-        let main = id(display(r.unit.main_input.as_deref().unwrap_or("")));
+        // The unit's source is one of the files, also with no include.
+        id(display(r.unit.main_input.as_deref().unwrap_or("")));
 
         let n = files.len();
         let mut own: Vec<u64> = inc.nodes.iter().map(|&(_, _, ns)| ns).collect();
@@ -60,14 +59,10 @@ impl Reach {
                 *p = p.saturating_sub(ns);
             }
         }
-        let mut reads: Vec<Vec<(usize, u64)>> = vec![Vec::new(); n];
-        for (&(file, parent, _), ns) in inc.nodes.iter().zip(own) {
-            let includer = match usize::try_from(parent) {
-                Ok(p) => inc.nodes.get(p).and_then(|&(f, _, _)| of_file.get(f)),
-                Err(_) => Some(&main),
-            };
-            if let (Some(&f), Some(&from)) = (of_file.get(file), includer) {
-                reads[f].push((from, ns));
+        let mut own_ns = vec![0; n];
+        for (&(file, _, _), ns) in inc.nodes.iter().zip(own) {
+            if let Some(&f) = of_file.get(file) {
+                own_ns[f] += ns;
             }
         }
         let mut includes: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -82,34 +77,9 @@ impl Reach {
         }
         Some(Reach {
             files,
-            own_ns: reads
-                .iter()
-                .map(|r| r.iter().map(|&(_, ns)| ns).sum())
-                .collect(),
-            reads,
+            own_ns,
             below: below(&includes),
         })
-    }
-
-    /// The time of a file below another one.
-    pub fn below_ns(&self, top: usize, file: usize) -> u64 {
-        let reads = &self.reads[file];
-        let inside: u64 = match reads.as_slice() {
-            [] => 0,
-            [(_, ns)] => *ns,
-            _ if top == file => self.own_ns[file],
-            _ => reads
-                .iter()
-                .filter(|&&(from, _)| self.is_below(top, from))
-                .map(|&(_, ns)| ns)
-                .sum(),
-        };
-        let longest = reads.iter().map(|&(_, ns)| ns).max().unwrap_or(0);
-        inside.max(longest)
-    }
-
-    fn is_below(&self, top: usize, file: usize) -> bool {
-        self.below[top][file / 64] >> (file % 64) & 1 != 0
     }
 
     /// The files below a file and itself.
@@ -206,7 +176,7 @@ mod tests {
         let file = r.files.iter().position(|f| f == name).unwrap();
         let mut names: Vec<_> = r.below(file).map(|f| r.files[f].clone()).collect();
         names.sort();
-        (r.below(file).map(|f| r.below_ns(file, f)).sum(), names)
+        (r.below(file).map(|f| r.own_ns[f]).sum(), names)
     }
 
     #[test]
@@ -263,10 +233,9 @@ mod tests {
             ]),
             &[0, 1, 2, 1, 0, 1],
         );
-        // string: 10, and memory once; not less than its longest read.
-        assert_eq!(under(&r, "string").0, 10 + 7);
-        // iostream: 1, string 10, and memory from both.
-        assert_eq!(under(&r, "iostream").0, 1 + 10 + 11);
+        // string: 10, and memory with all its reads, wherever they are.
+        assert_eq!(under(&r, "string").0, 10 + 18);
+        assert_eq!(under(&r, "iostream").0, 1 + 10 + 18);
         assert_eq!(under(&r, "memory").0, 18);
         assert_eq!(under(&r, "a.cc").0, 1 + 10 + 18);
     }
@@ -286,7 +255,7 @@ mod tests {
         );
         // string twice, 5 + 2, and memory 5; a read within itself counts once.
         assert_eq!(under(&r, "string").0, 12);
-        // From memory, string was read once more (2); its longest read was 5.
-        assert_eq!(under(&r, "memory").0, 10);
+        // From memory too: string with both its reads.
+        assert_eq!(under(&r, "memory").0, 12);
     }
 }

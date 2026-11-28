@@ -296,7 +296,7 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
   const click = (t: Target) => setSelected(same(selected, t) ? null : t);
   const what = (n: MapNode) =>
     n.kind === "source"
-      ? `${dur(n.value)} front end` + (single ? "" : ` in ${plural(n.units.size, "unit")}`)
+      ? `${dur(n.value)} compiling` + (single ? "" : ` in ${plural(n.units.size, "unit")}`)
       : `${dur(n.value)} with includes` + (single ? "" : `, in ${plural(n.units.size, "unit")}`);
   const about = (e: MapEdge) =>
     single ? (e.read.size ? "It read the file" : "The file was already read") : `in ${plural(e.units.size, "unit")}; it read the file in ${e.read.size}, in the others that was already read`;
@@ -510,6 +510,9 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
           <rect className="ground" x={-1} y={-1} width={WIDE + 2} height={BOX + 2} rx={4} />
           <rect className="box" width={WIDE} height={BOX} rx={3} />
           <rect className="fill" width={Math.max(WIDE * share(n), 2)} height={BOX} rx={3} style={{ "--strength": `${FAINT + (100 - FAINT) * share(n)}%` } as CSSProperties} />
+          {n.back > 0 && (
+            <rect className="fill back" x={Math.max(WIDE * share(n), 2) * (1 - n.back / n.value)} width={Math.max(WIDE * share(n), 2) * (n.back / n.value)} height={BOX} rx={3} style={{ "--strength": `${FAINT + (100 - FAINT) * share(n)}%` } as CSSProperties} />
+          )}
           {n.kind !== "source" && <rect className="over" width={Math.max(WIDE * share(n), 2)} height={BOX} rx={3} fill={`url(#${hatch})`} />}
         </g>
       )),
@@ -606,14 +609,17 @@ function IconButton({ icon, onClick, label }: { icon: keyof typeof ICONS; onClic
 function Legend({ single, most }: { single: boolean; most: number }) {
   return (
     <div className="im-legend">
-      <span title="Filled by its front end's time, without garbage collection and gnumonic's own">
+      <span title="Filled by the time of its compiler run, without garbage collection and gnumonic's own; at the end, orange, its optimization phases">
         <i className="im-swatch source" /> unit
       </span>
-      <span title={"Filled by the front end's time for it and all it includes: reading them, their functions' bodies, what they declare and what their lines request" + (single ? "" : ", in all units") + "; partly estimated from samples"}>
+      <span title={"Filled by what it and all it includes bring: the front end's time for them (reading them, their functions' bodies and what they declare), and at the end, orange, optimizing the functions defined in them; not the instances of templates their lines request, which are where they are requested first" + (single ? "" : ", in all units") + "; partly estimated from samples"}>
         <i className="im-swatch project" /> project header
       </span>
-      <span title={"Filled by the front end's time for it and all it includes" + (single ? "" : ", in all units") + "; partly estimated from samples"}>
+      <span title={"Filled by what it and all it includes bring: the front end's time and optimization" + (single ? "" : ", in all units") + "; partly estimated from samples"}>
         <i className="im-swatch external" /> header from outside
+      </span>
+      <span title="Optimizing the functions defined in the files, but templates' instances. A function inlined into another is optimized as part of that one, in its file">
+        <i className="im-swatch back" /> optimization
       </span>
       <span title="A full box of a header">full: {dur(most)}</span>
       <span title={single ? "The include read the file" : "The include read the file in some unit"}>
@@ -700,11 +706,15 @@ function Selected(p: {
   return (
     <SelectionBar kind={kind} name={named(target, m.str(target.file))} mono links={pages([target])} onClose={onClose}>
       {target.kind === "source" ? (
-        <Fact value={dur(target.value)} label="front end" title="Without garbage collection and gnumonic's own time" />
+        <>
+          <Fact value={dur(target.value)} label="compiling" title="Its compiler run, without garbage collection and gnumonic's own time" />
+          <Fact value={dur(target.back)} label="optimization" title="Of it, the optimization phases: lowering, interprocedural passes, optimizing and generating code" />
+        </>
       ) : (
         <>
-          <Fact value={dur(target.own)} label="itself" title={"The front end's time for it, without what it includes: reading it, its functions' bodies, what it declares and what its lines request" + (single ? "" : ", in all units") + "; partly estimated from samples"} />
+          <Fact value={dur(target.own)} label="itself" title={"The front end's time for it, without what it includes (reading it, its functions' bodies and what it declares), and optimizing the functions defined in it" + (single ? "" : ", in all units") + "; partly estimated from samples"} />
           <Fact value={dur(target.value)} label="with includes" title={"The same for it and all it includes" + (single ? "" : ", in all units")} />
+          <Fact value={dur(target.back)} label="optimization" title="Of it with includes, optimizing the functions defined in them, but templates' instances; a function inlined into another is optimized as part of that one" />
         </>
       )}
       {!single && <Fact value={target.units.size} label={target.units.size === 1 ? "unit" : "units"} />}

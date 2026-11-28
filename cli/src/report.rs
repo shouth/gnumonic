@@ -319,13 +319,8 @@ fn functions_section(out: &mut String, facts: &Facts, top: usize) {
         .iter()
         .take(top)
         .map(|f| {
-            let with = Time {
-                ns: f.with_ns(),
-                ..f.requested
-            };
             vec![
                 abbreviate_templates(&f.name, MAX_NAME),
-                time(with),
                 duration(f.itself_ns),
                 f.units.to_string(),
                 short_location(f.file.as_deref().unwrap_or("")).to_owned(),
@@ -334,39 +329,37 @@ fn functions_section(out: &mut String, facts: &Facts, top: usize) {
         .collect();
     table(
         out,
-        &[
-            "function",
-            "with requests*",
-            "itself",
-            "units",
-            "defined in",
-        ],
-        &[false, true, true, true, false],
+        &["function", "time", "units", "defined in"],
+        &[false, true, true, false],
         &rows,
     );
     let _ = writeln!(
         out,
-        "  itself: the front end's time in its body, and optimization; measured\n  \
-         * and the instances it requests first, estimated from samples (\u{2248}); an instance is in\n  \
-         the time of each function that requests it first in some unit, so rows overlap"
+        "  the front end's time in its body, and its optimization; measured, and rows do not overlap"
     );
 }
 
 fn templates_section(out: &mut String, facts: &Facts, top: usize) {
     let _ = writeln!(
         out,
-        "\nTemplates (front end with what they request, all units)"
+        "\nTemplates (front end and optimization of their instances, all units)"
     );
     let rows: Vec<Vec<String>> = facts
         .templates
         .iter()
         .take(top)
         .map(|t| {
+            // Of so many of its samples as its time is of the whole.
+            let samples = t.samples * t.own_ns / t.ns.max(1);
             vec![
                 abbreviate_templates(&t.name, MAX_NAME),
-                estimate(t.ns, t.samples),
-                // Of so many of its samples as its time is of the whole.
-                estimate(t.own_ns, t.samples * t.own_ns / t.ns.max(1)),
+                if t.own_ns > t.back_ns {
+                    estimate(t.own_ns + t.back_ns, samples)
+                } else {
+                    duration(t.own_ns + t.back_ns)
+                },
+                estimate(t.own_ns, samples),
+                duration(t.back_ns),
                 t.units.to_string(),
                 t.instances.to_string(),
                 short_location(t.file.as_deref().unwrap_or("")).to_owned(),
@@ -377,36 +370,42 @@ fn templates_section(out: &mut String, facts: &Facts, top: usize) {
         out,
         &[
             "template",
-            "with requests*",
-            "itself",
+            "time",
+            "front end",
+            "optimization",
             "units",
             "instances",
             "defined in",
         ],
-        &[false, true, true, true, true, false],
+        &[false, true, true, true, true, true, false],
         &rows,
     );
     let _ = writeln!(
         out,
-        "  itself: processing its instances, estimated from samples (\u{2248})\n  \
-         * and what they request; what several templates request is in the time of each, so rows overlap"
+        "  processing its instances, without the instances they request, estimated from samples (\u{2248}),\n  \
+         and optimizing those that are functions, measured; rows do not overlap"
     );
 }
 
 fn headers_section(out: &mut String, facts: &Facts, top: usize) {
     let _ = writeln!(
         out,
-        "\nHeaders included by the project (front end, all units)"
+        "\nHeaders included by the project (front end and optimization, all units)"
     );
     let rows: Vec<Vec<String>> = facts
         .headers
         .iter()
         .take(top)
         .map(|h| {
+            let all = Time {
+                ns: h.itself.ns + h.back_ns,
+                ..h.itself
+            };
             vec![
                 h.path.clone(),
-                time(h.with),
+                time(all),
                 time(h.itself),
+                duration(h.back_ns),
                 h.units.to_string(),
                 h.bytes.map(bytes_short).unwrap_or_default(),
             ]
@@ -414,15 +413,15 @@ fn headers_section(out: &mut String, facts: &Facts, top: usize) {
         .collect();
     table(
         out,
-        &["header", "with includes", "itself", "units", "size"],
-        &[false, true, true, true, true],
+        &["header", "time", "front end", "optimization", "units", "size"],
+        &[false, true, true, true, true, true],
         &rows,
     );
     let _ = writeln!(
         out,
-        "  the front end's time for the header (and all it includes): reading it, what it declares, its\n  \
-         functions' bodies and what their lines request, partly estimated from samples (\u{2248}); headers\n  \
-         include the same files, so rows overlap, and it is not what leaving one out would save"
+        "  the header itself, without what it includes: reading it, what it declares and its functions'\n  \
+         bodies, partly estimated from samples (\u{2248}), and optimizing the functions defined in it; not the\n  \
+         instances of templates its lines request, which are where they are requested first; rows do not overlap"
     );
 }
 

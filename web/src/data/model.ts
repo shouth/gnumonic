@@ -97,7 +97,8 @@ export interface HeaderEntry {
   bytes: number | null;
   /**
    * The front end's time for it, and for it with the files below it along all #include directives: reading them, their
-   * functions' bodies, what they declare and what their lines request.
+   * functions' bodies and what they declare; not the instances of templates their lines request, which depend on what was
+   * requested before (those are in the trees of requests).
    */
   own: number;
   total: number;
@@ -105,10 +106,12 @@ export interface HeaderEntry {
   estimated: { own: [number, number]; total: [number, number] };
   /** Of those, reading (preprocessing). */
   read: { own: number; total: number };
+  /** Optimizing the functions defined in it, but templates' instances, and with the files below it. */
+  back: { own: number; total: number };
   /** How many files are below it, in any unit. */
   count: number;
   /** The times in each unit whose includes lead to it. */
-  byUnit: Map<number, { own: number; total: number }>;
+  byUnit: Map<number, { own: number; total: number; back: { own: number; total: number } }>;
 }
 
 /** A node of the front end's time in function bodies (see BodyTrees). */
@@ -212,6 +215,9 @@ export interface Model {
   frontEndOfFile(file: Sid): UnitFrontEnd | null;
   /** A unit's front end without garbage collection and gnumonic's own time. */
   frontEndWork(unit: number): number;
+  /** The time of a unit's compiler run, but garbage collection and gnumonic's own; and of its optimization phases. */
+  unitWork(unit: number): number;
+  unitOptimization(unit: number): number;
   /** The same over all units for the functions defined in a file. */
   /** A function by its printed name, when no other has that (names have no parameters). */
   fnByName: Map<Sid, FnEntry>;
@@ -338,11 +344,11 @@ function unitDetails(load: (unit: number) => Promise<UnitDetails>) {
   };
 }
 
+/** GCC's phases that optimize, between the front end and writing the output. */
+const OPTIMIZATION_PHASES = new Set(["lowering", "ipa", "late_ipa", "optimize_codegen"]);
+
 /** The front end's time in a function's body and that of its optimization. */
 export const timeOfFn = (f: FnEntry) => f.total + Math.max(f.bodies?.ns ?? 0, f.body);
-
-/** A function's time with what it requests first; those of different functions overlap. */
-export const timeWithRequests = (m: Model, f: FnEntry) => timeOfFn(f) + (m.requested(f.key)?.ns ?? 0);
 
 /** The front end's and optimization time of a function or template. */
 export const timeOf = (g: GroupEntry) => g.total + g.frontEnd;
@@ -501,9 +507,10 @@ export function buildModel(
     own: H.own_ns[i] + H.front_own_ns[i], total: H.below_ns[i] + H.front_below_ns[i], count: H.below_files[i], byUnit: new Map(),
     estimated: { own: [H.front_own_estimated_ns[i], H.front_own_samples[i]], total: [H.front_below_estimated_ns[i], H.front_below_samples[i]] },
     read: { own: H.own_ns[i], total: H.below_ns[i] },
+    back: { own: H.back_own_ns[i], total: H.back_below_ns[i] },
   }));
   const B = H.by_unit;
-  B.row.forEach((row, i) => included[row].byUnit.set(B.unit[i], { own: B.own_ns[i] + B.front_own_ns[i], total: B.below_ns[i] + B.front_below_ns[i] }));
+  B.row.forEach((row, i) => included[row].byUnit.set(B.unit[i], { own: B.own_ns[i] + B.front_own_ns[i], total: B.below_ns[i] + B.front_below_ns[i], back: { own: B.back_own_ns[i], total: B.back_below_ns[i] } }));
 
   const headers = included.filter((h) => !h.source);
   const groups = [...groupMap.values()].sort((a, b) => timeOf(b) - timeOf(a));
@@ -544,6 +551,14 @@ export function buildModel(
       const U = view.units;
       return (u: number) => U.phases[p][u] - U.gc_phases[p][u] - U.own_phases[p][u];
     })(),
+    unitWork: (u: number) => {
+      const U = view.units;
+      return view.phases.reduce((a, _, p) => a + U.phases[p][u] - U.gc_phases[p][u] - U.own_phases[p][u], 0);
+    },
+    unitOptimization: (u: number) => {
+      const U = view.units;
+      return view.phases.reduce((a, x, p) => (OPTIMIZATION_PHASES.has(x.name) ? a + U.phases[p][u] - U.gc_phases[p][u] - U.own_phases[p][u] : a), 0);
+    },
     groups,
     groupMap,
     templates,

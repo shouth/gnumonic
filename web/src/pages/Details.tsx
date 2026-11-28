@@ -3,10 +3,10 @@
 // One unit, one function or template, one header.
 
 import { useMemo } from "react";
-import { rowsOf, type FnEntry, type Model } from "../data/model";
+import { rowsOf, timeOfFn, type FnEntry, type Model } from "../data/model";
 import type { FlameNode } from "../data/flame";
 import { TEMPLATE_KINDS } from "./Lists";
-import { abbreviate, bytes, dur, estimate, functionParts, headerTime, pct, plural, size } from "../format";
+import { abbreviate, bytes, dur, estimate, functionParts, headerTime, partlyEstimated, pct, plural, size } from "../format";
 
 const count = (n: number) => n.toLocaleString("en-US");
 import { href } from "../route";
@@ -14,10 +14,10 @@ import { Table } from "../components/Table";
 import { IncludeMap } from "../components/IncludeMap";
 import { buildIncludeMap, mapAround, mapOfUnit } from "../data/includeMap";
 import { Timeline } from "../components/Timeline";
-import { Fact, FoldedSection, Name, NotFound, PageHead, Section } from "../components/ui";
+import { Fact, FoldedSection, Name, NotFound, PageHead, Section, SelectionBar } from "../components/ui";
 import { UnitBars } from "../components/UnitBars";
 import { TimeTree } from "../components/TimeTree";
-import { fileTree, functionTree, functionUnits, requestTree, templateUnits, unitTree } from "../data/flame";
+import { fileTree, functionTree, functionUnits, requestTree, unitTree } from "../data/flame";
 import { Timevars } from "../components/Timevars";
 
 
@@ -97,7 +97,7 @@ function DefinedIn({ m, file, line }: { m: Model; file: number; line?: number })
 export function FunctionPage({ m, k }: { m: Model; k: number }) {
   const f = m.fnMap.get(k);
   const tree = useMemo(() => (f ? functionTree(m, f) : null), [m, f]);
-  const units = useMemo(() => (f && tree ? functionUnits(m, f, tree.value) : null), [m, f, tree]);
+  const units = useMemo(() => (f ? functionUnits(m, f) : null), [m, f]);
   if (!f) return <NotFound />;
   const header = f.origin && m.headerOfPlace(m.str(f.origin.place));
   return (
@@ -122,7 +122,7 @@ export function FunctionPage({ m, k }: { m: Model; k: number }) {
       {tree && (
         <Section
           title="Front end and optimization"
-          aside={<span className="head-value" title="The front end's time in its body, and the time of the optimization passes, summed over units">{dur(tree.value)}</span>}
+          aside={<span className="head-value" title="The front end's time in its body, and the time of the optimization passes, summed over units; without what it requests">{dur(timeOfFn(f))}</span>}
         >
           <TimeTree
             m={m}
@@ -154,7 +154,7 @@ export function FunctionPage({ m, k }: { m: Model; k: number }) {
       )}
       {units && units.children.length > 0 && (
         <Section title="Units" aside={<span className="head-value" title="The same, summed over units">{dur(units.value)}</span>}>
-          <UnitList m={m} root={units} title="Units with its body, that optimize it or whose front end it requests anything of" />
+          <UnitList m={m} root={units} title="Units with its body or that optimize it" />
         </Section>
       )}
     </div>
@@ -220,17 +220,34 @@ function InlinedInto({ m, f }: { m: Model; f: FnEntry }) {
   return <CodeTable m={m} rows={rows} noun="functions" of="Into" />;
 }
 
+/** An instance of a template, with its own time: the front end's (estimated) and its optimization. */
+interface InstanceRow {
+  key: string;
+  label: string;
+  fn?: number;
+  front: number;
+  samples: number;
+  back: number;
+  units?: number;
+}
+
 export function TemplatePage({ m, name }: { m: Model; name: number }) {
   const t = m.templateMap.get(name);
   const details = t && m.templateDetails(t);
-  const trees = useMemo(
-    () => details && { up: requestTree(m, details, "up", m.str(name)), down: requestTree(m, details, "down", m.str(name)) },
-    [m, details, name],
-  );
-  const units = useMemo(() => t && details && templateUnits(m, t, details), [m, t, details]);
-  if (!t || !trees || !units) return <NotFound />;
+  const down = useMemo(() => details && requestTree(m, details, "down", m.str(name)), [m, details, name]);
+  if (!t || !down) return <NotFound />;
+  const g = m.groupMap.get(name);
+  const back = g?.total ?? 0;
   // Estimated, of a part of the samples.
-  const part = (ns: number) => estimate(ns, (t.samples * ns) / t.front);
+  const part = (ns: number) => estimate(ns, (t.samples * ns) / Math.max(t.front, 1));
+  // Its instances, each without what it requests.
+  const rows: InstanceRow[] = down.children
+    .filter((n) => n.kind === "request" || n.kind === "fn")
+    .map((n, i) => {
+      const itself = n.children.length ? n.children.find((c) => c.label === "itself") : n;
+      const fn = typeof n.ref === "number" && m.fnMap.has(n.ref) ? n.ref : undefined;
+      return { key: String(i), label: n.name ?? n.label, fn, front: itself?.value ?? 0, samples: itself?.samples ?? 0, back: fn !== undefined ? m.fnMap.get(fn)!.total : 0, units: n.unitCount };
+    });
   return (
     <div className="page">
       <PageHead kind={TEMPLATE_KINDS[t.kind]} title={m.str(name)} mono sub={
@@ -239,34 +256,34 @@ export function TemplatePage({ m, name }: { m: Model; name: number }) {
         </>
       } />
       <Section
-        title="Instances and what they request"
-        aside={<span className="head-value" title={`The front end's time processing its instances and all they request, estimated from ${t.samples.toLocaleString("en-US")} samples, summed over units`}>{estimate(t.front, t.samples)}</span>}
+        title="Its instances"
+        aside={<span className="head-value" title="The front end's time processing its instances (estimated from samples) and optimizing them, summed over units; without the instances they request">{partlyEstimated(t.own + back, t.own, (t.samples * t.own) / Math.max(t.front, 1))}</span>}
       >
-        <TimeTree
-          m={m}
-          root={trees.down}
-          initiallyOpen={() => false}
-          facts={
-            <>
-              {t.units > 0 && <Fact value={`${t.units} of ${m.nUnits}`} label="units" title="Units that instantiate it or match it" />}
-              {t.instances > 0 && <Fact value={t.instances} label={t.instances === 1 ? "instance" : "instances"} title="Distinct instances (with which arguments) that units instantiate" />}
-              {t.several > 0 && <Fact value={part(t.several)} label="in several units" title="The time of instances that several units have (the same arguments)" />}
-              <Fact value={part(t.own)} label="itself" title="Without what it requests" />
-              {t.functions > 0 && <Fact value={part(t.functions)} label="functions" title="Processing functions, of it and what it requests" />}
-              {t.classes > 0 && <Fact value={part(t.classes)} label="classes" title="Processing classes, of it and what it requests" />}
-              {t.matching > 0 && <Fact value={part(t.matching)} label="matching" title="Matching and substituting templates' arguments (overload resolution, partial specializations, aliases), of it and what it requests" />}
-              {t.variables > 0 && <Fact value={part(t.variables)} label="variables" title="Processing variables and members' initializers, of it and what it requests" />}
-            </>
-          }
+        <SelectionBar name="all instances">
+          {t.units > 0 && <Fact value={`${t.units} of ${m.nUnits}`} label="units" title="Units that instantiate it or match it" />}
+          {t.instances > 0 && <Fact value={t.instances} label={t.instances === 1 ? "instance" : "instances"} title="Distinct instances (with which arguments) that units instantiate" />}
+          <Fact value={part(t.own)} label="front end" title="Processing its instances, without the instances they request; estimated from samples" />
+          {back > 0 && <Fact value={dur(back)} label="optimization" title="Optimizing its instances that are functions; measured" />}
+        </SelectionBar>
+        <Table<InstanceRow>
+          rows={rows}
+          rowKey={(r) => r.key}
+          href={(r) => (r.fn !== undefined ? href.fn(r.fn) : undefined)}
+          noun="instances"
+          sort="time"
+          limit={20}
+          columns={[
+            { id: "name", label: "Instance", value: (r) => r.label, render: (r) => <span className="mono" title={r.label}><Name parts={functionParts(r.label)} /></span> },
+            {
+              id: "time", label: "Time", num: true, bar: true,
+              title: "The front end's time processing it, without what it requests (blue, estimated from samples), and optimizing it (orange), summed over units",
+              value: (r) => r.front + r.back,
+              parts: (r) => [{ value: r.front, tone: "front", hatched: true }, { value: r.back, tone: "back" }],
+              render: (r) => partlyEstimated(r.front + r.back, r.front, r.samples),
+            },
+            { id: "units", label: "Units", num: true, title: "Units that instantiate it", value: (r) => r.units ?? 0, render: (r) => r.units || "–" },
+          ]}
         />
-      </Section>
-      {units.children.length > 0 && (
-        <Section title="Units" aside={<span className="head-value" title="The same, summed over units">{estimate(units.value, t.samples)}</span>}>
-          <UnitList m={m} root={units} title="Units that instantiate it or match it" />
-        </Section>
-      )}
-      <Section title="Requested by">
-        <TimeTree m={m} root={trees.up} initiallyOpen={(n) => n.value >= t.front / 4} chart={false} facts={<Fact value={t.samples.toLocaleString("en-US")} label="samples" title="The samples that its time is of" />} />
       </Section>
     </div>
   );
@@ -298,7 +315,7 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
     return [...c.entries()].map(([f, us]) => ({ f, n: us.size }));
   }, [m, file]);
   const functions = useMemo(() => fileTree(m, file), [m, file]);
-  const by = useMemo(() => new Map([...(h?.byUnit ?? [])].map(([u, t]) => [u, t.total])), [h]);
+  const by = useMemo(() => new Map([...(h?.byUnit ?? [])].map(([u, t]) => [u, t.own + t.back.own] as const).filter(([, ns]) => ns > 0)), [h]);
   const around = useMemo(() => {
     const map = buildIncludeMap(m);
     const around = map && mapAround(map, file);
@@ -309,22 +326,20 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
     <div className="page">
       <PageHead kind="header" title={m.str(file)} mono />
       <Section
-        title="Front end"
-        aside={<span className="head-value" title="The front end's time for the file and all it includes: reading them, their functions' bodies, what they declare and what their lines request; summed over units">{headerTime(h, "total")}</span>}
+        title="Front end and optimization"
+        aside={<span className="head-value" title="The front end's time for the file, without the files it includes (reading it, its functions' bodies and what it declares), and optimizing the functions defined in it; summed over units; not the instances of templates its lines request, which are where they are requested first">{headerTime(h, "own", true)}</span>}
       >
         <UnitBars
           m={m}
           values={by}
-          overlaps
           label="all units"
-          total={h.total}
+          total={h.own + h.back.own}
           partition
           facts={
             <>
-              <Fact value={`${by.size} of ${m.nUnits}`} label="units" title="Units whose includes lead to it" />
-              <Fact value={headerTime(h, "own")} label="itself" title="The same for the file, without what it includes" />
-              <Fact value={dur(h.total - h.own)} label="included" title="The same for the files it includes; other headers may include them, too" />
-              <Fact value={dur(h.read.total)} label="reading" title="Of all of it, preprocessing (and lexing) the file and all it includes" />
+              <Fact value={`${h.byUnit.size} of ${m.nUnits}`} label="units" title="Units whose includes lead to it" />
+              <Fact value={dur(h.read.own)} label="reading" title="Of it, preprocessing (and lexing) the file" />
+              {h.back.own > 0 && <Fact value={dur(h.back.own)} label="optimization" title="Of it, optimizing the functions defined in it, but templates' instances; a function inlined into another is optimized as part of that one" />}
               <Fact value={h.count} label="files" title="Files its includes lead to, in any unit" />
               <Fact value={h.bytes !== null ? size(h.bytes) : "unknown"} label="size" title="Size of the file" />
             </>
@@ -354,7 +369,7 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
       {functions && (
         <Section
           title="Its code"
-          aside={<span className="head-value" title="The front end's time for this file but reading it (what it declares, its functions' bodies, what their lines request), and that of the optimization passes run on the functions defined here, summed over units">{dur(functions.value)}</span>}
+          aside={<span className="head-value" title="The front end's time for this file but reading it (what it declares, its functions' bodies, what their lines request), and that of the optimization passes run on the same functions (those defined here, and the instances its lines request first), summed over units">{dur(functions.value)}</span>}
         >
           <TimeTree
             m={m}

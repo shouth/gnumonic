@@ -60,16 +60,14 @@ async function checkTrees(server, m, wrong) {
   for (const f of m.fns.slice(0, 300)) {
     await m.readDetails([], undefined, f.key);
     const t = F.functionTree(m, f);
-    // As the list has it: its own time and what it requests.
-    const requested = m.requested(f.key)?.ns ?? 0;
-    total(`function ${m.str(f.name)}`, t, f.total + Math.max(f.bodies?.ns ?? 0, f.body) + requested);
+    // As the list has it: its body and its optimization.
+    total(`function ${m.str(f.name)}`, t, f.total + Math.max(f.bodies?.ns ?? 0, f.body));
     walk(`function ${m.str(f.name)}`, t);
-    // Its units' times are all of it, but what is measured of an instance and
-    // rounding; where units' front ends are not told, some bodies are by no unit.
-    const byUnit = F.functionUnits(m, f, t.value);
+    // Its units' times are all of it; bodies in units that do not optimize it are by no unit.
+    const byUnit = F.functionUnits(m, f);
     walk(`function ${m.str(f.name)} by unit`, byUnit);
-    const told = sum(byUnit.children.filter((c) => c.kind === "unit").map((c) => c.value));
-    if (m.frontByUnit(f.key) && Math.abs(told - t.value) > t.value / 50) wrong(`function ${m.str(f.name)}: its units have ${told} of ${t.value}`);
+    // But for less than rounding, which is no part of its own.
+    if (Math.abs(byUnit.value - t.value) > t.value / 1000) wrong(`function ${m.str(f.name)} by unit: ${byUnit.value} instead of ${t.value}`);
   }
   for (const n of m.passSelf(null).keys()) {
     const t = F.passSubtree(m, null, n);
@@ -95,10 +93,14 @@ async function checkTrees(server, m, wrong) {
   for (const file of [...m.headerMap.keys()].slice(0, 100)) {
     const t = F.fileTree(m, file);
     if (t) walk(`file ${m.str(file)}`, t);
-    // Its front end is what the Headers tab has of it, but reading.
+    // Its front end has what the Headers tab has of it, but reading, and also
+    // the instances its lines request.
     const h = m.headerMap.get(file);
     const front = t?.children.find((c) => c.ref === "frontend")?.value ?? 0;
-    if (h.own - h.read.own !== front) wrong(`file ${m.str(file)}: front end ${front} instead of ${h.own - h.read.own}`);
+    if (h.own - h.read.own > front) wrong(`file ${m.str(file)}: front end ${front}, less than ${h.own - h.read.own}`);
+    // And its optimization has the same functions as the front end: what the Headers tab has, and the instances.
+    const back = t?.children.find((c) => c.ref === "backend")?.value ?? 0;
+    if (h.back.own > back) wrong(`file ${m.str(file)}: optimization ${back}, less than ${h.back.own}`);
   }
 }
 

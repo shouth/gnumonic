@@ -11,7 +11,7 @@ use crate::include_reach::Reach;
 use crate::invocation::{Includes, Invocation};
 use crate::paths::{Project, is_pseudo_file};
 use crate::records::in_parallel;
-use crate::requests::FileFrontEnd;
+use crate::requests::UnitFiles;
 
 /// A file as seen through the units' includes: a header, or the source of a
 /// unit that another one includes.
@@ -105,7 +105,7 @@ pub fn analyze(records: &[Invocation], project: &Project) -> Vec<HeaderTotal> {
             let Some(id) = *id else { continue };
             let mut below_ns = 0;
             for b in reach.below(f) {
-                below_ns += reach.below_ns(f, b);
+                below_ns += reach.own_ns[b];
                 files_below[id].extend(ids[b].filter(|_| b != f));
             }
             let own_ns = reach.own_ns[f];
@@ -147,6 +147,10 @@ fn included_by_project(project: &Project, inc: &Includes, paths: &[String], n: u
 pub struct HeaderFront {
     pub own: Time,
     pub below: Time,
+    /// Optimizing the functions defined in it, but instances, and with the
+    /// files below it.
+    pub back_own: u64,
+    pub back_below: u64,
 }
 
 /// A time, the part of it estimated from samples, and how many those are.
@@ -172,7 +176,7 @@ pub fn front_ends(
     records: &[Invocation],
     project: &Project,
     headers: &[HeaderTotal],
-    by_file: &[Vec<FileFrontEnd>],
+    by_file: &[UnitFiles],
 ) -> Vec<Vec<HeaderFront>> {
     let display = |r: &Invocation, path: &str| project.display(&r.process.cwd, path);
     let numbered: Vec<usize> = (0..records.len()).collect();
@@ -189,7 +193,7 @@ pub fn front_ends(
             .map(|(i, f)| (f.as_str(), i))
             .collect();
         let mut of_file = vec![Time::default(); reach.files.len()];
-        for f in &by_file[u] {
+        for f in &by_file[u].files {
             if let Some(&i) = index.get(f.path.as_str()) {
                 of_file[i].add(Time {
                     ns: f.ns,
@@ -198,15 +202,34 @@ pub fn front_ends(
                 });
             }
         }
+        let mut back_of_file = vec![0u64; reach.files.len()];
+        for f in &by_file[u].files {
+            if let Some(&i) = index.get(f.path.as_str()) {
+                back_of_file[i] += f.back_ns;
+            }
+        }
+        // Where the front end is not told by files (C, which has no
+        // instances): optimizing each function goes to the file defining it.
+        if by_file[u].placed.is_empty() {
+            for f in r.functions.iter() {
+                if let Some(&i) = f.file.and_then(|p| index.get(display(r, p).as_str())) {
+                    back_of_file[i] += f.passes_ns;
+                }
+            }
+        }
         (0..reach.files.len())
             .map(|f| {
                 let mut below = Time::default();
+                let mut back_below = 0;
                 for b in reach.below(f) {
                     below.add(of_file[b]);
+                    back_below += back_of_file[b];
                 }
                 let front = HeaderFront {
                     own: of_file[f],
                     below,
+                    back_own: back_of_file[f],
+                    back_below,
                 };
                 (reach.files[f].clone(), front)
             })

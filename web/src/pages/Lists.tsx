@@ -4,8 +4,8 @@
 
 import { useMemo, type ReactNode } from "react";
 import { useFileFilter } from "../components/Filter";
-import { timeOfFn, timeWithRequests, type FnEntry, type HeaderEntry, type Model, type TemplateEntry } from "../data/model";
-import { abbreviate, bytes, dur, estimate, functionParts, headerTime, pathParts, pct, plural } from "../format";
+import { timeOfFn, type FnEntry, type HeaderEntry, type Model, type TemplateEntry } from "../data/model";
+import { abbreviate, bytes, dur, functionParts, headerTime, partlyEstimated, pathParts, pct, plural } from "../format";
 import { href } from "../route";
 import { Table } from "../components/Table";
 import { Name, PageHead } from "../components/ui";
@@ -88,30 +88,17 @@ function FunctionsByTime({ m, modes }: { m: Model; modes: ReactNode }) {
         rowKey={(f) => f.key}
         href={(f) => href.fn(f.key)}
         noun="functions"
-        sort="with"
+        sort="itself"
         search={(f) => m.str(f.name)}
         columns={[
           { id: "name", label: "Function", value: (f) => m.str(f.name), render: (f) => <span className="mono" title={m.str(f.name)}><Name parts={functionParts(m.str(f.name))} /></span> },
           {
-            id: "with", label: "With what it requests", num: true, bar: true,
-            title:
-              "Its own time (the front end's in its body, blue; optimization, orange) and that of the instances it requests first (hatched, estimated from samples), summed over units. " +
-              "An instance is in the time of each function that requests it first in some unit, as well as in its own: rows overlap, and it is not what leaving one out would save",
-            value: (f) => timeWithRequests(m, f),
+            id: "itself", label: "Time", num: true, bar: true,
+            title: "The front end's time in its body (blue) and its optimization (orange), summed over units; measured, and rows do not overlap",
             parts: (f) => [
               { value: timeOfFn(f) - f.total, tone: "front" },
-              { value: m.requested(f.key)?.ns ?? 0, tone: "front", hatched: true },
               { value: f.total, tone: "back" },
             ],
-            render: (f) => {
-              const r = m.requested(f.key);
-              const all = timeWithRequests(m, f);
-              return r && r.estimated * 2 > all ? estimate(all, r.samples) : dur(all);
-            },
-          },
-          {
-            id: "itself", label: "Itself", num: true,
-            title: "The front end's time in its body and optimization, summed over units; measured, and rows do not overlap",
             value: timeOfFn,
             render: (f) => dur(timeOfFn(f)),
           },
@@ -187,20 +174,17 @@ export function TemplatesPage({ m }: { m: Model }) {
         href={(t) => href.template(t.name)}
         noun="templates"
         filter={control}
-        sort="front"
+        sort="own"
         search={(t) => m.str(t.name)}
         columns={[
           { id: "name", label: "Template", value: (t) => m.str(t.name), render: (t) => <span className="mono" title={m.str(t.name)}><Name parts={functionParts(abbreviate(m.str(t.name)))} /></span> },
           {
-            id: "front", label: "With what it requests", num: true, bar: true, tone: "front", overlaps: true,
-            title: "The front end's time processing its instances and all they request (what they need others for), estimated from samples, summed over units; templates request the same others",
-            value: (t) => t.front, render: (t) => estimate(t.front, t.samples),
-          },
-          {
-            id: "own", label: "Itself", num: true,
-            title: "The same for its instances alone, without what they request; rows do not overlap",
+            id: "own", label: "Time", num: true, bar: true,
+            title: "The front end's time processing its instances, without the instances they request (blue, estimated from samples), and optimizing those that are functions (orange), summed over units; rows do not overlap",
+            value: (t) => t.own + (m.groupMap.get(t.name)?.total ?? 0),
+            parts: (t) => [{ value: t.own, tone: "front", hatched: true }, { value: m.groupMap.get(t.name)?.total ?? 0, tone: "back" }],
             // Of so many of its samples as its time is of the whole.
-            value: (t) => t.own, render: (t) => estimate(t.own, (t.samples * t.own) / Math.max(t.front, 1)),
+            render: (t) => partlyEstimated(t.own + (m.groupMap.get(t.name)?.total ?? 0), t.own, (t.samples * t.own) / Math.max(t.front, 1)),
           },
           { id: "instances", label: "Instances", num: true, title: "Distinct instances (with which arguments) that units instantiate; – when it is only matched", value: (t) => t.instances, render: (t) => t.instances || "–" },
           { id: "units", label: "Units", num: true, title: "Units that instantiate it or match it", value: (t) => t.units },
@@ -220,7 +204,7 @@ export function TemplatesPage({ m }: { m: Model }) {
 }
 
 export function HeadersPage({ m }: { m: Model }) {
-  const { rows, control } = useFileFilter(m, m.headers, (h) => h.file, { of: "itself", value: (h) => h.own, format: dur });
+  const { rows, control } = useFileFilter(m, m.headers, (h) => h.file, { of: "itself", value: (h) => h.own + h.back.own, format: dur });
   return (
     <div className="page">
       <PageHead title="Headers" />
@@ -231,12 +215,17 @@ export function HeadersPage({ m }: { m: Model }) {
         href={(h) => href.header(h.file)}
         noun="headers"
         filter={control}
-        sort="below"
+        sort="own"
         search={(h) => m.str(h.file)}
         columns={[
           { id: "name", label: "Header", value: (h) => m.str(h.file), render: (h) => <span className="mono" title={m.str(h.file)}><Name parts={pathParts(m.fileName(h.file))} /></span> },
-          { id: "below", label: "With includes", num: true, bar: true, title: "The front end's time for the header and all it includes: reading them, their functions' bodies, what they declare and what their lines request; summed over units. Headers include the same files", value: (h) => h.total, overlaps: true, render: (h) => headerTime(h, "total") },
-          { id: "own", label: "Itself", num: true, title: "The same for the header, without what it includes", value: (h) => h.own, render: (h) => headerTime(h, "own") },
+          {
+            id: "own", label: "Time", num: true, bar: true,
+            title: "The front end's time for the header, without the files it includes (reading it, its functions' bodies and what it declares; blue), and optimizing the functions defined in it (orange); not the instances of templates its lines request, which are where they are requested first; summed over units; rows do not overlap",
+            value: (h) => h.own + h.back.own,
+            parts: (h) => [{ value: h.own, tone: "front" }, { value: h.back.own, tone: "back" }],
+            render: (h) => headerTime(h, "own", true),
+          },
           { id: "units", label: "Units", num: true, title: "Units whose includes lead to it", value: (h) => h.byUnit.size },
         ]}
       />
