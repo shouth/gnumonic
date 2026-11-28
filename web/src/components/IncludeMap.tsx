@@ -4,7 +4,7 @@
 // headers from outside on the right, laid out once, in columns by the longest
 // way from a source, so that every include goes to the right. It is a map: a
 // view moves over it as it is dragged, and zooms with the wheel at the
-// pointer; boxes have the files' names when they are large enough. Lines are
+// pointer; names are shown as on a map, the heaviest first, more the nearer. Lines are
 // drawn with WebGL for every view; boxes as SVG above them, on a layer that
 // moving the map only moves, drawn anew when it zooms.
 // Boxes are filled by their time, the more the stronger; those of headers are
@@ -12,8 +12,8 @@
 // include that is selected shows the paths through it.
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
-import { at, type Model } from "../data/model";
-import { highlightEdge, highlightNode, type Highlight, type IncludeMap as Graph, type MapEdge, type MapNode } from "../data/includeMap";
+import type { Model } from "../data/model";
+import { arrange, highlightEdge, highlightNode, type Highlight, type IncludeMap as Graph, type MapEdge, type MapNode } from "../data/includeMap";
 import type { Sid } from "../data/types";
 import { dur, pathParts, plural } from "../format";
 import { href } from "../route";
@@ -24,8 +24,8 @@ import { Fact, Name, SelectionBar } from "./ui";
 const ROW = 26;
 const BOX = 21;
 /** A box's width, and the room from a column to the next. */
-const WIDE = 140;
-const STEP = 190;
+const WIDE = 170;
+const STEP = 220;
 /** About how wide a letter of a name is. */
 const LETTER = 6.2;
 /** The height of the view, at most. */
@@ -33,9 +33,28 @@ const VIEW = 600;
 const HEAD = 22;
 /** The least of its color a fill has, in percent. */
 const FAINT = 35;
-/** How far it zooms, and from how near names are shown. */
+/** How far it zooms. */
 const ZOOM = [0.04, 2] as const;
-const NAMED = 0.7;
+/**
+ * Names in tiers, as cities on a map: how many headers (the heaviest first)
+ * each has, its size and weight, and about how wide a letter is; the rest
+ * are of the last.
+ */
+const TIERS = [
+  { count: 5, size: 15, letter: 9, name: "major" },
+  { count: 15, size: 12.5, letter: 7.3, name: "middle" },
+  { count: Infinity, size: 11, letter: LETTER, name: "minor" },
+] as const;
+type Tier = (typeof TIERS)[number];
+/** How many names show with all of the map, and the zoom from which all can. */
+const FIRST = 20;
+const ALL_NAMED = 0.8;
+/** How much of a name's height is kept clear of others: names may overlap a little up and down. */
+const OVERLAP = 0.75;
+/** How wide the outline of a name is on the screen, to read it over lines. */
+const HALO = 5;
+/** How wide a box is on the screen (but its margins) when names are cut to it. */
+const WIDE_ENOUGH = 80;
 
 /** How near to a line the pointer is at it, on the screen. */
 const NEAR = 5;
@@ -116,6 +135,47 @@ function pagesOf(m: Model, n: MapNode): { label: string; to: string }[] {
   return of.map((u) => ({ label: of.length === 1 ? "Open page" : m.str(m.view.units.variant[u]) || base(m.unitName(u)), to: href.unit(u) }));
 }
 
+/**
+ * A rectangle whose sides (left, top, right, bottom) are each a + d / k on
+ * the map at zoom k: a on the map, d in pixels on the screen.
+ */
+type Rect = [number, number, number, number, number, number, number, number];
+
+/** The rectangle of a name of a size (on the screen) on a box at (bx, by): from its left end, across its middle. */
+function rectOf(bx: number, by: number, w: number, h: number): Rect {
+  const middle = by + BOX / 2;
+  return [bx, 0, middle, -h / 2, bx, w, middle, h / 2];
+}
+
+/**
+ * The zooms between which two rectangles overlap: (lo, hi), empty when
+ * lo >= hi. Each of the four conditions of overlapping, one's near side
+ * before the other's far side, is p + q / k < 0, which holds for zooms below
+ * or above a bound.
+ */
+function overlapping(a: Rect, b: Rect): [number, number] {
+  let [lo, hi] = [0, Infinity];
+  const conditions = [
+    [a[0] - b[4], a[1] - b[5]],
+    [b[0] - a[4], b[1] - a[5]],
+    [a[2] - b[6], a[3] - b[7]],
+    [b[2] - a[6], b[3] - a[7]],
+  ];
+  for (const [p, q] of conditions) {
+    if (p === 0) {
+      if (q >= 0) return [0, 0];
+    } else if (p > 0) {
+      // Below -q / p, if that is above 0.
+      if (q >= 0) return [0, 0];
+      hi = Math.min(hi, -q / p);
+    } else if (q > 0) {
+      // Above q / -p.
+      lo = Math.max(lo, q / -p);
+    }
+  }
+  return lo < hi ? [lo, hi] : [0, 0];
+}
+
 const KINDS = { source: "Units", project: "Project headers", external: "Headers from outside" };
 
 const same = (a: Target | null, b: Target) => !!a && isEdge(a) === isEdge(b) && (isEdge(a) ? a.id === (b as MapEdge).id : a.file === (b as MapNode).file);
@@ -124,7 +184,7 @@ const clamp = (k: number) => Math.min(ZOOM[1], Math.max(ZOOM[0], k));
 interface Props {
   m: Model;
   graph: Graph;
-  /** The file the graph is about. */
+  /** The file the graph is about, the page's: shown as where one is. */
   focus?: Sid;
   /** It is of one unit. */
   single?: boolean;
@@ -138,40 +198,13 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
   const [selected, setSelected] = useState<Target | null>(null);
 
   const layout = useMemo(() => {
-    const columns: MapNode[][] = Array.from({ length: graph.columns }, () => []);
-    for (const n of graph.nodes.values()) columns[n.column].push(n);
-    for (const list of columns) list.sort((a, b) => b.value - a.value);
+    const columns = arrange(graph);
     const rows = Math.max(...columns.map((l) => l.length));
     const y = new Map<MapNode, number>();
-    const put = () =>
-      columns.forEach((list) => {
-        const top = HEAD + ((rows - list.length) / 2) * ROW;
-        list.forEach((n, i) => y.set(n, top + i * ROW));
-      });
-    put();
-    const ofNode = new Map<MapNode, [MapNode, number][]>();
-    for (const e of graph.edges) {
-      at(ofNode, e.from, () => []).push([e.to, e.units.size]);
-      at(ofNode, e.to, () => []).push([e.from, e.units.size]);
-    }
-    // Project headers move towards what they are connected to.
-    for (let round = 0; round < 6; round++) {
-      for (const list of columns) {
-        if (list[0]?.kind !== "project") continue;
-        const middle = (n: MapNode) => {
-          let sum = 0;
-          let weight = 0;
-          for (const [o, units] of ofNode.get(n) ?? []) {
-            sum += y.get(o)! * units;
-            weight += units;
-          }
-          return weight ? sum / weight : 0;
-        };
-        const pos = new Map(list.map((n) => [n, middle(n)]));
-        list.sort((a, b) => pos.get(a)! - pos.get(b)!);
-      }
-      put();
-    }
+    columns.forEach((list) => {
+      const top = HEAD + ((rows - list.length) / 2) * ROW;
+      list.forEach((n, i) => y.set(n, top + i * ROW));
+    });
     const most = (of: (n: MapNode) => boolean) => Math.max(1, ...[...graph.nodes.values()].filter(of).map((n) => n.value));
     const headers = most((n) => n.kind !== "source");
     const width = (graph.columns - 1) * STEP + WIDE;
@@ -181,7 +214,25 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
   const share = (n: MapNode) => n.value / layout.max[n.kind];
 
   // The view: as tall as the map at its size, up to VIEW.
-  const height = Math.min(VIEW, layout.height);
+  // Or as large as the window, the map on its own.
+  const [full, setFull] = useState(false);
+  const [fullHeight, setFullHeight] = useState(VIEW);
+  useLayoutEffect(() => {
+    const el = outer.current;
+    if (!full || !el) return;
+    const ro = new ResizeObserver(() => setFullHeight(el.clientHeight));
+    ro.observe(el);
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setFull(false);
+    window.addEventListener("keydown", key);
+    const before = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("keydown", key);
+      document.body.style.overflow = before;
+    };
+  }, [full]);
+  const height = full ? fullHeight : Math.min(VIEW, layout.height);
   /** All of the map in the view; or a file in the middle of it, at its size. */
   const fit = (): View => {
     const k = clamp(Math.min(room / layout.width, height / layout.height, 1));
@@ -197,6 +248,15 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room]);
   const v = view ?? fit();
+  // The middle of the view stays where it is when the view changes its size.
+  const sized = useRef<{ room: number; height: number } | null>(null);
+  useLayoutEffect(() => {
+    const was = sized.current;
+    sized.current = { room, height };
+    if (!was || !view || (was.room === room && was.height === height)) return;
+    setView((w) => w && { ...w, dx: w.dx + (room - was.room) / 2, dy: w.dy + (height - was.height) / 2 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room, height]);
   // Lines are drawn anew by WebGL for every view. Boxes are drawn at a zoom,
   // on a layer that moving the map only moves, by CSS: it is drawn anew when
   // it zooms.
@@ -370,35 +430,93 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room, height, layout]);
 
-  const named = v.k >= NAMED;
-  const letters = Math.floor((WIDE - 10) / LETTER);
+  // Names as on a map: as large on the screen at any zoom, larger and bolder
+  // for the heaviest headers, in tiers, each on its box from its left end. A name shows
+  // from a zoom by its rank (the lighter, the nearer one has to be: towns
+  // show after cities, about as many on a screen at any zoom), and not
+  // before it is clear of every name before it that would overlap it once
+  // that shows. So zooming in only
+  // adds names, and a zoom shows the same names however it was reached.
+  // Names may overlap a little. Zoomed out, a box with its name shows
+  // stronger, so that it is told whose the name is; from ALL_NAMED all have
+  // names, cut to their boxes once those are wide enough.
+  const kFit = fit().k;
+  const fromZoom = useMemo(() => {
+    // Headers, the heaviest with includes first (what a map tells is what
+    // comes in by them); then units, the heaviest first.
+    const headers = [...graph.nodes.values()].filter((n) => n.kind !== "source").sort((a, b) => b.value - a.value);
+    const units = [...graph.nodes.values()].filter((n) => n.kind === "source").sort((a, b) => b.value - a.value);
+    // The page's file first, whatever its weight: it is where one is.
+    const order = [...headers, ...units].sort((a, b) => Number(b.file === focus) - Number(a.file === focus));
+    const tierOf = new Map<MapNode, Tier>();
+    let at = 0;
+    for (const tier of TIERS.slice(0, -1)) for (const n of headers.slice(at, (at += tier.count))) tierOf.set(n, tier);
+    const placed: { n: MapNode; tier: Tier; from: number; r: Rect }[] = [];
+    order.forEach((n, rank) => {
+      const tier = n.file === focus ? TIERS[0] : tierOf.get(n) ?? TIERS[TIERS.length - 1];
+      const { size, letter } = tier;
+      // Names may overlap a little up and down; side by side they would read as one.
+      const [w, h] = [short(m, n.file).length * letter + 10, size * 1.6 * OVERLAP];
+      const r = rectOf(x(n.column), layout.y.get(n)!, w, h);
+      let from = n.file === focus ? 0 : Math.min(ALL_NAMED, kFit * Math.sqrt((rank + 1) / FIRST));
+      for (const o of placed) {
+        const [lo, hi] = overlapping(r, o.r);
+        // It would overlap the other while that shows: not before they are apart.
+        if (hi > Math.max(lo, o.from)) from = Math.max(from, hi);
+      }
+      placed.push({ n, tier, from, r });
+    });
+    return placed;
+  }, [graph, layout, kFit, focus]);
+  const inBoxes = v.k >= ALL_NAMED;
+  const labeled = useMemo(() => new Set(fromZoom.filter((b) => inBoxes || v.k >= b.from).map((b) => b.n)), [fromZoom, v.k, inBoxes]);
+  const places = useMemo(() => {
+    const k = v.k;
+    const room = WIDE * k - 10;
+    return fromZoom
+      .filter((b) => labeled.has(b.n))
+      .map(({ n, tier }) => {
+        const { size, letter } = tier;
+        const full = short(m, n.file);
+        const text = room >= WIDE_ENOUGH ? cut(full, Math.floor(room / letter)) : full;
+        const [tx, ty] = [x(n.column) + 5 / k, layout.y.get(n)! + BOX / 2 + (size * 0.36) / k];
+        return (
+          <text
+            key={n.file}
+            data-file={n.file}
+            className={"im-place " + tier.name + (n.file === focus ? " here" : "") + (light && !light.nodes.has(n.file) ? " dim" : "")}
+            x={tx}
+            y={ty}
+            style={{ fontSize: size / k, strokeWidth: HALO / k }}
+          >
+            {text}
+          </text>
+        );
+      });
+  }, [fromZoom, labeled, v.k, light]);
   const boxes = useMemo(
     () =>
       [...graph.nodes.values()].map((n) => (
         <g
           key={n.file}
           transform={`translate(${x(n.column)} ${layout.y.get(n)})`}
-          className={"im-node " + n.kind + (!light || light.nodes.has(n.file) ? "" : " dim") + (active && same(active, n) ? " sel" : "") + (n.file === focus ? " focus" : "")}
+          className={"im-node " + n.kind + (!light || light.nodes.has(n.file) ? "" : " dim") + (active && same(active, n) ? " sel" : "") + (n.file === focus ? " focus" : "") + (!inBoxes && labeled.has(n) ? " named" : "")}
           onMouseEnter={() => !from.current?.moved && setHovered(n)}
           onMouseLeave={leave}
           onMouseMove={(ev) => !from.current?.moved && pointer.point(ev, { title: name(n), text: what(n) })}
           onClick={() => click(n)}
         >
+          {n.file === focus && <rect className="here" x={-6} y={-6} width={WIDE + 12} height={BOX + 12} rx={8} />}
           <rect className="ground" x={-1} y={-1} width={WIDE + 2} height={BOX + 2} rx={4} />
           <rect className="box" width={WIDE} height={BOX} rx={3} />
           <rect className="fill" width={Math.max(WIDE * share(n), 2)} height={BOX} rx={3} style={{ "--strength": `${FAINT + (100 - FAINT) * share(n)}%` } as CSSProperties} />
           {n.kind !== "source" && <rect className="over" width={Math.max(WIDE * share(n), 2)} height={BOX} rx={3} fill={`url(#${hatch})`} />}
-          {named && (
-            <text className="im-label" x={5} y={BOX / 2 + 4}>
-              {cut(short(m, n.file), letters)}
-            </text>
-          )}
         </g>
       )),
-    [graph, layout, light, active, selected, focus, hatch, named],
+    [graph, layout, light, active, selected, focus, hatch, labeled, inBoxes],
   );
   return (
-    <div className={"include-map" + (part ? " part" : "")}>
+    <div className={"include-map" + (part ? " part" : "") + (full ? " full" : "")}>
       {selected && fixed ? (
         <Selected m={m} target={selected} light={fixed} edges={graph.edges} single={single} focus={focus} onClose={() => setSelected(null)} />
       ) : (
@@ -409,7 +527,7 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
       <div
         ref={outer}
         className={"im-view" + (dragging ? " dragging" : "")}
-        style={{ height }}
+        style={full ? undefined : { height }}
         onMouseLeave={leave}
         onPointerDown={drag.down}
         onPointerMove={drag.move}
@@ -443,18 +561,15 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
                 ) : null;
               })}
               {boxes}
+              {places}
             </g>
           </svg>
         </div>
         <div className="im-zoom">
-          <button onClick={() => zoom(1.5)} title="Zoom in (or the wheel, or a pinch)">+</button>
-          <button onClick={() => zoom(1 / 1.5)} title="Zoom out">−</button>
-          <button
-            onClick={() => setView(fit())}
-            title="All of the map"
-          >
-            All
-          </button>
+          <IconButton icon="in" onClick={() => zoom(1.5)} label="Zoom in (or the wheel, or a pinch)" />
+          <IconButton icon="out" onClick={() => zoom(1 / 1.5)} label="Zoom out" />
+          <IconButton icon="all" onClick={() => setView(fit())} label="All of the map" />
+          <IconButton icon={full ? "back" : "full"} onClick={() => setFull(!full)} label={full ? "Back into the page (Esc)" : "As large as the window"} />
         </div>
         {pointer.at && (
           <Tooltip at={pointer.at} width={room} title={pointer.at.of.title}>
@@ -462,8 +577,29 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
           </Tooltip>
         )}
       </div>
-      <p className="im-hint muted">Drag to move; zoom with the wheel, a pinch or the buttons. Names show when the boxes are large enough.</p>
+      <p className="im-hint muted">Drag to move; zoom with the wheel, a pinch or the buttons. The nearer, the more names; the heaviest show first.</p>
     </div>
+  );
+}
+
+/** The strokes of the map's icons, in a 16 by 16 box. */
+const ICONS = {
+  in: "M8 3v10M3 8h10",
+  out: "M3 8h10",
+  // Corners of a frame: all of it in view.
+  all: "M2 5.5V2h3.5M10.5 2H14v3.5M14 10.5V14h-3.5M5.5 14H2v-3.5",
+  // Out to the corners, and back in.
+  full: "M9.5 2H14v4.5M14 2L9 7M6.5 14H2V9.5M2 14l5-5",
+  back: "M9 2.5V7h4.5M9 7l5-5M7 13.5V9H2.5M7 9l-5 5",
+};
+
+function IconButton({ icon, onClick, label }: { icon: keyof typeof ICONS; onClick: () => void; label: string }) {
+  return (
+    <button onClick={onClick} title={label} aria-label={label}>
+      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+        <path d={ICONS[icon]} />
+      </svg>
+    </button>
   );
 }
 

@@ -62,7 +62,7 @@ export function UnitPage({ m, u }: { m: Model; u: number }) {
       </Section>
       {graph && (
         <Section title="Includes">
-          <IncludeMap key={"includes" + u} m={m} graph={graph} single />
+          <IncludeMap key={"includes" + u} m={m} graph={graph} focus={U.source[u]} single />
         </Section>
       )}
       <Timevars m={m} unit={u} />

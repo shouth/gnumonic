@@ -292,3 +292,69 @@ export function mapOfUnit(m: Model, map: IncludeMap, u: number): IncludeMap | nu
     (n) => (n.file === source ? { total: own, own } : m.included.get(n.file)?.byUnit.get(u) ?? { total: 0, own: 0 }),
   );
 }
+
+/**
+ * The files of each column, from top to bottom: heaviest first, then moved
+ * towards what they are connected to (each to the mean place of the files at
+ * the other ends of its includes, weighed by the units that have them), to
+ * cross fewer lines: column by column from the left with what is to the left
+ * of each, then from the right, again and again, keeping the order that
+ * crosses least.
+ */
+export function arrange(map: IncludeMap, rounds = 12): MapNode[][] {
+  const columns: MapNode[][] = Array.from({ length: map.columns }, () => []);
+  for (const n of map.nodes.values()) columns[n.column].push(n);
+  for (const list of columns) list.sort((a, b) => b.value - a.value);
+  const rows = Math.max(...columns.map((l) => l.length));
+  const y = new Map<MapNode, number>();
+  const put = (list: MapNode[]) => list.forEach((n, i) => y.set(n, (rows - list.length) / 2 + i));
+  columns.forEach(put);
+  const near = new Map<MapNode, [MapNode, number][]>();
+  for (const e of map.edges) {
+    at(near, e.from, () => []).push([e.to, e.units.size]);
+    at(near, e.to, () => []).push([e.from, e.units.size]);
+  }
+  const sweep = (c: number, side: (o: MapNode) => boolean) => {
+    const list = columns[c];
+    const place = new Map<MapNode, number>();
+    for (const n of list) {
+      let [sum, weight] = [0, 0];
+      for (const [o, units] of near.get(n) ?? []) {
+        if (!side(o)) continue;
+        sum += y.get(o)! * units;
+        weight += units;
+      }
+      place.set(n, weight ? sum / weight : y.get(n)!);
+    }
+    // Stable: those at the same place keep their order.
+    list.sort((a, b) => place.get(a)! - place.get(b)!);
+    put(list);
+  };
+  let best = columns.map((l) => [...l]);
+  let least = crossings(map, y);
+  for (let r = 0; r < rounds; r++) {
+    for (let c = 1; c < columns.length; c++) sweep(c, (o) => o.column < c);
+    for (let c = columns.length - 2; c >= 0; c--) sweep(c, (o) => o.column > c);
+    const now = crossings(map, y);
+    if (now < least) [least, best] = [now, columns.map((l) => [...l])];
+  }
+  return best;
+}
+
+/**
+ * About how many pairs of includes cross, their lines taken as straight:
+ * of two that span the same columns, those whose ends are in the other
+ * order; counted by the columns they span, which is quick.
+ */
+export function crossings(map: IncludeMap, y: Map<MapNode, number>): number {
+  const spans = new Map<string, [number, number, number][]>();
+  for (const e of map.edges) at(spans, `${e.from.column}:${e.to.column}`, () => []).push([y.get(e.from)!, y.get(e.to)!, e.units.size]);
+  let count = 0;
+  for (const list of spans.values()) {
+    // Inversions of the ends' order, by the starts' order: merge sort would
+    // do, but spans are small.
+    list.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) if (list[i][0] < list[j][0] && list[i][1] > list[j][1]) count++;
+  }
+  return count;
+}

@@ -14,6 +14,8 @@
   --error: #c8372d;
   --ph-front: #4a80d6;
   --ph-opt: #e48b33;
+  /* Where one is, on a map: the page's file. */
+  --here: #f5c518;
   --ph-other: #b8bec6;
   --fl-h0: #9cc0ee; --fl-h1: #b3cff3; --fl-h2: #86b1e8;
   --fl-c0: #f2b277; --fl-c1: #f5c597; --fl-c2: #eea25e;
@@ -42,6 +44,7 @@
     --error: #ef6b62;
     --ph-front: #5b92e6;
     --ph-opt: #e6994d;
+    --here: #f2c94c;
     --ph-other: #6b737c;
     --fl-h0: #3d6aa8; --fl-h1: #345d95; --fl-h2: #4876b6;
     --fl-c0: #a8682d; --fl-c1: #96592a; --fl-c2: #b57536;
@@ -231,14 +234,17 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .im-view.dragging, .im-view.dragging * { cursor: grabbing !important; }
 .im-lines { position: absolute; top: 0; left: 0; pointer-events: none; }
 .im-pane { position: absolute; top: 0; left: 0; will-change: transform; }
-.im-pane svg { display: block; }
+.im-pane svg { display: block; overflow: visible; }
 .im-view .on-line { cursor: pointer; }
 .im-zoom { position: absolute; right: 8px; top: 8px; display: flex; gap: 4px; }
-.im-zoom button { min-width: 26px; height: 24px; padding: 0 6px; border: 1px solid var(--line); border-radius: 3px; background: var(--bg); color: var(--fg); font: inherit; font-size: 12px; cursor: pointer; }
+.im-zoom button { display: grid; place-items: center; width: 26px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 3px; background: var(--bg); color: var(--fg); cursor: pointer; }
+.im-zoom svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .im-zoom button:hover { border-color: var(--fg); }
 .im-hint { margin: 6px 0 0; font-size: 12px; }
-.im-label { font-size: 11px; fill: var(--fg); pointer-events: none; paint-order: stroke; stroke: var(--bg); stroke-width: 3px; stroke-linejoin: round; }
-.im-node.dim .im-label { fill: var(--muted); opacity: 0.6; }
+.im-place { fill: var(--fg); pointer-events: none; paint-order: stroke; stroke: var(--bg); stroke-linejoin: round; }
+.im-place.major { font-weight: 700; }
+.im-place.middle { font-weight: 600; }
+.im-place.dim { fill: var(--muted); opacity: 0.5; }
 .im-head { font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; fill: var(--muted); }
 .im-node { cursor: pointer; transition: opacity 0.12s; }
 .im-node .ground { fill: var(--bg); }
@@ -252,10 +258,16 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 /* The lines of a selection are seen through what is not in it. */
 .im-node.dim .ground, .im-node.dim .fill, .im-node.dim .over { fill: none; }
 .im-node.dim .box { fill: none; stroke: var(--line); pointer-events: all; }
+.im-node.named .box { stroke: color-mix(in oklab, var(--fg) 70%, var(--bg)); stroke-width: 1.4; vector-effect: non-scaling-stroke; }
 .im-node:hover .box { stroke: var(--fg); }
-.im-node.focus .box { stroke: var(--accent); stroke-width: 2; }
+.im-node.focus .box { stroke: var(--here); stroke-width: 2.5; vector-effect: non-scaling-stroke; }
+.im-node .here { fill: color-mix(in oklab, var(--here) 30%, transparent); stroke: var(--here); stroke-width: 1.5; vector-effect: non-scaling-stroke; pointer-events: none; }
+.im-place.here { fill: var(--here); stroke: #000; }
 .im-node.sel .box { stroke: var(--fg); stroke-width: 2.5; }
 .im-bar { position: sticky; top: 48px; z-index: 2; box-sizing: border-box; min-height: 66px; margin: 4px 0 14px; padding: 9px 14px; display: flex; flex-direction: column; justify-content: center; gap: 5px; background: var(--bg-2); border-radius: 4px; font-size: 13px; }
+.include-map.full { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; box-sizing: border-box; padding: 10px 16px 6px; background: var(--bg); }
+.include-map.full .im-bar { position: static; margin-top: 0; }
+.include-map.full .im-view { flex: 1; min-height: 0; }
 .im-line { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .im-kind { flex: none; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .im-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 600; }
