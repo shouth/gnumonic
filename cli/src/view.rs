@@ -29,7 +29,7 @@ use crate::scope;
 use crate::strings::{Sid, Strings};
 use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/20";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/21";
 
 /// The parts of the view.
 pub struct View<'a> {
@@ -217,6 +217,8 @@ struct BuildView<'a> {
     others: LeftOut,
     checks: LeftOut,
     unmeasured: &'a [UnmeasuredCompiler],
+    /// The versions of GCC that made the runs, the most runs first.
+    compilers: &'a [crate::summary::Compiler],
     wall_ns: u64,
     cpus: usize,
     compiler_runs: usize,
@@ -410,6 +412,8 @@ struct TimevarColumns {
     unit: Vec<u32>,
     name: Vec<Sid>,
     wall_ns: Vec<u64>,
+    /// What GCC allocated in its collected heap under it.
+    ggc_bytes: Vec<u64>,
 }
 
 /// What a text report lists: the same as the HTML report, without what only
@@ -502,6 +506,7 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
             others: summary.others,
             checks: summary.checks,
             unmeasured: &summary.unmeasured_compilers,
+            compilers: &summary.compilers,
             wall_ns: b.wall_ns,
             cpus: b.cpus,
             compiler_runs: b.compiler_runs,
@@ -1005,6 +1010,7 @@ fn timevars(records: &[Invocation], strings: &mut Strings) -> TimevarColumns {
             c.unit.push(unit as u32);
             c.name.push(strings.id(&t.name));
             c.wall_ns.push(t.wall_ns);
+            c.ggc_bytes.push(t.ggc_bytes);
         }
     }
     c

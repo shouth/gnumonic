@@ -438,14 +438,14 @@ fn check_scope(dir: &Path) {
     let (ok, text, err) = gnumonic(&["report", "a.cc", "b.cc", "nothing", "--exclude", "b.cc"]);
     assert!(ok, "{err}");
     assert!(text.starts_with("Report of a.cc, b.cc, nothing without b.cc\n"));
-    assert!(text.contains(": 1 of 3 compiler runs on"), "{text}");
+    assert!(text.contains(": 1 of 3 compiler runs with GCC "), "{text}");
     assert!(text.contains("Not in this report: 2 compiler runs"));
     assert_eq!(err, "gnumonic: no compiled source is in nothing\n");
 
     let (ok, text, _) = gnumonic(&["report", "--exclude", "b.cc", "--brief", "--out", "r.txt"]);
     assert!(ok && text.is_empty());
     let text = fs::read_to_string(dir.join("r.txt")).unwrap();
-    assert!(text.contains(": 2 of 3 compiler runs on"), "{text}");
+    assert!(text.contains(": 2 of 3 compiler runs with GCC "), "{text}");
 
     let (ok, path, _) = gnumonic(&["report", "a.cc", "--html", "--out", "a.html"]);
     assert!(ok && path == "a.html\n");
@@ -703,7 +703,7 @@ fn check_cmake(cxx: &Path) {
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
     let text = report(&[]);
-    assert!(text.contains(": 2 compiler runs on"), "{text}");
+    assert!(text.contains(": 2 compiler runs with GCC "), "{text}");
     assert!(text.contains("Configure checks: "), "{text}");
     let text = report(&["--configure-checks"]);
     let all = format!(": {} compiler runs", runs);
@@ -717,11 +717,11 @@ fn check_cmake(cxx: &Path) {
             text.contains(", and 1 precompiled header used there\n"),
             "{text}"
         );
-        assert!(text.contains(": 2 of 2 compiler runs on"), "{text}");
+        assert!(text.contains(": 2 of 2 compiler runs with GCC "), "{text}");
     }
     let text = report(&["src", "build"]);
     assert!(text.starts_with("Report of src, build\n"), "{text}");
-    assert!(text.contains(": 2 of 2 compiler runs on"), "{text}");
+    assert!(text.contains(": 2 of 2 compiler runs with GCC "), "{text}");
 }
 
 /// Through ccache: a cache miss is measured, a hit is not compiled (so not

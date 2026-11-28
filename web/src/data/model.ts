@@ -74,6 +74,8 @@ export interface TemplateEntry {
 export interface TimevarEntry {
   name: Sid;
   wall: number;
+  /** What GCC allocated in its collected heap under it. */
+  memory: number;
   units: number;
 }
 
@@ -452,8 +454,9 @@ export function buildModel(
   const T = view.timevars;
   const timevarMap = new Map<Sid, TimevarEntry>();
   T.name.forEach((name, i) => {
-    const e = at(timevarMap, name, () => ({ name, wall: 0, units: 0 }));
+    const e = at(timevarMap, name, () => ({ name, wall: 0, memory: 0, units: 0 }));
     e.wall += T.wall_ns[i];
+    e.memory += T.ggc_bytes[i];
     e.units++;
   });
 

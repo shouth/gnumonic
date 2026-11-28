@@ -74,7 +74,7 @@ fn build_section(out: &mut String, summary: &Summary) {
     let all_runs = b.compiler_runs + summary.others.runs;
     let _ = writeln!(
         out,
-        "Build {exit} in {}: {}{} compiler run{}{} on {} CPU{}",
+        "Build {exit} in {}: {}{} compiler run{}{}{} on {} CPU{}",
         duration(b.wall_ns),
         match summary.scope {
             Some(_) => format!("{} of ", b.compiler_runs),
@@ -86,6 +86,17 @@ fn build_section(out: &mut String, summary: &Summary) {
             format!(" ({} with errors)", b.failed_runs)
         } else {
             String::new()
+        },
+        match summary.compilers.as_slice() {
+            [] => String::new(),
+            [one] => format!(" with GCC {}", one.version),
+            all => format!(
+                " with {}",
+                all.iter()
+                    .map(|c| format!("GCC {} ({})", c.version, c.runs))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
         },
         b.cpus,
         plural(b.cpus),
@@ -253,7 +264,7 @@ fn timevars_section(out: &mut String, summary: &Summary, top: usize) {
     }
     let _ = writeln!(
         out,
-        "\nGCC timevars ({} of {} units; categories overlap)",
+        "\nGCC timevars ({} of {} units; categories overlap; allocated: in GCC's collected heap, freed or not)",
         summary.timevar_units, b.compiler_runs
     );
     let rows: Vec<Vec<String>> = summary
@@ -265,13 +276,14 @@ fn timevars_section(out: &mut String, summary: &Summary, top: usize) {
                 t.name.clone(),
                 percent(t.wall_ns, b.compiler_wall_ns),
                 duration(t.wall_ns),
+                bytes(t.ggc_bytes),
             ]
         })
         .collect();
     table(
         out,
-        &["timevar", "share", "time"],
-        &[false, true, true],
+        &["timevar", "share", "time", "allocated"],
+        &[false, true, true, true],
         &rows,
     );
 }

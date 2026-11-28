@@ -69,6 +69,12 @@ export function Report({ m }: { m: Model }) {
               {" "}
               {status} in {dur(b.wall_ns)}
             </span>
+            {b.compilers.length > 0 && (
+              <span className="muted" title={b.compilers.map((c) => `GCC ${c.version}: ${c.runs} runs`).join("; ")}>
+                {" · GCC "}
+                {b.compilers.map((c) => c.version).join(", ")}
+              </span>
+            )}
           </div>
         </div>
       </header>

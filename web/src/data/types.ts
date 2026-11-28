@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The embedded view data (gnumonic.view/20), as built by cli/src/view.rs.
+// The embedded view data (gnumonic.view/21), as built by cli/src/view.rs.
 // Columns are parallel arrays; strings are indices into `strings` (-1: none).
 
 export type Sid = number;
@@ -161,6 +161,8 @@ export interface Build {
   others: { runs: number; wall_ns: number };
   checks: { runs: number; wall_ns: number };
   unmeasured: { version: string; target: string; reason: string }[];
+  /** The versions of GCC that made the runs, the most runs first. */
+  compilers: { version: string; runs: number }[];
   wall_ns: number;
   cpus: number;
   compiler_runs: number;
@@ -370,4 +372,6 @@ export interface Timevars {
   unit: number[];
   name: Sid[];
   wall_ns: number[];
+  /** What GCC allocated in its collected heap under it. */
+  ggc_bytes: number[];
 }

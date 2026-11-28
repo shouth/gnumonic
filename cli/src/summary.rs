@@ -100,6 +100,8 @@ pub struct Summary {
     pub units: Vec<UnitStats>,
     pub phases: Vec<(Phase, u64)>,
     pub passes: Vec<PassTotal>,
+    /// The versions of GCC that made the runs, the most runs first.
+    pub compilers: Vec<Compiler>,
     /// GCC timevars summed over the units that reported them. Categories
     /// overlap (e.g. name lookup happens during template instantiation).
     pub timevars: Vec<TimevarTotal>,
@@ -179,6 +181,15 @@ pub struct PassTotal {
 pub struct TimevarTotal {
     pub name: String,
     pub wall_ns: u64,
+    /// What GCC allocated in its collected heap under it.
+    pub ggc_bytes: u64,
+}
+
+/// A version of GCC, and how many runs of the report it made.
+#[derive(Debug, Clone, Serialize)]
+pub struct Compiler {
+    pub version: String,
+    pub runs: usize,
 }
 
 /// What is read of a session.
@@ -343,7 +354,9 @@ pub fn summarize(session: &Session) -> Summary {
         let reported = reported.unwrap_or_default();
         timevar_units += usize::from(!reported.is_empty());
         for t in Timevar::listed(reported) {
-            timevars.entry(t.name).or_default().wall_ns += t.wall_ns;
+            let total = timevars.entry(t.name).or_default();
+            total.wall_ns += t.wall_ns;
+            total.ggc_bytes += t.ggc_bytes;
         }
     }
     let sources: Vec<String> = units.iter().map(|u| u.source.clone()).collect();
@@ -397,6 +410,18 @@ pub fn summarize(session: &Session) -> Summary {
         units,
         phases: phases.to_vec(),
         passes,
+        compilers: {
+            let mut runs: HashMap<&str, usize> = HashMap::new();
+            for r in records {
+                *runs.entry(r.gcc.version.as_str()).or_default() += 1;
+            }
+            let mut list: Vec<Compiler> = runs
+                .into_iter()
+                .map(|(version, runs)| Compiler { version: version.to_owned(), runs })
+                .collect();
+            list.sort_by(|a, b| b.runs.cmp(&a.runs).then(a.version.cmp(&b.version)));
+            list
+        },
         timevars,
         timevar_units,
         unread_timevars,
