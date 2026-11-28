@@ -24,12 +24,12 @@ use crate::invocation::{Invocation, Phase, Timevar};
 use crate::limits::{Limit, Limits};
 use crate::pass_tree::{FunctionPasses, Largest, PassFunctions, PassTree, Times, UnitPasses};
 use crate::records::in_parallel;
-use crate::requests::{self, OriginColumns, RequestColumns, TemplateDetails};
+use crate::requests::{self, RequestColumns, TemplateDetails};
 use crate::scope;
 use crate::strings::{Sid, Strings};
 use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/26";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/27";
 
 /// The parts of the view.
 pub struct View<'a> {
@@ -176,8 +176,6 @@ struct FunctionPart {
     file_groups: FileGroupColumns,
     /// Those declared inline, also by being defined in a class or constexpr.
     inline_functions: Vec<Sid>,
-    /// Where in the source instances came to be processed.
-    origins: OriginColumns,
     /// The front end of all units, and of each header with a page, as that
     /// of a unit is.
     front_ends: requests::FrontEnds,
@@ -634,7 +632,6 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         function_code: function_code(functions),
         function_inlinings: function_inlinings(functions),
         inline_functions: inline_functions(records, functions),
-        origins: requests.origins(&mut strings),
         front_ends: all_front_ends,
         requested,
     };

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The embedded view data (gnumonic.view/26), as built by cli/src/view.rs.
+// The embedded view data (gnumonic.view/27), as built by cli/src/view.rs.
 // Columns are parallel arrays; strings are indices into `strings` (-1: none).
 
 export type Sid = number;
@@ -35,8 +35,6 @@ export interface FunctionPart {
   function_inlinings: { into: number[]; from: number[]; copies: number[]; insns: number[]; units: number[] };
   /** Those declared inline, also by being defined in a class or constexpr. */
   inline_functions: number[];
-  /** Where in the source instances came to be processed: the place most units have, how many those are, and how many places there are. */
-  origins: { key: number[]; place: Sid[]; units: number[]; places: number[] };
   /** The front end of all units, and of each header with a page (by file, a Sid), as that of a unit is. */
   front_ends: { all: UnitFrontEnd; files: Sid[]; trees: UnitFrontEnd[] };
   /** Of each function that requests any: what it requests first, in all; the part estimated from so many samples. */
@@ -67,6 +65,27 @@ export interface UnitTimes {
 export interface FunctionRequestChunk {
   key: number[];
   requests: FunctionRequests[];
+  /** Where functions are requested from first, in each unit. */
+  origin_key: number[];
+  origins: OriginRows[];
+  strings: string[];
+}
+
+/**
+ * Where in a unit's source what requests a function first starts (GCC's "required from here"), by place: "file:line" of
+ * the chunk's strings or -1 where GCC tells no file; what is written there and the function around it, or -1; the units
+ * that have it so. Most units first.
+ */
+export interface OriginRows {
+  place: number[];
+  text: number[];
+  function: number[];
+  units: number[][];
+}
+
+/** Where a function is requested from first, with the strings its places are of. */
+export interface FunctionOrigins {
+  rows: OriginRows;
   strings: string[];
 }
 

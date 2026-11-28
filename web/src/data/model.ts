@@ -4,7 +4,7 @@
 // defined as in the text reports (cli/src/summary.rs, functions.rs, headers.rs);
 // nothing here depends on GCC's details.
 
-import type { UnitTimes, BodyRows, FunctionRequestChunk, FunctionRequested, FunctionPasses, PassFunctionRows, Sid, TemplateDetails, UnitDetails, UnitFrontEnd, View } from "./types";
+import type { UnitTimes, BodyRows, FunctionOrigins, FunctionRequestChunk, FunctionRequested, FunctionPasses, PassFunctionRows, Sid, TemplateDetails, UnitDetails, UnitFrontEnd, View } from "./types";
 
 /** Time per unit (unit index → ns). */
 export type PerUnit = Map<number, number>;
@@ -26,8 +26,6 @@ export interface FnEntry {
   bodies: { ns: number; units: number } | undefined;
   /** Declared inline, also by being defined in a class or constexpr. */
   inline: boolean;
-  /** Where in the source it came to be processed, of an instance: the place most units have. */
-  origin: { place: Sid; units: number; places: number } | undefined;
   /** What it was compiled to: its instructions, and what inlining left of it in others; undefined when nothing. */
   code: { insns: number; units: number; ofInlined: number; inlinedCopies: number; inlinedInsns: number; inlinedUnits: number } | undefined;
 }
@@ -183,6 +181,8 @@ export interface Model {
   requested(key: number): { ns: number; estimated: number; samples: number } | undefined;
   /** What a function requests, once read; null when it requests nothing, or little. */
   requestsOf(key: number): FunctionRequested | null;
+  /** Where a function is requested from first in each unit; read with its details. */
+  originsOf(key: number): FunctionOrigins | null;
   /** Of a function's instructions, those of functions inlined into it, the largest first; not all (see the view). */
   inlinedInto(key: number): Inlining[];
   /** Copies inlining left of a function in others, the largest first; not all. */
@@ -382,6 +382,7 @@ const FUNCTION_CHUNKS = 32;
 /** What functions request, as the parts are read. */
 function functionRequests(load: (chunk: number) => Promise<FunctionRequestChunk>) {
   const read = new Map<number, Map<number, FunctionRequested>>();
+  const origins = new Map<number, Map<number, FunctionOrigins>>();
   const reading = new Map<number, Promise<void>>();
   const chunk = (key: number) => key % FUNCTION_CHUNKS;
   return {
@@ -392,6 +393,7 @@ function functionRequests(load: (chunk: number) => Promise<FunctionRequestChunk>
       await at(reading, c, async () => {
         const part = await load(c);
         read.set(c, new Map(part.key.map((k, i) => [k, { all: part.requests[i], strings: part.strings }])));
+        origins.set(c, new Map(part.origin_key.map((k, i) => [k, { rows: part.origins[i], strings: part.strings }])));
       });
     },
     of: (key: number) => {
@@ -399,6 +401,7 @@ function functionRequests(load: (chunk: number) => Promise<FunctionRequestChunk>
       if (!part) throw new Error(`what function ${key} requests was not read`);
       return part.get(key) ?? null;
     },
+    origins: (key: number) => origins.get(chunk(key))?.get(key) ?? null,
   };
 }
 
@@ -448,8 +451,6 @@ export function buildModel(
   const fnCode = new Map(
     FC.key.map((k, i) => [k, { insns: FC.insns[i], units: FC.units[i], ofInlined: FC.of_inlined[i], inlinedCopies: FC.inlined_copies[i], inlinedInsns: FC.inlined_insns[i], inlinedUnits: FC.inlined_units[i] }]),
   );
-  const O = view.origins;
-  const origins = new Map(O.key.map((k, i) => [k, { place: O.place[i], units: O.units[i], places: O.places[i] }]));
   const F = view.functions;
   const fnMap = new Map<number, FnEntry>();
   for (let i = 0; i < F.unit.length; i++) {
@@ -459,7 +460,7 @@ export function buildModel(
       g.keys.push(k);
       return {
         key: k, name: F.name[i], group: g.group, file: F.file[i], line: F.line[i],
-        total: 0, main: 0, units: new Map(), body: 0, bodies: fnBodies.get(k), inline: inline.has(k), origin: origins.get(k), code: fnCode.get(k),
+        total: 0, main: 0, units: new Map(), body: 0, bodies: fnBodies.get(k), inline: inline.has(k), code: fnCode.get(k),
       };
     });
     f.total += F.passes_ns[i];
@@ -477,7 +478,7 @@ export function buildModel(
     g.keys.push(k);
     fnMap.set(k, {
       key: k, name: N.name[i], group: g.group, file: N.file[i], line: N.line[i],
-      total: 0, main: 0, units: new Map(), body: 0, bodies: fnBodies.get(k), inline: inline.has(k), origin: origins.get(k), code: fnCode.get(k),
+      total: 0, main: 0, units: new Map(), body: 0, bodies: fnBodies.get(k), inline: inline.has(k), code: fnCode.get(k),
     });
   });
 
@@ -605,6 +606,7 @@ export function buildModel(
     hasDetails: (units, template, fn) => details.has(units) && ofTemplates.has(template) && ofFunctions.has(fn),
     readDetails: async (units, template, fn) => void (await Promise.all([details.read(units), ofTemplates.read(template), ofFunctions.read(fn)])),
     requestsOf: (key) => requestsOf(ofFunctions.of(key)),
+    originsOf: (key) => ofFunctions.origins(key),
     fileGroups: view.file_groups.name.map((n, i) => ({ name: str(n), system: view.file_groups.system[i] })),
     groupOfFile: (() => {
       const G = view.file_groups;

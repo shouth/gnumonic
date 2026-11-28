@@ -4,6 +4,7 @@
 
 import { useMemo } from "react";
 import { rowsOf, timeOfFn, type FnEntry, type Model } from "../data/model";
+import type { FunctionOrigins } from "../data/types";
 import type { FlameNode } from "../data/flame";
 import { TEMPLATE_KINDS } from "./Lists";
 import { abbreviate, bytes, dur, estimate, functionParts, headerTime, partlyEstimated, pct, plural, size } from "../format";
@@ -99,7 +100,7 @@ export function FunctionPage({ m, k }: { m: Model; k: number }) {
   const tree = useMemo(() => (f ? functionTree(m, f) : null), [m, f]);
   const units = useMemo(() => (f ? functionUnits(m, f) : null), [m, f]);
   if (!f) return <NotFound />;
-  const header = f.origin && m.headerOfPlace(m.str(f.origin.place));
+  const origins = m.originsOf(k);
   return (
     <div className="page">
       <PageHead kind="function" title={m.str(f.name)} mono sub={
@@ -109,16 +110,6 @@ export function FunctionPage({ m, k }: { m: Model; k: number }) {
           <Inline m={m} keys={[k]} />
         </>
       } />
-      {f.origin && (
-        <p className="origin" title="Where in the source the first to need it starts, as GCC tells it; not who else uses it">
-          Requested from{" "}
-          {header !== undefined ? <a className="mono" href={href.header(header)}>{m.str(f.origin.place)}</a> : <span className="mono">{m.str(f.origin.place)}</span>}
-          <span className="muted">
-            {" "}in {plural(f.origin.units, "unit")}
-            {f.origin.places > 1 && ` (and ${plural(f.origin.places - 1, "other place")} in others)`}
-          </span>
-        </p>
-      )}
       {tree && (
         <Section
           title="Front end and optimization"
@@ -152,12 +143,76 @@ export function FunctionPage({ m, k }: { m: Model; k: number }) {
           <InlinedInto m={m} f={f} />
         </Section>
       )}
+      {origins && origins.rows.place.length > 0 && (
+        <Section title="Requested from" aside={<span className="head-value" title="Places in the units' sources where what needs it first starts">{plural(origins.rows.place.length, "place")}</span>}>
+          <Origins m={m} of={origins} />
+        </Section>
+      )}
       {units && units.children.length > 0 && (
         <Section title="Units" aside={<span className="head-value" title="The same, summed over units">{dur(units.value)}</span>}>
           <UnitList m={m} root={units} title="Units with its body or that optimize it" />
         </Section>
       )}
     </div>
+  );
+}
+
+interface OriginRow {
+  key: number;
+  place: string;
+  header?: number;
+  fn?: string;
+  text?: string;
+  units: number[];
+}
+
+/**
+ * Where in each unit what needs a function first starts, as GCC's "required from here" tells: a line of the unit's
+ * source or of a header it includes. Only the first is told: other places can need it too.
+ */
+function Origins({ m, of }: { m: Model; of: FunctionOrigins }) {
+  const O = of.rows;
+  const S = of.strings;
+  const rows: OriginRow[] = O.place.map((p, i) => {
+    const place = p >= 0 ? S[p] : "";
+    return {
+      key: i, place, header: p >= 0 ? m.headerOfPlace(place) : undefined,
+      fn: O.function[i] >= 0 ? S[O.function[i]] : undefined,
+      text: O.text[i] >= 0 ? S[O.text[i]].trim() : undefined,
+      units: O.units[i],
+    };
+  });
+  const names = (r: OriginRow) => r.units.map((u) => m.unitName(u));
+  return (
+    <Table<OriginRow>
+      rows={rows}
+      rowKey={(r) => r.key}
+      href={(r) => (r.units.length === 1 ? href.unit(r.units[0]) : r.header !== undefined ? href.header(r.header) : undefined)}
+      noun="places"
+      sort="units"
+      limit={12}
+      search={(r) => `${r.place} ${r.fn ?? ""} ${r.text ?? ""} ${names(r).join(" ")}`}
+      columns={[
+        {
+          id: "place", label: "Place", value: (r) => r.place,
+          render: (r) =>
+            r.place ? (
+              <span className="mono" title={[r.place, r.fn, r.text].filter(Boolean).join("\n")}>
+                {r.fn && <><Name parts={functionParts(r.fn)} />{" "}</>}
+                <span className={r.fn ? "muted" : undefined}>{r.fn ? r.place.split("/").pop() : r.place}</span>
+                {r.text && <span className="muted">{"  "}{r.text}</span>}
+              </span>
+            ) : (
+              <span className="muted" title="GCC tells no file of where it starts">where, not known</span>
+            ),
+        },
+        {
+          id: "in", label: "In", width: "minmax(0, 0.6fr)", title: "The units in which it is so", value: (r) => names(r)[0] ?? "",
+          render: (r) => <span className="muted" title={names(r).join("\n")}>{names(r).slice(0, 3).join(", ")}{r.units.length > 3 ? ", …" : ""}</span>,
+        },
+        { id: "units", label: "Units", num: true, bar: true, tone: "unit", title: "Units in which what needs it first starts here", value: (r) => r.units.length },
+      ]}
+    />
   );
 }
 
@@ -241,7 +296,9 @@ export function TemplatePage({ m, name }: { m: Model; name: number }) {
   // Estimated, of a part of the samples.
   const part = (ns: number) => estimate(ns, (t.samples * ns) / Math.max(t.front, 1));
   // Its instances, each without what it requests.
+  // Of the tree's first level, also in its list row.
   const rows: InstanceRow[] = down.children
+    .flatMap((n) => (n.kind === "list" ? n.children : [n]))
     .filter((n) => n.kind === "request" || n.kind === "fn")
     .map((n, i) => {
       const itself = n.children.length ? n.children.find((c) => c.label === "itself") : n;
