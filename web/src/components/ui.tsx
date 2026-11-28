@@ -63,7 +63,7 @@ export function SelectionBar(p: { kind?: string; name: ReactNode; title?: string
   );
 }
 
-const ICONS = { chevron: "M4 2.5 7.5 6 4 9.5", close: "M3 3 9 9M9 3 3 9", up: "M3 7.5 6 4.5 9 7.5", down: "M3 4.5 6 7.5 9 4.5" };
+const ICONS = { info: "M6 1.25a4.75 4.75 0 1 0 0 9.5 4.75 4.75 0 1 0 0-9.5M6 5.5v3M6 3.6v.1", chevron: "M4 2.5 7.5 6 4 9.5", close: "M3 3 9 9M9 3 3 9", up: "M3 7.5 6 4.5 9 7.5", down: "M3 4.5 6 7.5 9 4.5" };
 
 export function Icon({ name, className = "" }: { name: keyof typeof ICONS; className?: string }) {
   return (

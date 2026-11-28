@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { buildModel, type Model, type TemplateEntry } from "./data/model";
 import { loadRequests, loadTemplate, loadUnit, loadView } from "./data/load";
 import { WithDetails } from "./components/hooks";
+import { Icon } from "./components/ui";
 import { dur } from "./format";
 import { href, usePage, type Page } from "./route";
 import { Overview } from "./pages/Overview";
@@ -57,24 +58,37 @@ export function Report({ m }: { m: Model }) {
               </a>
             ))}
           </nav>
-          <div className="build-id" title={b.project_root}>
-            {scope !== null && (
-              <>
-                <span className="mono strong" title="What this report is of">{scope}</span>
-                <span className="muted"> in </span>
-              </>
-            )}
-            <span className="mono">{command}</span>
-            <span className={ok ? "muted" : "err"}>
-              {" "}
+          <div className="build-id">
+            <span className={"build-status " + (ok ? "muted" : "err")}>
               {status} in {dur(b.wall_ns)}
             </span>
-            {b.compilers.length > 0 && (
-              <span className="muted" title={b.compilers.map((c) => `GCC ${c.version}: ${c.runs} runs`).join("; ")}>
-                {" · GCC "}
-                {b.compilers.map((c) => c.version).join(", ")}
+            <span className="build-info" tabIndex={0} aria-label="About the build">
+              <Icon name="info" />
+              <span className="build-pop" role="tooltip">
+                <dl>
+                  {scope !== null && (
+                    <>
+                      <dt>Of</dt>
+                      <dd className="mono">{scope}</dd>
+                    </>
+                  )}
+                  <dt>Command</dt>
+                  <dd className="mono">{command}</dd>
+                  <dt>Project</dt>
+                  <dd className="mono">{b.project_root}</dd>
+                  <dt>Result</dt>
+                  <dd className={ok ? undefined : "err"}>{status} in {dur(b.wall_ns)}</dd>
+                  <dt>Compiler runs</dt>
+                  <dd>{b.compiler_runs.toLocaleString("en-US")} on {b.cpus} CPUs</dd>
+                  {b.compilers.length > 0 && (
+                    <>
+                      <dt>GCC</dt>
+                      <dd>{b.compilers.length === 1 ? b.compilers[0].version : b.compilers.map((c) => `${c.version} (${c.runs.toLocaleString("en-US")} runs)`).join(", ")}</dd>
+                    </>
+                  )}
+                </dl>
               </span>
-            )}
+            </span>
           </div>
         </div>
       </header>

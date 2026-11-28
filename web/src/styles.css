@@ -77,7 +77,16 @@ header.top { position: sticky; top: 0; z-index: 10; background: var(--bg); borde
 .nav a { display: flex; align-items: center; padding: 0 10px; color: var(--muted); border-bottom: 2px solid transparent; }
 .nav a:hover { color: var(--fg); text-decoration: none; }
 .nav a.active { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
-.build-id { margin-left: auto; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.build-id { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 12px; white-space: nowrap; min-width: 0; }
+/* About the build: an icon, and its details on hover or focus. */
+.build-info { position: relative; display: flex; align-items: center; color: var(--muted); cursor: default; outline: none; }
+.build-info:hover, .build-info:focus-visible { color: var(--fg); }
+.build-info .icon { width: 15px; height: 15px; }
+.build-pop { display: none; position: absolute; top: calc(100% + 10px); right: -8px; z-index: 20; width: max-content; max-width: min(560px, 90vw); padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); color: var(--fg); white-space: normal; }
+.build-info:hover .build-pop, .build-info:focus .build-pop { display: block; }
+.build-pop dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; margin: 0; }
+.build-pop dt { color: var(--muted); }
+.build-pop dd { margin: 0; overflow-wrap: anywhere; }
 .build-id .strong { font-weight: 600; }
 
 main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
@@ -145,7 +154,10 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 
 @media (max-width: 720px) {
   .top-inner, main { padding-left: 16px; padding-right: 16px; }
-  .build-id { display: none; }
+  .build-status { display: none; }
+  .top-inner { gap: 12px; }
+  /* The tabs scroll sideways when they do not fit. */
+  .nav { overflow-x: auto; min-width: 0; scrollbar-width: none; }
 }
 
 /* Flame chart */
