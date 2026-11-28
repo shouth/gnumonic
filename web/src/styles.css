@@ -175,6 +175,8 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .bt-row:hover, .bt-row.hovered { background: var(--bg-2); }
 .bt-row.selected { background: var(--accent-soft); }
 .bt-row.top .bt-label { font-weight: 600; }
+/* Where a function is requested from: the place is what is read; its units are a count. */
+.origins .bt-row { grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); }
 .bt-gloss { flex: 1 1000 0; min-width: 0; margin-left: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
 /* Code, like a line of the source, keeps room beside a long name. */
 .bt-gloss.code { flex: 0 1 45%; }

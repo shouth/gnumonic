@@ -74,13 +74,15 @@ export interface FunctionRequestChunk {
 /**
  * Where in a unit's source what requests a function first starts (GCC's "required from here"), by place: "file:line" of
  * the chunk's strings or -1 where GCC tells no file; what is written there and the function around it, or -1; the units
- * that have it so. Most units first.
+ * that have it so, of those that process its body or optimize it. Most units first.
  */
 export interface OriginRows {
   place: number[];
   text: number[];
   function: number[];
   units: number[][];
+  /** What each of those units takes for it: its body and optimizing it. */
+  ns: number[][];
 }
 
 /** Where a function is requested from first, with the strings its places are of. */

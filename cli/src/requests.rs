@@ -496,13 +496,15 @@ pub struct FunctionRequestChunk {
 /// "required from here" tells), by place: the units that have it so. The
 /// place is "file:line" of the chunk's strings, or -1 where GCC tells no file;
 /// with what is written there and the function around it, or -1. Most units
-/// first.
+/// first. Only units that do something for it: process its body or optimize it.
 #[derive(Debug, Default, Serialize)]
 pub struct OriginRows {
     place: Vec<i64>,
     text: Vec<i64>,
     function: Vec<i64>,
     units: Vec<Vec<u32>>,
+    /// What each of those units takes for it: its body and optimizing it.
+    ns: Vec<Vec<u64>>,
 }
 
 /// Of each function that requests any: the time of what it requests first,
@@ -761,6 +763,9 @@ pub struct Analysis<'a> {
     units: Vec<UnitRequests<'a>>,
     /// For functions that some unit optimizes: the units that have each place.
     origins: HashMap<u32, HashMap<u32, Units>>,
+    /// What each unit takes for a function (its body and optimizing it), by
+    /// key and unit; of those with any.
+    time_in: HashMap<(u32, u32), u64>,
     /// The bodies of functions in each file: (first line, last line, name in
     /// Functions).
     bodies: HashMap<u32, Vec<(i64, i64, u32)>>,
@@ -944,6 +949,7 @@ pub fn analyze<'a>(
     let mut template_of: HashMap<Name, u32> = HashMap::new();
     let mut units = Vec::new();
     let mut origins: HashMap<u32, HashMap<u32, Units>> = HashMap::new();
+    let mut time_in: HashMap<(u32, u32), u64> = HashMap::new();
     let mut bodies: HashMap<u32, Vec<(i64, i64, u32)>> = HashMap::new();
     for (r, rows) in records.iter().zip(&functions.rows) {
         for (f, row) in r.functions.iter().zip(rows) {
@@ -1110,10 +1116,18 @@ pub fn analyze<'a>(
                 }
             }
         }
+        for (f, row) in r.functions.iter().zip(rows) {
+            let ns = f.body.map_or(0, |b| b.self_ns) + f.passes_ns;
+            if let (Some(key), true) = (row.key, ns > 0) {
+                *time_in.entry((key, unit as u32)).or_default() += ns;
+            }
+        }
         for (row, request) in rows.iter().zip(&r.functions.requests) {
             let (Ok(request), Some(key)) = (usize::try_from(*request), row.key) else {
                 continue;
             };
+            // Where it is requested from is told of units that do something for it.
+            let done = time_in.contains_key(&(key, unit as u32));
             of_unit.way_up(request, &mut way);
             if let Some(Of::Instance(i)) = way.first() {
                 let keys = &mut instances.list[*i as usize].keys;
@@ -1121,7 +1135,7 @@ pub fn analyze<'a>(
                     keys.push(key);
                 }
             }
-            if let Some(Of::Place(place)) = way.last() {
+            if let (Some(Of::Place(place)), true) = (way.last(), done) {
                 let places = origins.entry(key).or_default();
                 places.entry(*place).or_default().add(&of_unit.unit);
             }
@@ -1138,6 +1152,7 @@ pub fn analyze<'a>(
         units,
         origins,
         bodies,
+        time_in,
     }
 }
 
@@ -1813,7 +1828,9 @@ impl Analysis<'_> {
                             .min_by_key(|&&(first, last, _)| last - first)
                     });
                 rows.function.push(around.map_or(-1, |&(_, _, name)| i64::from(local.id(&self.instance_names.functions[name as usize]))));
-                rows.units.push(units.iter().collect());
+                let units: Vec<u32> = units.iter().collect();
+                rows.ns.push(units.iter().map(|&u| self.time_in.get(&(key as u32, u)).copied().unwrap_or(0)).collect());
+                rows.units.push(units);
             }
             let chunk = &mut chunks[key as usize % FUNCTION_CHUNKS];
             chunk.origin_key.push(key);

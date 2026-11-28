@@ -2,12 +2,12 @@
 //
 // One unit, one function or template, one header.
 
-import { useMemo } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { rowsOf, timeOfFn, type FnEntry, type Model } from "../data/model";
 import type { FunctionOrigins } from "../data/types";
 import type { FlameNode } from "../data/flame";
 import { TEMPLATE_KINDS } from "./Lists";
-import { abbreviate, bytes, dur, estimate, functionParts, headerTime, partlyEstimated, pct, plural, size } from "../format";
+import { abbreviate, bytes, dur, estimate, functionParts, headerTime, partlyEstimated, pathParts, pct, plural, size } from "../format";
 
 const count = (n: number) => n.toLocaleString("en-US");
 import { href } from "../route";
@@ -15,7 +15,7 @@ import { Table } from "../components/Table";
 import { IncludeMap } from "../components/IncludeMap";
 import { buildIncludeMap, mapAround, mapOfUnit } from "../data/includeMap";
 import { Timeline } from "../components/Timeline";
-import { Fact, FoldedSection, Name, NotFound, PageHead, Section, SelectionBar } from "../components/ui";
+import { Fact, FoldedSection, Icon, Name, NotFound, PageHead, Section, SelectionBar } from "../components/ui";
 import { UnitBars } from "../components/UnitBars";
 import { TimeTree } from "../components/TimeTree";
 import { fileTree, functionTree, functionUnits, requestTree, unitTree } from "../data/flame";
@@ -120,11 +120,17 @@ export function FunctionPage({ m, k }: { m: Model; k: number }) {
             root={tree}
             facts={
               <>
+                {units && <PerUnit m={m} units={units} />}
                 {f.total > 0 && <Fact value={pct(f.total, m.view.build.compiler_wall_ns)} label="optimizing" title="The time optimizing it, of the wall time of all compiler runs" />}
                 {f.main > 0 && <Fact value={dur(f.main)} label="all_passes" title="Optimizing it and generating its code, after GCC looked at the whole unit (GCC's list all_passes)" />}
               </>
             }
           />
+        </Section>
+      )}
+      {origins && origins.rows.place.length > 0 && (
+        <Section title="Requested from" aside={<span className="head-value" title="Places in the units' sources where what needs it first starts">{plural(origins.rows.place.length, "place")}</span>}>
+          <Origins m={m} of={origins} />
         </Section>
       )}
       {f.code && f.code.insns > 0 && (
@@ -141,16 +147,6 @@ export function FunctionPage({ m, k }: { m: Model; k: number }) {
           aside={<span className="head-value" title={`Copies of its body that inlining left in other functions, in ${plural(f.code.inlinedUnits, "unit")}, and their instructions: those functions' optimization took the time of them`}>{count(f.code.inlinedCopies)}× · {count(f.code.inlinedInsns)} instructions</span>}
         >
           <InlinedInto m={m} f={f} />
-        </Section>
-      )}
-      {origins && origins.rows.place.length > 0 && (
-        <Section title="Requested from" aside={<span className="head-value" title="Places in the units' sources where what needs it first starts">{plural(origins.rows.place.length, "place")}</span>}>
-          <Origins m={m} of={origins} />
-        </Section>
-      )}
-      {units && units.children.length > 0 && (
-        <Section title="Units" aside={<span className="head-value" title="The same, summed over units">{dur(units.value)}</span>}>
-          <UnitList m={m} root={units} title="Units with its body or that optimize it" />
         </Section>
       )}
     </div>
@@ -171,6 +167,9 @@ interface OriginRow {
  * source or of a header it includes. Only the first is told: other places can need it too.
  */
 function Origins({ m, of }: { m: Model; of: FunctionOrigins }) {
+  // What each unit takes for it: its body and optimizing it.
+  const ns = new Map(of.rows.units.flatMap((us, i) => us.map((u, j) => [u, of.rows.ns[i][j]] as const)));
+  const of_ = (u: number) => ns.get(u) ?? 0;
   const O = of.rows;
   const S = of.strings;
   const rows: OriginRow[] = O.place.map((p, i) => {
@@ -182,37 +181,88 @@ function Origins({ m, of }: { m: Model; of: FunctionOrigins }) {
       units: O.units[i],
     };
   });
-  const names = (r: OriginRow) => r.units.map((u) => m.unitName(u));
+  for (const r of rows) r.units.sort((a, b) => of_(b) - of_(a));
+  const total = (r: OriginRow) => r.units.reduce((a, u) => a + of_(u), 0);
+  rows.sort((a, b) => total(b) - total(a) || b.units.length - a.units.length);
+  const [open, setOpen] = useState<Set<number>>(() => new Set(rows.length === 1 ? [0] : []));
+  const [all, setAll] = useState(false);
+  // Places and their units on the same scale.
+  const most = Math.max(1, ...rows.map(total));
+  const shown = all ? rows : rows.slice(0, 12);
+  const toggle = (k: number) => setOpen((o) => new Set(o.has(k) ? [...o].filter((x) => x !== k) : [...o, k]));
   return (
-    <Table<OriginRow>
-      rows={rows}
-      rowKey={(r) => r.key}
-      href={(r) => (r.units.length === 1 ? href.unit(r.units[0]) : r.header !== undefined ? href.header(r.header) : undefined)}
-      noun="places"
-      sort="units"
-      limit={12}
-      search={(r) => `${r.place} ${r.fn ?? ""} ${r.text ?? ""} ${names(r).join(" ")}`}
-      columns={[
-        {
-          id: "place", label: "Place", value: (r) => r.place,
-          render: (r) =>
-            r.place ? (
-              <span className="mono" title={[r.place, r.fn, r.text].filter(Boolean).join("\n")}>
-                {r.fn && <><Name parts={functionParts(r.fn)} />{" "}</>}
-                <span className={r.fn ? "muted" : undefined}>{r.fn ? r.place.split("/").pop() : r.place}</span>
-                {r.text && <span className="muted">{"  "}{r.text}</span>}
-              </span>
-            ) : (
-              <span className="muted" title="GCC tells no file of where it starts">where, not known</span>
-            ),
-        },
-        {
-          id: "in", label: "In", width: "minmax(0, 0.6fr)", title: "The units in which it is so", value: (r) => names(r)[0] ?? "",
-          render: (r) => <span className="muted" title={names(r).join("\n")}>{names(r).slice(0, 3).join(", ")}{r.units.length > 3 ? ", …" : ""}</span>,
-        },
-        { id: "units", label: "Units", num: true, bar: true, tone: "unit", title: "Units in which what needs it first starts here", value: (r) => r.units.length },
-      ]}
-    />
+    <>
+      <div className="bar-tree origins">
+        {shown.map((r) => {
+          const isOpen = open.has(r.key);
+          return (
+            <Fragment key={r.key}>
+              <div className="bt-row" onClick={() => toggle(r.key)} title={[r.place, r.fn, r.text].filter(Boolean).join("\n")}>
+                <span className="bt-name">
+                  <button className="twisty" aria-label={isOpen ? "Collapse" : "Expand"}>
+                    <Icon name="chevron" className={isOpen ? "open" : ""} />
+                  </button>
+                  {r.place ? (
+                    <span className="bt-label mono">
+                      {r.fn && <><Name parts={functionParts(r.fn)} />{" "}</>}
+                      {r.header !== undefined ? (
+                        <a className="name-link" href={href.header(r.header)} onClick={(e) => e.stopPropagation()}>{r.fn ? r.place.split("/").pop() : r.place}</a>
+                      ) : (
+                        <span className={r.fn ? "muted" : undefined}>{r.fn ? r.place.split("/").pop() : r.place}</span>
+                      )}
+                    </span>
+                  ) : (
+                    <span className="bt-label muted" title="GCC tells no file of where it starts">where, not known</span>
+                  )}
+                  {r.text && <span className="bt-gloss mono code">{r.text}</span>}
+                </span>
+                <span className="bt-bars" title="What the units it is the place of take for it (its body and optimizing it), summed">
+                  <span className="bt-bar tone-unit" style={{ width: `calc((100% - 150px) * ${total(r) / most})` }} />
+                  <span className="bt-value">{dur(total(r))}<span className="muted">in {plural(r.units.length, "unit")}</span></span>
+                </span>
+              </div>
+              {isOpen &&
+                r.units.map((u) => (
+                  <div key={`${r.key}-${u}`} className="bt-row">
+                    <span className="bt-name" style={{ paddingLeft: 34 }}>
+                      <a className="bt-label mono name-link" href={href.unit(u)}><Name parts={pathParts(m.unitName(u))} /></a>
+                    </span>
+                    <span className="bt-bars" title="What this unit takes for it: its body and optimizing it">
+                      <span className="bt-bar tone-unit" style={{ width: `calc((100% - 150px) * ${of_(u) / most})` }} />
+                      <span className="bt-value">{dur(of_(u))}</span>
+                    </span>
+                  </div>
+                ))}
+            </Fragment>
+          );
+        })}
+      </div>
+      {!all && rows.length > shown.length && (
+        <button className="more" onClick={() => setAll(true)}>
+          Show all {plural(rows.length, "place")}
+        </button>
+      )}
+    </>
+  );
+}
+
+/** How many units compile a function, and what one takes: the median, and the least and most when they differ much. */
+function PerUnit({ m, units }: { m: Model; units: FlameNode }) {
+  const each = units.children.filter((n) => n.kind === "unit").map((n) => n.value).sort((a, b) => a - b);
+  if (each.length === 0) return null;
+  const median = each[Math.floor(each.length / 2)];
+  const [least, most] = [each[0], each[each.length - 1]];
+  const spread = most > 2 * least;
+  return (
+    <>
+      <Fact value={`${each.length} of ${m.nUnits}`} label="units" title="Units with its body or that optimize it: each does it again" />
+      <Fact
+        value={dur(median)}
+        label="per unit"
+        title={`What one unit takes for it (its body and optimizing it), the median of the units${spread ? "" : `; from ${dur(least)} to ${dur(most)}`}`}
+      />
+      {spread && <Fact value={`${dur(least)} – ${dur(most)}`} label="by unit" title="The least and the most one unit takes for it. Units differ: some only parse its body and do not optimize it (it is unused there, or left to another unit); or their flags, or what they inline, differ" />}
+    </>
   );
 }
 
@@ -344,13 +394,6 @@ export function TemplatePage({ m, name }: { m: Model; name: number }) {
       </Section>
     </div>
   );
-}
-
-/** Units by their part of a page's time. */
-function UnitList({ m, root, title }: { m: Model; root: FlameNode; title: string }) {
-  const values = useMemo(() => new Map(root.children.filter((n) => n.kind === "unit").map((n) => [n.ref as number, n.value])), [root]);
-  const n = values.size;
-  return <UnitBars m={m} values={values} rows={root} label={root.label} total={root.value} partition facts={<Fact value={`${n} of ${m.nUnits}`} label="units" title={title} />} />;
 }
 
 export function HeaderPage({ m, file }: { m: Model; file: number }) {

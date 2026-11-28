@@ -217,22 +217,40 @@ function bodiesByUnit(m: Model, rows: Iterable<number>): Map<Sid, Map<number, nu
   return byKey;
 }
 
-/** The optimization of a function in each unit, with its passes there. */
-function optimizedIn(m: Model, f: FnEntry): FlameNode[] {
-  return inUnits(m, f.units, (u) => passNodes(m, m.passesOf(u, f.key), f.units.get(u) ?? 0));
-}
-
 /** The time of a function, in each unit: the front end's in its body, and that of the passes run on it. */
 export function functionTree(m: Model, f: FnEntry): FlameNode {
   const F = m.view.functions;
   const rows = [...F.key.keys()].filter((i) => F.key[i] === f.key);
   const body = bodyOf(m, f, bodiesByUnit(m, rows).get(f.key) ?? new Map());
-  const its = unitsTogether(node("its body", "part", body.value, undefined, body.children), body.units);
-  its.title = "Parsing its body (or instantiating it), by unit";
+  const its = unitsTogether(node("its body", "part", body.value), body.units);
+  its.title = "Parsing its body (or instantiating it)";
   const front = unitsTogether(node("front end", "phase", body.value, "frontend", [its]), body.units);
-  listedOf(front);
-  const back = unitsTogether(node("optimization", "phase", f.total, "backend", optimizedIn(m, f)), f.units.size);
+  const back = unitsTogether(node("optimization", "phase", f.total, "backend", passesOver(m, f)), f.units.size);
+  withRest(back, "not attributed to passes");
   return frontAndBack(m.str(f.name), front, back);
+}
+
+/** The passes run on a function, summed over the units optimizing it. */
+function passesOver(m: Model, f: FnEntry): FlameNode[] {
+  const self = new Map<number, number>();
+  const omitted = new Map<number, [number, number]>();
+  let unknown = 0;
+  for (const [u, ns] of f.units) {
+    const p = m.passesOf(u, f.key);
+    if (!p) {
+      unknown += ns;
+      continue;
+    }
+    for (const [n, own] of p.nodes) self.set(n, (self.get(n) ?? 0) + own);
+    // Different passes can be left out in different units: as many as in the unit with most.
+    for (const [parent, count, own] of p.omitted) {
+      const [c, all] = omitted.get(parent) ?? [0, 0];
+      omitted.set(parent, [Math.max(c, count), all + own]);
+    }
+  }
+  const nodes = passNodes(m, { nodes: [...self], omitted: [...omitted].map(([parent, [count, ns]]) => [parent, count, ns]) }, 0);
+  if (unknown > 0) nodes.push(...passNodes(m, undefined, unknown));
+  return nodes.sort(byValue);
 }
 
 /**
