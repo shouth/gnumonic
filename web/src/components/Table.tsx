@@ -5,6 +5,7 @@
 
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { Icon } from "./ui";
+import { query, setQuery } from "../route";
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 /** What is measured: units and the front end, optimization, passes, or GCC's own timers. */
@@ -40,14 +41,37 @@ interface Props<T> {
   noun: string;
   /** Show this many rows until the reader asks for all. */
   limit?: number;
+  /** Put at the right end of the row with the search (what the list is by, say). */
+  tools?: ReactNode;
+  /** Put beside the search: filters. */
+  filter?: ReactNode;
+  /** Keep the search and the order in the URL's query (of a page's main list). */
+  inUrl?: boolean;
 }
 
 const ROW = 30;
 
 export function Table<T>(p: Props<T>) {
-  const [sort, setSort] = useState(p.sort ?? p.columns.find((c) => c.num)?.id ?? p.columns[0].id);
-  const [asc, setAsc] = useState(false);
-  const [filter, setFilter] = useState("");
+  const first = p.sort ?? p.columns.find((c) => c.num)?.id ?? p.columns[0].id;
+  const kept = p.inUrl ? query() : null;
+  const [sort, setSortState] = useState(() => {
+    const s = kept?.get("sort");
+    return s && p.columns.some((c) => c.id === s) ? s : first;
+  });
+  const [asc, setAscState] = useState(() => kept?.get("asc") === "1");
+  const [filter, setFilterState] = useState(() => kept?.get("q") ?? "");
+  const setSort = (s: string) => {
+    setSortState(s);
+    if (p.inUrl) setQuery({ sort: s === first ? null : s });
+  };
+  const setAsc = (a: boolean) => {
+    setAscState(a);
+    if (p.inUrl) setQuery({ asc: a ? "1" : null });
+  };
+  const setFilter = (f: string) => {
+    setFilterState(f);
+    if (p.inUrl) setQuery({ q: f || null });
+  };
   const [all, setAll] = useState(false);
   const body = useRef<HTMLDivElement>(null);
   const [offset, setOffset] = useState(0);
@@ -89,14 +113,16 @@ export function Table<T>(p: Props<T>) {
     for (const c of p.columns) if (c.bar) m.set(c.id, p.rows.reduce((a, r) => Math.max(a, Number(c.value(r)) || 0), 1));
     return m;
   }, [p.rows, p.columns]);
-  const showTools = p.search && p.rows.length > 10;
+  const showTools = (p.search && p.rows.length > 10) || p.tools || p.filter;
 
   return (
     <div className="table">
       {showTools && (
         <div className="table-tools">
-          <input type="search" placeholder={`Filter ${p.noun}…`} value={filter} onChange={(e) => setFilter(e.target.value)} />
+          {p.search && p.rows.length > 10 && <input type="search" placeholder={`Filter ${p.noun}…`} value={filter} onChange={(e) => setFilter(e.target.value)} />}
+          {p.filter}
           {filter && <span className="muted">{sorted.length} of {p.rows.length}</span>}
+          {p.tools && <div className="table-tools-end">{p.tools}</div>}
         </div>
       )}
       <div className="thead" style={{ gridTemplateColumns: grid }}>

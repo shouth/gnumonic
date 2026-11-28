@@ -113,6 +113,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .table { border-top: 1px solid var(--line); }
 .origin { margin: 4px 0 18px; font-size: 13px; }
 .table-tools { display: flex; align-items: center; gap: 12px; padding: 8px 0; font-size: 12px; }
+.table-tools-end { margin-left: auto; display: flex; gap: 16px; }
 .table-tools input { width: 280px; max-width: 100%; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; }
 .thead { display: grid; position: sticky; top: 48px; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line); }
 .th { text-align: left; background: none; border: 0; padding: 6px 10px; font-size: 11px; color: var(--muted); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -298,3 +299,32 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .fold { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
 .fold .icon { color: var(--muted); }
 .fold:hover { color: var(--accent); }
+
+/* Modes of a list: what it is by. */
+.modes { display: flex; gap: 4px; }
+.modes a, .modes button { padding: 3px 12px; border: 0; border-radius: 4px; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+.modes a:hover, .modes button:hover { background: var(--bg-2); color: var(--fg); text-decoration: none; }
+.modes a.active, .modes button.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+
+/* Filtering a list: a button beside its search, a popover of conditions. */
+.filter { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.filter-button { display: inline-flex; align-items: center; gap: 6px; height: 29px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; }
+.filter-button:hover, .filter-button[aria-expanded="true"] { border-color: var(--fg); }
+.filter-button svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.filter-button.on { border-color: var(--accent); color: var(--accent); }
+.filter-popover { position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; min-width: 420px; max-width: 640px; max-height: 60vh; overflow: auto; padding: 8px 0; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); box-shadow: 0 8px 24px rgb(0 0 0 / 0.18); font-size: 13px; }
+.filter-head { display: flex; justify-content: space-between; gap: 16px; padding: 4px 14px 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.filter-head .muted { font-weight: 400; letter-spacing: 0; text-transform: none; }
+.filter-choice { display: grid; grid-template-columns: 16px 1fr auto 72px; align-items: center; gap: 8px; padding: 4px 14px 4px 10px; }
+.filter-choice label { display: flex; align-items: center; gap: 8px; min-width: 0; cursor: pointer; }
+.filter-expand { width: 16px; height: 16px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 11px; line-height: 16px; cursor: pointer; transition: transform 0.1s; }
+.filter-expand.open { transform: rotate(90deg); }
+.filter-label.mono { font-size: 12px; }
+.filter-label.dir { font-weight: 500; }
+.filter-choice:hover { background: var(--bg-2); }
+.table-tools .filter-choice input { width: auto; margin: 0; padding: 0; }
+.filter-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.filter-rows, .filter-sum { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+.filter-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; padding: 8px 14px 2px; border-top: 1px solid var(--line); font-size: 12px; }
+.filter-foot button { padding: 2px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--fg); font: inherit; cursor: pointer; }
+.filter-foot button:disabled { color: var(--muted); cursor: default; }

@@ -201,7 +201,7 @@ mod tests {
         test_record(serde_json::json!({
             "process": {"pid": 1, "ppid": 0, "cwd": "/p", "argv": []},
             "unit": {"main_input": "src/a.cc"},
-            "includes": {"files": files, "nodes": nodes, "directives": directives, "directive_files": named},
+            "includes": {"files": files, "search_path": [], "nodes": nodes, "directives": directives, "directive_files": named},
         }))
     }
 

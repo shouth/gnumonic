@@ -10,6 +10,7 @@ pub mod compiler;
 pub mod dirs;
 pub mod doctor;
 pub mod export;
+pub mod file_groups;
 pub mod functions;
 pub mod headers;
 pub mod html;

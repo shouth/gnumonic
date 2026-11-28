@@ -42,6 +42,38 @@ pub struct Functions {
     /// Parallel to `keys`; None for those without a body.
     #[serde(skip)]
     pub bodies: Vec<Option<Bodies>>,
+    /// Parallel to `keys`: what they were compiled to, over all units.
+    #[serde(skip)]
+    pub code: Vec<CodeTotal>,
+    /// What inlining left of one function in another, over all units: of
+    /// the instructions of `into`, those of `from`, the outermost function
+    /// inlined that an instruction is of.
+    #[serde(skip)]
+    pub inlinings: Vec<Inlining>,
+}
+
+/// What inlining left of one function (by key) in another, over all units.
+#[derive(Debug, Clone, Copy)]
+pub struct Inlining {
+    pub into: u32,
+    pub from: u32,
+    pub copies: u64,
+    pub insns: u64,
+    pub units: u32,
+}
+
+/// What a function was compiled to over all units: its instructions, in how
+/// many units; and the copies of its body that inlining left in others,
+/// their instructions, in how many units.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CodeTotal {
+    pub insns: u64,
+    pub units: u32,
+    /// Of its instructions, those of functions inlined into it.
+    pub of_inlined: u64,
+    pub inlined_copies: u64,
+    pub inlined_insns: u64,
+    pub inlined_units: u32,
 }
 
 /// What a function of a record is.
@@ -129,6 +161,8 @@ pub fn analyze(records: &[Invocation], project: &Project) -> Functions {
     // Functions by their identity: their optimization and their bodies.
     let mut optimized: HashMap<u32, Total> = HashMap::new();
     let mut bodies: HashMap<u32, Total> = HashMap::new();
+    let mut code: HashMap<u32, (CodeTotal, HashSet<u32>, HashSet<u32>)> = HashMap::new();
+    let mut inlinings: HashMap<(u32, u32), (u64, u64, HashSet<u32>)> = HashMap::new();
     let mut rows: Vec<Vec<Row>> = Vec::with_capacity(records.len());
     for (unit, r) in records.iter().enumerate() {
         let unit = unit as u32;
@@ -178,6 +212,18 @@ pub fn analyze(records: &[Invocation], project: &Project) -> Functions {
                 g.file = path.or(g.file.take());
             }
             let key = key.unwrap_or_default();
+            if f.code != Default::default() {
+                let (total, units, inlined) = code.entry(key).or_default();
+                total.insns += f.code.insns;
+                total.inlined_copies += f.code.inlined_copies;
+                total.inlined_insns += f.code.inlined_insns;
+                if f.code.insns > 0 {
+                    units.insert(unit);
+                }
+                if f.code.inlined_copies > 0 {
+                    inlined.insert(unit);
+                }
+            }
             if f.passes_ns > 0 {
                 g.passes_ns += f.passes_ns;
                 // Clones of a function (".isra", ".part", ...) add up.
@@ -189,6 +235,19 @@ pub fn analyze(records: &[Invocation], project: &Project) -> Functions {
                 *front += b.self_ns;
                 let total = bodies.entry(key).or_insert_with(|| Total::new(group));
                 total.add(unit, b.self_ns);
+            }
+        }
+        // What was inlined into each: by the functions' keys.
+        for (f, row) in r.functions.iter().zip(&of_unit) {
+            let Some(into) = row.key else { continue };
+            for &(from, copies, insns) in f.inlined {
+                let Some(from) = of_unit.get(from).and_then(|r| r.key) else {
+                    continue;
+                };
+                let (c, i, units) = inlinings.entry((into, from)).or_default();
+                *c += copies;
+                *i += insns;
+                units.insert(unit);
             }
         }
         rows.push(of_unit);
@@ -231,6 +290,30 @@ pub fn analyze(records: &[Invocation], project: &Project) -> Functions {
     let group_names = groups.iter().map(|g| g.name.clone()).collect();
     groups.retain(|g| g.units > 0);
 
+    let mut code_totals: Vec<CodeTotal> = (0..keys.table.len() as u32)
+        .map(|k| {
+            code.get(&k).map_or_else(CodeTotal::default, |(total, units, inlined)| CodeTotal {
+                units: units.len() as u32,
+                inlined_units: inlined.len() as u32,
+                ..*total
+            })
+        })
+        .collect();
+    for (&(into, _), &(_, insns, _)) in &inlinings {
+        code_totals[into as usize].of_inlined += insns;
+    }
+    let mut inlinings: Vec<Inlining> = inlinings
+        .into_iter()
+        .map(|((into, from), (copies, insns, units))| Inlining {
+            into,
+            from,
+            copies,
+            insns,
+            units: units.len() as u32,
+        })
+        .collect();
+    inlinings.sort_unstable_by_key(|i| (i.into, std::cmp::Reverse(i.insns), i.from));
+
     Functions {
         groups,
         names: names.table,
@@ -244,6 +327,8 @@ pub fn analyze(records: &[Invocation], project: &Project) -> Functions {
                 })
             })
             .collect(),
+        code: code_totals,
+        inlinings,
         keys: keys.table,
         group_names,
         rows,
@@ -369,7 +454,7 @@ mod tests {
                     .collect();
                 test_record(serde_json::json!({
                     "process": {"pid": 1, "ppid": 0, "cwd": "/p", "argv": []},
-                    "functions": {"list": list, "files": ["/p/a.h"], "passes": vec![[0; 0]; fns.len()], "bodies": bodies, "requests": vec![-1; fns.len()], "identities": identities},
+                    "functions": {"list": list, "files": ["/p/a.h"], "passes": vec![[0; 0]; fns.len()], "bodies": bodies, "requests": vec![-1; fns.len()], "identities": identities, "code": vec![serde_json::Value::Null; fns.len()], "inlined": vec![serde_json::json!([]); fns.len()]},
                 }))
             })
             .collect();

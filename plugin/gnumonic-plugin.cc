@@ -12,7 +12,9 @@
 //     execution count, inclusive and self wall time
 //   - every function whose body the front end processed or that was
 //     optimized: names, definition site, linkage, the front end's time in its
-//     body, and the self time of each optimization pass run on it
+//     body, the self time of each optimization pass run on it, how many
+//     instructions it was compiled to, and how often and into how many
+//     instructions it was inlined
 //   - in C++, through which templates and from where in the source each
 //     function's body came to be processed, and samples of what the front end
 //     worked on, with the same for templates
@@ -66,6 +68,9 @@
 #include <function.h>
 #include <input.h>
 #include <langhooks.h>
+#include <memmodel.h>
+#include <rtl.h>
+#include <emit-rtl.h>
 #include <options.h>
 #include <opts.h>
 #include <pass_manager.h>
@@ -116,7 +121,7 @@ int plugin_is_GPL_compatible;
 
 namespace {
 
-constexpr const char *kSchema = "gnumonic.invocation/9";
+constexpr const char *kSchema = "gnumonic.invocation/11";
 constexpr const char *kMarkerName = "*gnumonic_marker";
 
 std::uint64_t now_ns()
@@ -223,6 +228,22 @@ struct FunctionStat
   // How its body came to be processed (index into requests), -1 when no
   // template is involved.
   long request = -1;
+  // Instructions it was compiled to (but debug ones), as final has them.
+  std::uint64_t insns = 0;
+  // Copies of its body that inlining left in other functions' instructions,
+  // and how many instructions those are, with what was inlined into them.
+  std::uint64_t inlined_copies = 0;
+  std::uint64_t inlined_insns = 0;
+  // Of its own instructions, those of each function inlined into it (by the
+  // uid of its declaration), the outermost one an instruction is of: the
+  // copies, and their instructions. They add up to those it has of others.
+  struct Inlined
+  {
+    unsigned uid;
+    std::uint64_t copies;
+    std::uint64_t insns;
+  };
+  std::vector<Inlined> inlined_into;
 };
 
 struct Frame
@@ -307,10 +328,11 @@ enum class Hook
   Include,
   FileChange,
   DirectiveFiles,
-  Samples
+  Samples,
+  Code
 };
 const char *const kHooks[] = { "pass_start", "pass_end", "body_start", "body_end", "parse_start", "include",
-  "file_change", "directive_files", "samples" };
+  "file_change", "directive_files", "samples", "code" };
 constexpr std::size_t kHookCount = sizeof kHooks / sizeof *kHooks;
 
 struct HookStat
@@ -1493,6 +1515,8 @@ struct IncludeNode
 };
 
 std::vector<std::string> include_files;
+struct FoundIn;
+extern std::vector<FoundIn> include_file_dirs;
 std::unordered_map<std::string, std::size_t> include_file_index;
 std::vector<IncludeNode> include_nodes;
 std::vector<int> include_stack;
@@ -1504,8 +1528,61 @@ std::size_t include_file(const std::string &path)
   auto inserted = include_file_index.emplace(path, include_files.size());
   if (inserted.second) {
     include_files.push_back(path);
+    include_file_dirs.emplace_back();
   }
   return inserted.first->second;
+}
+
+// Where the preprocessor found each file of include_files: the directory of
+// the search path (-I, -isystem, the compiler's own, or the includer's for
+// "..."), empty for the main file; and whether it is a system directory.
+struct FoundIn
+{
+  bool known = false;
+  std::string dir;
+  bool system = false;
+};
+std::vector<FoundIn> include_file_dirs;
+
+// The directories the preprocessor searches (-iquote, -I, -isystem, the
+// compiler's own), in order, with whether each is a system directory: what
+// files are told by, a file being of the deepest that has it. Seen by
+// following the chain from where files were found.
+std::vector<std::pair<std::string, bool>> search_path;
+std::unordered_set<const cpp_dir *> search_seen;
+
+void note_search_path(const cpp_dir *dir)
+{
+  for (; dir && search_seen.insert(dir).second; dir = dir->next) {
+    if (dir->name && dir->len) {
+      search_path.emplace_back(std::string(dir->name, dir->len), dir->sysp != 0);
+    }
+  }
+}
+
+// Of the file the preprocessor is entering.
+void note_found_in(cpp_reader *reader, std::size_t file)
+{
+  FoundIn &found = include_file_dirs[file];
+  if (found.known) {
+    return;
+  }
+  cpp_buffer *buffer = cpp_get_buffer(reader);
+  _cpp_file *f = buffer ? cpp_get_file(buffer) : nullptr;
+#if GCCPLUGIN_VERSION_MAJOR >= 16
+  cpp_dir *dir = f ? _cpp_get_file_dir(f) : nullptr;
+#else
+  cpp_dir *dir = f ? cpp_get_dir(f) : nullptr;
+#endif
+  if (!dir) {
+    return;
+  }
+  found.known = true;
+  found.dir.assign(dir->name ? dir->name : "", dir->name ? dir->len : 0);
+  found.system = dir->sysp != 0;
+  // That of a "..." include beside its includer is not on the path, but
+  // what follows it is.
+  note_search_path(dir->next);
 }
 
 // Every #include directive, also those that read nothing (a file already read
@@ -1551,6 +1628,7 @@ void on_file_change(cpp_reader *reader, const line_map_ordinary *map)
     samples_were_lexing();
     if (map->reason == LC_ENTER) {
       std::size_t file = include_file(ORDINARY_MAP_FILE_NAME(map));
+      note_found_in(reader, file);
       int parent = include_stack.empty() ? -1 : include_stack.back();
       // The file a directive just named, if it is read from where it was.
       if (pending_directive >= 0 && include_directives[pending_directive].includer == parent) {
@@ -1765,11 +1843,77 @@ void drop_stale_frames(function *fn, std::uint64_t t)
   }
 }
 
+// What a function was compiled to, before final writes it out: its
+// instructions, and of each function inlined into it, the copies of its body
+// and their instructions. An instruction's place in the source is in a scope
+// (BLOCK); the outermost scope of an inlined body has the inlined function as
+// its origin, also without debug information. A copy in a copy counts for
+// both functions.
+void count_code(function *fn)
+{
+  tree self = fn->decl;
+  tree origin = DECL_ORIGIN(self);
+  std::uint64_t insns = 0;
+  std::unordered_set<tree> copies;
+  std::unordered_map<tree, std::pair<std::uint64_t, std::uint64_t>> inlined;
+  // The same, of the outermost inlined function only.
+  std::unordered_set<tree> outer_copies;
+  std::unordered_map<tree, std::pair<std::uint64_t, std::uint64_t>> outermost;
+  std::vector<tree> credited;
+  for (rtx_insn *insn = get_insns(); insn; insn = NEXT_INSN(insn)) {
+    if (!NONDEBUG_INSN_P(insn)) {
+      continue;
+    }
+    ++insns;
+    credited.clear();
+    tree outer = NULL_TREE;
+    tree outer_block = NULL_TREE;
+    for (tree b = LOCATION_BLOCK(INSN_LOCATION(insn)); b && TREE_CODE(b) == BLOCK; b = BLOCK_SUPERCONTEXT(b)) {
+      tree of = BLOCK_ABSTRACT_ORIGIN(b);
+      // An IPA clone's body is that of the function it is made from.
+      if (!of || TREE_CODE(of) != FUNCTION_DECL || of == self || of == origin) {
+        continue;
+      }
+      if (copies.insert(b).second) {
+        inlined[of].first += 1;
+      }
+      outer = of;
+      outer_block = b;
+      // Once for each function, however deep it recurs.
+      if (std::find(credited.begin(), credited.end(), of) == credited.end()) {
+        credited.push_back(of);
+        inlined[of].second += 1;
+      }
+    }
+    if (outer) {
+      if (outer_copies.insert(outer_block).second) {
+        outermost[outer].first += 1;
+      }
+      outermost[outer].second += 1;
+    }
+  }
+  FunctionStat &stat = function_stat(self);
+  stat.insns += insns;
+  for (const auto &e : outermost) {
+    stat.inlined_into.push_back(FunctionStat::Inlined { DECL_UID(e.first), e.second.first, e.second.second });
+  }
+  for (const auto &e : inlined) {
+    FunctionStat &of = function_stat(e.first);
+    of.inlined_copies += e.second.first;
+    of.inlined_insns += e.second.second;
+    update_linkage(of, e.first);
+  }
+}
+
 void on_pass_execution(void *gcc_data, void *)
 {
   end_front_end();
-  OwnTime own(Hook::PassStart);
   auto *pass = static_cast<opt_pass *>(gcc_data);
+  if (cfun && cfun->decl && pass->name && std::strcmp(pass->name, "final") == 0) {
+    OwnTime own(Hook::Code);
+    count_code(cfun);
+  }
+  OwnTime own(Hook::PassStart);
   std::uint64_t t = own.compiler_time();
   set_once(marks.first_pass, own.started());
   drop_stale_frames(cfun, t);
@@ -2456,6 +2600,34 @@ void write_functions(JsonWriter &w, std::unordered_map<unsigned, std::size_t> &r
     w.end_array();
   }
   w.end_array();
+  // Parallel to "list": [instructions it was compiled to, copies of its body
+  // inlined into others, their instructions], null when all are 0.
+  w.key("code").begin_array();
+  for (const FunctionStat *stat : functions) {
+    const FunctionStat &f = *stat;
+    if (!f.insns && !f.inlined_copies) {
+      w.null();
+      continue;
+    }
+    w.begin_array().value(f.insns).value(f.inlined_copies).value(f.inlined_insns).end_array();
+  }
+  w.end_array();
+  // Parallel to "list": of its instructions, those of each function inlined
+  // into it, the outermost one an instruction is of, as [its row, copies,
+  // instructions].
+  w.key("inlined").begin_array();
+  for (const FunctionStat *stat : functions) {
+    w.begin_array();
+    for (const FunctionStat::Inlined &e : stat->inlined_into) {
+      auto row = row_of_uid.find(e.uid);
+      if (row == row_of_uid.end()) {
+        continue;
+      }
+      w.begin_array().value(static_cast<std::uint64_t>(row->second)).value(e.copies).value(e.insns).end_array();
+    }
+    w.end_array();
+  }
+  w.end_array();
   w.end_object();
 }
 
@@ -2547,10 +2719,17 @@ void write_includes(JsonWriter &w)
   }
   w.begin_object();
   w.key("files").begin_array();
-  for (const std::string &file : include_files) {
+  for (std::size_t i = 0; i < include_files.size(); ++i) {
+    const std::string &file = include_files[i];
     struct stat st;
     w.begin_object();
     w.field("path", file);
+    // Where the preprocessor found it: the directory searched ("" of the
+    // main file), and whether that is a system directory.
+    if (include_file_dirs[i].known) {
+      w.field("found_in", include_file_dirs[i].dir);
+      w.key("system").value(include_file_dirs[i].system);
+    }
     w.key("bytes");
     if (stat(file.c_str(), &st) == 0) {
       w.value(static_cast<std::uint64_t>(st.st_size));
@@ -2558,6 +2737,13 @@ void write_includes(JsonWriter &w)
       w.null();
     }
     w.end_object();
+  }
+  w.end_array();
+  // [directory, 1 for a system directory]: what the preprocessor searched,
+  // as far as it was seen to.
+  w.key("search_path").begin_array();
+  for (const auto &dir : search_path) {
+    w.begin_array().value(dir.first).value(dir.second ? 1 : 0).end_array();
   }
   w.end_array();
   // [file index, parent node index or -1, inclusive preprocessing ns]

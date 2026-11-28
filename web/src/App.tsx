@@ -118,7 +118,7 @@ function Body({ m, page }: { m: Model; page: Page }) {
   switch (page.page) {
     case "overview": return <Overview m={m} />;
     case "units": return <UnitsPage m={m} />;
-    case "functions": return <FunctionsPage m={m} />;
+    case "functions": return <FunctionsPage m={m} by={page.by} />;
     case "templates": return <TemplatesPage m={m} />;
     case "headers": return <HeadersPage m={m} />;
     case "unit": return <UnitPage key={page.unit} m={m} u={page.unit} />;

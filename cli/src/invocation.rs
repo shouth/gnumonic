@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The per-compiler-process record written by the gnumonic plugin
-// (schema "gnumonic.invocation/9"), and normalization of GCC's timevar report.
+// (schema "gnumonic.invocation/11"), and normalization of GCC's timevar report.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -9,7 +9,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-pub const SCHEMA: &str = "gnumonic.invocation/9";
+pub const SCHEMA: &str = "gnumonic.invocation/11";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Invocation {
@@ -322,6 +322,13 @@ pub struct FunctionTable {
     /// Written for tests (verify-identities): the mangled name of the same.
     #[serde(default)]
     pub mangled: Option<Vec<Option<String>>>,
+    /// (instructions it was compiled to, copies of its body inlined into
+    /// others, their instructions); None when all are 0.
+    pub code: Vec<Option<(u64, u64, u64)>>,
+    /// Of its instructions, those of each function inlined into it (the
+    /// outermost one an instruction is of): (its index in `list`, copies,
+    /// instructions).
+    pub inlined: Vec<Vec<(usize, u64, u64)>>,
 }
 
 /// How templates came to be processed, as GCC tells it in errors ("required
@@ -456,6 +463,23 @@ pub struct Function<'a> {
     /// of a constructor's or destructor's variants, the one they are made
     /// from; of a clone, the function it is made from.
     pub identity: Option<u64>,
+    /// What it was compiled to, and what inlining it left in others.
+    pub code: Code,
+    /// Of its instructions, those of each function inlined into it, the
+    /// outermost one an instruction is of: (the function's index in the
+    /// record, copies, instructions).
+    pub inlined: &'a [(usize, u64, u64)],
+}
+
+/// What a function was compiled to in a unit: its instructions (but debug
+/// ones), as GCC's last pass had them; and the copies of its body that
+/// inlining left in other functions' instructions, with how many
+/// instructions those are (with what was inlined into them).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Code {
+    pub insns: u64,
+    pub inlined_copies: u64,
+    pub inlined_insns: u64,
 }
 
 impl FunctionTable {
@@ -482,6 +506,12 @@ impl FunctionTable {
             declared_inline: f.flags & 4 != 0,
             everywhere: f.flags & 8 != 0,
             identity: self.identities[i],
+            code: self.code[i].map_or_else(Code::default, |(insns, inlined_copies, inlined_insns)| Code {
+                insns,
+                inlined_copies,
+                inlined_insns,
+            }),
+            inlined: &self.inlined[i],
         })
     }
 }
@@ -489,6 +519,9 @@ impl FunctionTable {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Includes {
     pub files: Vec<IncludedFile>,
+    /// The directories the preprocessor searched, in order, as far as it
+    /// was seen to: (directory, 1 for a system directory).
+    pub search_path: Vec<(String, u8)>,
     /// (file index, parent node index or -1 for the main file, inclusive
     /// preprocessing ns). In C++ this is preprocessing and lexing only.
     pub nodes: Vec<(usize, i64, u64)>,
@@ -519,6 +552,12 @@ pub struct Own {
 pub struct IncludedFile {
     pub path: String,
     pub bytes: Option<u64>,
+    /// Where the preprocessor found it: the directory searched ("" of the
+    /// main file), and whether that is a system directory.
+    #[serde(default)]
+    pub found_in: Option<String>,
+    #[serde(default)]
+    pub system: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -807,7 +846,7 @@ pub(crate) fn test_value(fields: serde_json::Value) -> serde_json::Value {
         "phase_marks": {},
         "timevars": null,
         "passes": [],
-        "functions": {"list": [], "files": [], "passes": [], "bodies": [], "requests": [], "identities": []},
+        "functions": {"list": [], "files": [], "passes": [], "bodies": [], "requests": [], "identities": [], "code": [], "inlined": []},
         "requests": null,
         "includes": null,
         "status": {"errors": false},

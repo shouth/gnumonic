@@ -29,7 +29,7 @@ use crate::scope;
 use crate::strings::{Sid, Strings};
 use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/21";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/24";
 
 /// The parts of the view.
 pub struct View<'a> {
@@ -175,6 +175,11 @@ struct FunctionPart {
     /// Those that no unit optimizes, but whose bodies some unit processes.
     unoptimized: UnoptimizedColumns,
     function_bodies: FunctionBodyColumns,
+    function_code: FunctionCodeColumns,
+    function_inlinings: InliningColumns,
+    /// Where the preprocessor found files (see file_groups): the groups, and
+    /// of the files of functions, templates and headers, the group of each.
+    file_groups: FileGroupColumns,
     /// Those declared inline, also by being defined in a class or constexpr.
     inline_functions: Vec<Sid>,
     /// Where in the source instances came to be processed.
@@ -314,6 +319,47 @@ struct FunctionBodyColumns {
     key: Vec<Sid>,
     ns: Vec<u64>,
     units: Vec<u32>,
+}
+
+/// Groups of files by where the preprocessor found them, and the group of
+/// files.
+#[derive(Serialize, Default)]
+struct FileGroupColumns {
+    name: Vec<Sid>,
+    system: Vec<bool>,
+    file: Vec<Sid>,
+    group: Vec<u32>,
+    /// The searched directory the file is in, as shown ("" beside the sources).
+    under: Vec<Sid>,
+}
+
+/// What inlining left of functions in others, over all units: of the
+/// instructions of `into`, those of `from` (the outermost function inlined
+/// that an instruction is of), the copies, in how many units. Of each `into`,
+/// the largest INLININGS, and those of a hundredth of its instructions or of
+/// `from`'s inlined ones; the rest are what the totals do not tell.
+#[derive(Serialize, Default)]
+struct InliningColumns {
+    into: Vec<Sid>,
+    from: Vec<Sid>,
+    copies: Vec<u64>,
+    insns: Vec<u64>,
+    units: Vec<u32>,
+}
+
+/// What functions were compiled to over all units: their instructions, in
+/// how many units; the copies of their bodies that inlining left in others,
+/// those copies' instructions, in how many units. Of those with any.
+#[derive(Serialize, Default)]
+struct FunctionCodeColumns {
+    key: Vec<Sid>,
+    insns: Vec<u64>,
+    units: Vec<u32>,
+    /// Of those instructions, those of functions inlined into it.
+    of_inlined: Vec<u64>,
+    inlined_copies: Vec<u64>,
+    inlined_insns: Vec<u64>,
+    inlined_units: Vec<u32>,
 }
 
 #[derive(Serialize, Default)]
@@ -560,10 +606,38 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         templates: requests.template_facts(limits),
         headers: header_facts(&summary.headers, &header_fronts),
     };
+    let file_groups = {
+        let groups = crate::file_groups::analyze(records, &summary.project);
+        let files: BTreeSet<Sid> = optimized
+            .file
+            .iter()
+            .chain(&unoptimized.file)
+            .chain(main.templates.files())
+            .chain(&main.headers.file)
+            .copied()
+            .filter(|&f| f >= 0)
+            .collect();
+        let mut c = FileGroupColumns {
+            name: groups.names.iter().map(|n| strings.id(n)).collect(),
+            system: groups.system.clone(),
+            ..Default::default()
+        };
+        for f in files {
+            if let Some((g, under)) = groups.of_file.get(&strings.table[f as usize]).cloned() {
+                c.file.push(f);
+                c.group.push(g);
+                c.under.push(strings.id(&under));
+            }
+        }
+        c
+    };
     let functions = FunctionPart {
+        file_groups,
         functions: optimized,
         unoptimized,
         function_bodies: function_bodies(functions),
+        function_code: function_code(functions),
+        function_inlinings: function_inlinings(functions),
         inline_functions: inline_functions(records, functions),
         origins: requests.origins(&mut strings),
         front_ends: all_front_ends,
@@ -739,6 +813,49 @@ fn function_bodies(functions: &Functions) -> FunctionBodyColumns {
         c.key.push(key as Sid);
         c.ns.push(bodies.ns);
         c.units.push(bodies.units);
+    }
+    c
+}
+
+fn function_code(functions: &Functions) -> FunctionCodeColumns {
+    let mut c = FunctionCodeColumns::default();
+    for (key, code) in functions.code.iter().enumerate() {
+        if code.insns == 0 && code.inlined_copies == 0 {
+            continue;
+        }
+        c.key.push(key as Sid);
+        c.insns.push(code.insns);
+        c.units.push(code.units);
+        c.of_inlined.push(code.of_inlined);
+        c.inlined_copies.push(code.inlined_copies);
+        c.inlined_insns.push(code.inlined_insns);
+        c.inlined_units.push(code.inlined_units);
+    }
+    c
+}
+
+/// Inlinings kept of each function inlined into, whatever their size.
+const INLININGS: usize = 10;
+
+fn function_inlinings(functions: &Functions) -> InliningColumns {
+    let mut c = InliningColumns::default();
+    let mut rank = 0;
+    let mut last = None;
+    // By `into`, the largest first.
+    for i in &functions.inlinings {
+        if last != Some(i.into) {
+            (last, rank) = (Some(i.into), 0);
+        }
+        rank += 1;
+        let [into, from] = [i.into, i.from].map(|k| functions.code[k as usize]);
+        if rank > INLININGS && i.insns * 100 < into.insns && i.insns * 100 < from.inlined_insns {
+            continue;
+        }
+        c.into.push(i.into as Sid);
+        c.from.push(i.from as Sid);
+        c.copies.push(i.copies);
+        c.insns.push(i.insns);
+        c.units.push(i.units);
     }
     c
 }

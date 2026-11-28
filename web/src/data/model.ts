@@ -28,6 +28,17 @@ export interface FnEntry {
   inline: boolean;
   /** Where in the source it came to be processed, of an instance: the place most units have. */
   origin: { place: Sid; units: number; places: number } | undefined;
+  /** What it was compiled to: its instructions, and what inlining left of it in others; undefined when nothing. */
+  code: { insns: number; units: number; ofInlined: number; inlinedCopies: number; inlinedInsns: number; inlinedUnits: number } | undefined;
+}
+
+/** What inlining left of one function in another, over all units. */
+export interface Inlining {
+  into: number;
+  from: number;
+  copies: number;
+  insns: number;
+  units: number;
 }
 
 export interface GroupEntry {
@@ -169,6 +180,15 @@ export interface Model {
   requested(key: number): { ns: number; estimated: number; samples: number } | undefined;
   /** What a function requests, once read; null when it requests nothing, or little. */
   requestsOf(key: number): FunctionRequested | null;
+  /** Of a function's instructions, those of functions inlined into it, the largest first; not all (see the view). */
+  inlinedInto(key: number): Inlining[];
+  /** Copies inlining left of a function in others, the largest first; not all. */
+  inlinedFrom(key: number): Inlining[];
+  /** Groups of files by where the preprocessor found them, and the group of a file (of a function, a template or a header). */
+  fileGroups: { name: string; system: boolean }[];
+  groupOfFile(file: Sid): number | undefined;
+  /** Where a file is in its group: the searched directory it is in, as shown ("" beside the sources). */
+  underOfFile(file: Sid): string | undefined;
   /** The front end's time for a function in each unit, where its units' front ends are told (C++). */
   frontByUnit(key: number): UnitTimes | null;
   /** What was read of a template. */
@@ -418,6 +438,10 @@ export function buildModel(
   const inline = new Set(view.inline_functions);
   const FB = view.function_bodies;
   const fnBodies = new Map(FB.key.map((k, i) => [k, { ns: FB.ns[i], units: FB.units[i] }]));
+  const FC = view.function_code;
+  const fnCode = new Map(
+    FC.key.map((k, i) => [k, { insns: FC.insns[i], units: FC.units[i], ofInlined: FC.of_inlined[i], inlinedCopies: FC.inlined_copies[i], inlinedInsns: FC.inlined_insns[i], inlinedUnits: FC.inlined_units[i] }]),
+  );
   const O = view.origins;
   const origins = new Map(O.key.map((k, i) => [k, { place: O.place[i], units: O.units[i], places: O.places[i] }]));
   const F = view.functions;
@@ -429,7 +453,7 @@ export function buildModel(
       g.keys.push(k);
       return {
         key: k, name: F.name[i], group: g.group, file: F.file[i], line: F.line[i],
-        total: 0, main: 0, units: new Map(), body: 0, bodies: fnBodies.get(k), inline: inline.has(k), origin: origins.get(k),
+        total: 0, main: 0, units: new Map(), body: 0, bodies: fnBodies.get(k), inline: inline.has(k), origin: origins.get(k), code: fnCode.get(k),
       };
     });
     f.total += F.passes_ns[i];
@@ -447,7 +471,7 @@ export function buildModel(
     g.keys.push(k);
     fnMap.set(k, {
       key: k, name: N.name[i], group: g.group, file: N.file[i], line: N.line[i],
-      total: 0, main: 0, units: new Map(), body: 0, bodies: fnBodies.get(k), inline: inline.has(k), origin: origins.get(k),
+      total: 0, main: 0, units: new Map(), body: 0, bodies: fnBodies.get(k), inline: inline.has(k), origin: origins.get(k), code: fnCode.get(k),
     });
   });
 
@@ -566,6 +590,32 @@ export function buildModel(
     hasDetails: (units, template, fn) => details.has(units) && ofTemplates.has(template) && ofFunctions.has(fn),
     readDetails: async (units, template, fn) => void (await Promise.all([details.read(units), ofTemplates.read(template), ofFunctions.read(fn)])),
     requestsOf: (key) => requestsOf(ofFunctions.of(key)),
+    fileGroups: view.file_groups.name.map((n, i) => ({ name: str(n), system: view.file_groups.system[i] })),
+    groupOfFile: (() => {
+      const G = view.file_groups;
+      const of = new Map(G.file.map((f, i) => [f, G.group[i]]));
+      return (file: Sid) => of.get(file);
+    })(),
+    underOfFile: (() => {
+      const G = view.file_groups;
+      const of = new Map(G.file.map((f, i) => [f, G.under[i]]));
+      return (file: Sid) => {
+        const u = of.get(file);
+        return u === undefined ? undefined : str(u);
+      };
+    })(),
+    ...(() => {
+      const I = view.function_inlinings;
+      const into = new Map<number, Inlining[]>();
+      const from = new Map<number, Inlining[]>();
+      I.into.forEach((k, i) => {
+        const e = { into: k, from: I.from[i], copies: I.copies[i], insns: I.insns[i], units: I.units[i] };
+        at(into, k, () => []).push(e);
+        at(from, e.from, () => []).push(e);
+      });
+      for (const list of from.values()) list.sort((a, b) => b.insns - a.insns);
+      return { inlinedInto: (key: number) => into.get(key) ?? [], inlinedFrom: (key: number) => from.get(key) ?? [] };
+    })(),
     frontByUnit: (key) => ofFunctions.of(key)?.all.units ?? null,
     requested: (() => {
       const R = view.requested;

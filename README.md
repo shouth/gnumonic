@@ -43,7 +43,13 @@ their instances with arguments. Their time is that of the front end in
 their bodies and of optimization (measured), and with what they request first
 (the instances their lines or they need, estimated); where they came to be
 processed is told too. The page of a function, a template, a header or a pass has
-its time in each unit. Bars that are hatched are times that overlap, and do not
+its time in each unit. Functions can also be listed by the instructions GCC compiled
+them to and those inlining copied of them into others; a function's page tells what
+its code is made of (what was inlined into it, which its optimization took the time
+of) and where it was inlined. Lists can be filtered by where the preprocessor found
+the files their rows are of: the directories the build searches (`-I`, `-isystem`,
+the compiler's own), down to directories and files in them; the search, order and
+filter are kept in the page's URL. Bars that are hatched are times that overlap, and do not
 add up. Templates are listed with what they
 request: what their instances need others for, as GCC tells it in errors ("required
 from here"), down from each instance and up to the places in the source it starts at.

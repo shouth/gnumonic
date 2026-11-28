@@ -355,7 +355,7 @@ mod tests {
             "files": [],
             "list": [["f", null, -1, 0, 40, 0], ["g", null, -1, 0, 0, 0]],
             "passes": [[[0, 10], [1, 30]], []],
-            "bodies": [null, null], "requests": [-1, -1], "identities": [null, null]
+            "bodies": [null, null], "requests": [-1, -1], "identities": [null, null], "code": [null, null], "inlined": [[], []]
         }))
         .unwrap();
         let mut u = UnitPasses::default();

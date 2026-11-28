@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The embedded view data (gnumonic.view/21), as built by cli/src/view.rs.
+// The embedded view data (gnumonic.view/24), as built by cli/src/view.rs.
 // Columns are parallel arrays; strings are indices into `strings` (-1: none).
 
 export type Sid = number;
@@ -17,6 +17,22 @@ export interface FunctionPart {
   unoptimized: { key: number[]; name: Sid[]; group: Sid[]; file: Sid[]; line: number[] };
   /** The front end's time in their bodies, over all units; functions that cannot be told apart are not here. */
   function_bodies: { key: number[]; ns: number[]; units: number[] };
+  /**
+   * What they were compiled to over all units: their instructions, in how many units; the copies of their bodies
+   * that inlining left in others, those copies' instructions, in how many units. Of those with any.
+   */
+  function_code: { key: number[]; insns: number[]; units: number[]; of_inlined: number[]; inlined_copies: number[]; inlined_insns: number[]; inlined_units: number[] };
+  /**
+   * What inlining left of functions in others, over all units: of the instructions of `into`, those of `from`
+   * (the outermost function inlined that an instruction is of), the copies, in how many units. Not all: of each
+   * `into`, the largest, and those of a hundredth of its instructions or of `from`'s inlined ones.
+   */
+  /**
+   * Groups of files by where the preprocessor found them: each searched directory that is not the system's, those
+   * beside the sources, and the system's; and the group of the files of functions, templates and headers.
+   */
+  file_groups: { name: Sid[]; system: boolean[]; file: Sid[]; group: number[]; under: Sid[] };
+  function_inlinings: { into: number[]; from: number[]; copies: number[]; insns: number[]; units: number[] };
   /** Those declared inline, also by being defined in a class or constexpr. */
   inline_functions: number[];
   /** Where in the source instances came to be processed: the place most units have, how many those are, and how many places there are. */

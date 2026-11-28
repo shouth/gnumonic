@@ -7,7 +7,8 @@ import { useEffect, useState } from "react";
 export type Page =
   | { page: "overview" }
   | { page: "units" }
-  | { page: "functions" }
+  /** Functions by time, or by the code they were compiled to. */
+  | { page: "functions"; by: "time" | "code" }
   | { page: "templates" }
   | { page: "headers" }
   | { page: "passes" }
@@ -24,7 +25,7 @@ function index(text: string): number | null {
 }
 
 export function parse(hash: string): Page {
-  const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+  const parts = hash.replace(/^#\/?/, "").split("?")[0].split("/").filter(Boolean);
   const ids = parts.slice(1).map(index);
   const n = ids.map((x) => x ?? 0);
   const ok = !ids.includes(null);
@@ -32,7 +33,8 @@ export function parse(hash: string): Page {
     case "units":
       return parts.length === 2 && ok ? { page: "unit", unit: n[0] } : { page: "units" };
     case "functions":
-      return parts.length === 2 && ok ? { page: "function", key: n[0] } : { page: "functions" };
+      if (parts.length === 2 && parts[1] === "code") return { page: "functions", by: "code" };
+      return parts.length === 2 && ok ? { page: "function", key: n[0] } : { page: "functions", by: "time" };
     case "templates":
       return parts.length === 2 && ok ? { page: "template", name: n[0] } : { page: "templates" };
     case "headers":
@@ -52,6 +54,7 @@ export const href = {
   overview: "#/",
   units: "#/units",
   functions: "#/functions",
+  functionsByCode: "#/functions/code",
   templates: "#/templates",
   headers: "#/headers",
   passes: "#/passes",
@@ -61,6 +64,30 @@ export const href = {
   header: (f: number) => `#/headers/${f}`,
   pass: (node: number, unit: number | null = null) => (unit === null ? `#/passes/${node}` : `#/passes/${node}/units/${unit}`),
 };
+
+/**
+ * What a page keeps of how it is shown (a list's search, order, filter): in
+ * the query after its path in the hash, so that a link has it. Changing it
+ * replaces the URL, not adding to the history.
+ */
+export function query(): URLSearchParams {
+  const hash = typeof location === "undefined" ? "" : location.hash;
+  const at = hash.indexOf("?");
+  return new URLSearchParams(at < 0 ? "" : hash.slice(at + 1));
+}
+
+/** Sets parameters of the query (null or empty removes one; a list sets it again). */
+export function setQuery(values: Record<string, string | string[] | null>) {
+  if (typeof history === "undefined") return;
+  const q = query();
+  for (const [key, value] of Object.entries(values)) {
+    q.delete(key);
+    for (const v of Array.isArray(value) ? value : value ? [value] : []) q.append(key, v);
+  }
+  const path = location.hash.split("?")[0] || "#/";
+  const text = q.toString();
+  history.replaceState(history.state, "", text ? `${path}?${text}` : path);
+}
 
 export function usePage(): Page {
   const [page, setPage] = useState(() => parse(location.hash));

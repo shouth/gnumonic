@@ -232,6 +232,8 @@ mod tests {
             declared_inline: false,
             everywhere: false,
             identity: None,
+            code: Default::default(),
+            inlined: &[],
         }
     }
 

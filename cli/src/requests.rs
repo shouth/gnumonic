@@ -228,6 +228,13 @@ pub struct RequestColumns {
     all_samples: u64,
 }
 
+impl RequestColumns {
+    /// The files the templates are defined in.
+    pub fn files(&self) -> &[Sid] {
+        &self.file
+    }
+}
+
 /// What is told of a template by its instances.
 struct InstancesTold {
     instantiated: u32,
@@ -2356,7 +2363,7 @@ mod tests {
                 "list": [["outer<int>", "_Zo", 0, 1, 70, 1], ["helper<int>", "_Zh", 0, 2, 30, 1],
                          ["helper<int>.isra", "_Zh.isra.0", 0, 2, 5, 1]],
                 "files": ["/p/a.h"], "passes": [[], [], []],
-                "bodies": [[0, 0, 1, 1, 1], [0, 0, 1, 1, 2], null], "requests": [1, 3, -1], "identities": [null, null, null]
+                "bodies": [[0, 0, 1, 1, 1], [0, 0, 1, 1, 2], null], "requests": [1, 3, -1], "identities": [null, null, null], "code": [null, null, null], "inlined": [[], [], []]
             },
             "requests": {
                 "items": [[4, -1, "", 0, 3, "", 0], [0, 0, "", -1, 0, "", 0], [1, -1, "Box<int>", -1, 0, "", 7],
@@ -2604,7 +2611,7 @@ mod tests {
         v["functions"] = serde_json::json!({
             "list": [["f<int>", "_Zi", 0, 1, 0, 1], ["f<long>", "_Zl", 0, 1, 0, 1]],
             "files": ["/p/a.h"], "passes": [[], []],
-            "bodies": [[0, 0, 3, 3, 5], [0, 0, 5, 5, 5]], "requests": [-1, -1], "identities": [null, null]
+            "bodies": [[0, 0, 3, 3, 5], [0, 0, 5, 5, 5]], "requests": [-1, -1], "identities": [null, null], "code": [null, null], "inlined": [[], []]
         });
         let records =
             [Invocation::from_slice(&serde_json::to_vec(&test_value(v)).unwrap()).unwrap()];

@@ -3,16 +3,18 @@
 // One unit, one function or template, one header.
 
 import { useMemo } from "react";
-import { rowsOf, type Model } from "../data/model";
+import { rowsOf, type FnEntry, type Model } from "../data/model";
 import type { FlameNode } from "../data/flame";
 import { TEMPLATE_KINDS } from "./Lists";
-import { abbreviate, bytes, dur, estimate, headerTime, pct, plural, size } from "../format";
+import { abbreviate, bytes, dur, estimate, functionParts, headerTime, pct, plural, size } from "../format";
+
+const count = (n: number) => n.toLocaleString("en-US");
 import { href } from "../route";
 import { Table } from "../components/Table";
 import { IncludeMap } from "../components/IncludeMap";
 import { buildIncludeMap, mapAround, mapOfUnit } from "../data/includeMap";
 import { Timeline } from "../components/Timeline";
-import { Fact, FoldedSection, NotFound, PageHead, Section } from "../components/ui";
+import { Fact, FoldedSection, Name, NotFound, PageHead, Section } from "../components/ui";
 import { UnitBars } from "../components/UnitBars";
 import { TimeTree } from "../components/TimeTree";
 import { fileTree, functionTree, functionUnits, requestTree, templateUnits, unitTree } from "../data/flame";
@@ -134,6 +136,22 @@ export function FunctionPage({ m, k }: { m: Model; k: number }) {
           />
         </Section>
       )}
+      {f.code && f.code.insns > 0 && (
+        <Section
+          title="Its code"
+          aside={<span className="head-value" title={`What GCC compiled it to, but debug instructions, summed over the ${plural(f.code.units, "unit")} that did; with what was inlined into it, which its optimization took the time of`}>{count(f.code.insns)} instructions</span>}
+        >
+          <ItsCode m={m} f={f} />
+        </Section>
+      )}
+      {f.code && f.code.inlinedCopies > 0 && (
+        <Section
+          title="Inlined into"
+          aside={<span className="head-value" title={`Copies of its body that inlining left in other functions, in ${plural(f.code.inlinedUnits, "unit")}, and their instructions: those functions' optimization took the time of them`}>{count(f.code.inlinedCopies)}× · {count(f.code.inlinedInsns)} instructions</span>}
+        >
+          <InlinedInto m={m} f={f} />
+        </Section>
+      )}
       {units && units.children.length > 0 && (
         <Section title="Units" aside={<span className="head-value" title="The same, summed over units">{dur(units.value)}</span>}>
           <UnitList m={m} root={units} title="Units with its body, that optimize it or whose front end it requests anything of" />
@@ -141,6 +159,65 @@ export function FunctionPage({ m, k }: { m: Model; k: number }) {
       )}
     </div>
   );
+}
+
+/** A row of what a function's code is made of, or of where it is inlined. */
+interface CodeRow {
+  key: string;
+  fn?: number;
+  label?: string;
+  insns: number;
+  copies?: number;
+  units?: number;
+  title?: string;
+}
+
+function CodeTable({ m, rows, noun, of }: { m: Model; rows: CodeRow[]; noun: string; of: string }) {
+  const name = (r: CodeRow) => (r.fn !== undefined ? m.str(m.fnMap.get(r.fn)?.name ?? -1) || "?" : r.label ?? "");
+  return (
+    <Table<CodeRow>
+      rows={rows}
+      rowKey={(r) => r.key}
+      href={(r) => (r.fn !== undefined && m.fnMap.has(r.fn) ? href.fn(r.fn) : undefined)}
+      noun={noun}
+      sort="insns"
+      limit={12}
+      columns={[
+        {
+          id: "name", label: of, value: name,
+          render: (r) => (r.fn !== undefined ? <span className="mono" title={name(r)}><Name parts={functionParts(name(r))} /></span> : <span className="muted" title={r.title}>{name(r)}</span>),
+        },
+        { id: "insns", label: "Instructions", num: true, bar: true, tone: "back", value: (r) => r.insns, render: (r) => count(r.insns) },
+        { id: "copies", label: "Copies", num: true, title: "Copies inlining left", value: (r) => r.copies ?? 0, render: (r) => (r.copies ? count(r.copies) : "–") },
+        { id: "units", label: "Units", num: true, title: "Units with them", value: (r) => r.units ?? 0, render: (r) => r.units || "–" },
+      ]}
+    />
+  );
+}
+
+/** What a function was compiled to: its own code and that of the functions inlined into it. */
+function ItsCode({ m, f }: { m: Model; f: FnEntry }) {
+  const code = f.code!;
+  const listed = m.inlinedInto(f.key);
+  const rest = code.ofInlined - listed.reduce((a, i) => a + i.insns, 0);
+  const rows: CodeRow[] = [
+    { key: "own", label: "its own", insns: code.insns - code.ofInlined, units: code.units, title: "What is of no function inlined into it" },
+    ...listed.map((i) => ({ key: String(i.from), fn: i.from, insns: i.insns, copies: i.copies, units: i.units })),
+    ...(rest > 0 ? [{ key: "rest", label: "other functions inlined", insns: rest, title: "Each a small part of it" }] : []),
+  ];
+  return <CodeTable m={m} rows={rows} noun="parts" of="Of" />;
+}
+
+/** Where inlining left copies of a function. */
+function InlinedInto({ m, f }: { m: Model; f: FnEntry }) {
+  const code = f.code!;
+  const listed = m.inlinedFrom(f.key);
+  const rest = code.inlinedInsns - listed.reduce((a, i) => a + i.insns, 0);
+  const rows: CodeRow[] = [
+    ...listed.map((i) => ({ key: String(i.into), fn: i.into, insns: i.insns, copies: i.copies, units: i.units })),
+    ...(rest > 0 ? [{ key: "rest", label: "elsewhere", insns: rest, title: "In copies of other functions inlined, or each a small part of a function" }] : []),
+  ];
+  return <CodeTable m={m} rows={rows} noun="functions" of="Into" />;
 }
 
 export function TemplatePage({ m, name }: { m: Model; name: number }) {

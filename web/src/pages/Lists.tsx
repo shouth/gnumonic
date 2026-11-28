@@ -2,7 +2,8 @@
 //
 // Every item of a kind, in one table.
 
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
+import { useFileFilter } from "../components/Filter";
 import { timeOfFn, timeWithRequests, type FnEntry, type HeaderEntry, type Model, type TemplateEntry } from "../data/model";
 import { abbreviate, bytes, dur, estimate, functionParts, headerTime, pathParts, pct, plural } from "../format";
 import { href } from "../route";
@@ -27,6 +28,7 @@ export function UnitsPage({ m }: { m: Model }) {
     <div className="page">
       <PageHead title="Units" />
       <Table<number>
+        inUrl
         rows={m.units}
         rowKey={(u) => u}
         href={href.unit}
@@ -46,17 +48,43 @@ export function UnitsPage({ m }: { m: Model }) {
 
 const unitsOfFn = (f: FnEntry) => Math.max(f.units.size, f.bodies?.units ?? 0);
 
-export function FunctionsPage({ m }: { m: Model }) {
+/**
+ * Functions by their time; or, to tell what their optimization takes the
+ * time of, by the code they were compiled to.
+ */
+export function FunctionsPage({ m, by }: { m: Model; by: "time" | "code" }) {
+  return (
+    <div className="page">
+      <PageHead title="Functions" />
+      {by === "time" ? <FunctionsByTime m={m} modes={<Modes by={by} />} /> : <FunctionsByCode m={m} modes={<Modes by={by} />} />}
+    </div>
+  );
+}
+
+/** What the list of functions is by. */
+function Modes({ by }: { by: "time" | "code" }) {
+  return (
+    <nav className="modes" aria-label="List functions by">
+      <a href={href.functions} className={by === "time" ? "active" : undefined}>Time</a>
+      <a href={href.functionsByCode} className={by === "code" ? "active" : undefined} title="The instructions GCC compiled them to, and those that inlining copied of them into others: what their optimization takes the time of">Code</a>
+    </nav>
+  );
+}
+
+function FunctionsByTime({ m, modes }: { m: Model; modes: ReactNode }) {
+  const { rows, control } = useFileFilter(m, m.fns, (f) => f.file, { of: "itself", value: timeOfFn, format: dur });
   // What is of no function that some unit optimizes: it is in no row.
   const rest = useMemo(() => {
     const all = m.groups.reduce((a, g) => a + g.total + g.frontEnd, 0);
     return all - m.fns.reduce((a, f) => a + timeOfFn(f), 0);
   }, [m]);
   return (
-    <div className="page">
-      <PageHead title="Functions" />
+    <>
       <Table<FnEntry>
-        rows={m.fns}
+        inUrl
+        filter={control}
+        tools={modes}
+        rows={rows}
         rowKey={(f) => f.key}
         href={(f) => href.fn(f.key)}
         noun="functions"
@@ -95,22 +123,70 @@ export function FunctionsPage({ m }: { m: Model }) {
           <p className="note">Not in these: {dur(rest)} of the front end in the bodies of functions that cannot be told apart.</p>
         </div>
       )}
-    </div>
+    </>
+  );
+}
+
+/**
+ * Functions by the code GCC compiled them to: their own instructions, over
+ * the units that compiled them, and those that inlining copied of them into
+ * other functions, which are in those functions' own, too.
+ */
+function FunctionsByCode({ m, modes }: { m: Model; modes: ReactNode }) {
+  const withCode = useMemo(() => m.fns.filter((f) => f.code), [m]);
+  const { rows, control } = useFileFilter(m, withCode, (f) => f.file, { of: "its own instructions", value: (f) => f.code!.insns, format: (n) => n.toLocaleString("en-US") });
+  const code = (f: FnEntry) => f.code!;
+  const n = (x: number) => x.toLocaleString("en-US");
+  return (
+      <Table<FnEntry>
+        inUrl
+        filter={control}
+        tools={modes}
+        rows={rows}
+        rowKey={(f) => f.key}
+        href={(f) => href.fn(f.key)}
+        noun="functions"
+        sort="code"
+        search={(f) => m.str(f.name)}
+        columns={[
+          { id: "name", label: "Function", value: (f) => m.str(f.name), render: (f) => <span className="mono" title={m.str(f.name)}><Name parts={functionParts(m.str(f.name))} /></span> },
+          {
+            id: "code", label: "Instructions", num: true, bar: true,
+            title:
+              "What GCC compiled it to, but debug instructions, summed over units: its own (solid), and the copies inlining left of it in other functions (hatched). " +
+              "Inlined copies are in those functions' own instructions as well: rows overlap",
+            value: (f) => code(f).insns + code(f).inlinedInsns,
+            parts: (f) => [
+              { value: code(f).insns, tone: "back" },
+              { value: code(f).inlinedInsns, tone: "back", hatched: true },
+            ],
+            render: (f) => n(code(f).insns + code(f).inlinedInsns),
+          },
+          { id: "own", label: "Its own", num: true, title: "The instructions it was compiled to, summed over the units that compiled it", value: (f) => code(f).insns, render: (f) => (code(f).insns ? n(code(f).insns) : "–") },
+          { id: "units", label: "Units", num: true, title: "Units that compiled it", value: (f) => code(f).units, render: (f) => code(f).units || "–" },
+          { id: "inlined", label: "Inlined", num: true, title: "The instructions of the copies of it that inlining left in other functions, with what was inlined into those", value: (f) => code(f).inlinedInsns, render: (f) => (code(f).inlinedInsns ? n(code(f).inlinedInsns) : "–") },
+          { id: "copies", label: "Copies", num: true, title: "Copies of it that inlining left in other functions", value: (f) => code(f).inlinedCopies, render: (f) => (code(f).inlinedCopies ? n(code(f).inlinedCopies) : "–") },
+          { id: "into", label: "In units", num: true, title: "Units with copies of it inlined", value: (f) => code(f).inlinedUnits, render: (f) => code(f).inlinedUnits || "–" },
+        ]}
+      />
   );
 }
 
 export const TEMPLATE_KINDS = ["function template", "class template", "template", "variable template"];
 
 export function TemplatesPage({ m }: { m: Model }) {
+  const { rows, control } = useFileFilter(m, m.templates, (t) => t.file, { of: "itself", value: (t) => t.own, format: dur });
   const T = m.view.templates;
   return (
     <div className="page">
       <PageHead title="Templates" />
       <Table<TemplateEntry>
-        rows={m.templates}
+        inUrl
+        rows={rows}
         rowKey={(t) => t.name}
         href={(t) => href.template(t.name)}
         noun="templates"
+        filter={control}
         sort="front"
         search={(t) => m.str(t.name)}
         columns={[
@@ -144,14 +220,17 @@ export function TemplatesPage({ m }: { m: Model }) {
 }
 
 export function HeadersPage({ m }: { m: Model }) {
+  const { rows, control } = useFileFilter(m, m.headers, (h) => h.file, { of: "itself", value: (h) => h.own, format: dur });
   return (
     <div className="page">
       <PageHead title="Headers" />
       <Table<HeaderEntry>
-        rows={m.headers}
+        inUrl
+        rows={rows}
         rowKey={(h) => h.file}
         href={(h) => href.header(h.file)}
         noun="headers"
+        filter={control}
         sort="below"
         search={(h) => m.str(h.file)}
         columns={[
@@ -203,6 +282,7 @@ export function PassesPage({ m }: { m: Model }) {
     <div className="page">
       <PageHead title="Passes" />
       <Table<PassRow>
+        inUrl
         rows={rows}
         rowKey={(r) => r.node}
         href={(r) => href.pass(r.node)}

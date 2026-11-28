@@ -141,7 +141,7 @@ try {
       console.log("RENDER ERROR", hash, String(e.stack).split("\n").slice(0, 4).join(" | "));
     }
   };
-  for (const tab of ["", "units", "functions", "templates", "headers", "passes"]) await render("#/" + tab);
+  for (const tab of ["", "units", "functions", "functions/code", "templates", "headers", "passes"]) await render("#/" + tab);
   for (const u of m.units) await render(`#/units/${u}`);
   for (const f of m.fns.slice(0, 60)) await render(`#/functions/${f.key}`);
   for (const t of m.templates.slice(0, 60)) await render(`#/templates/${t.name}`);
