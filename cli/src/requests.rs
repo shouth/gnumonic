@@ -269,8 +269,35 @@ pub struct TemplateDetails {
     /// The time of its instances and what they request in each unit that has
     /// any, sampled or not.
     units: UnitTimes,
+    /// Where its instances that are functions are requested from first.
+    origins: TemplateOrigins,
     strings: Vec<String>,
 }
+
+/// Where a template's instances that are functions are requested from first
+/// (as GCC's "required from here" tells), by place: the place, what is
+/// written there and the function around it (of the strings, or -1), what
+/// the units it is the place of take for those instances (their bodies and
+/// optimizing them), in how many units, and which of its functions those are
+/// with that time each. The most first; those left out counted.
+#[derive(Debug, Default, Serialize)]
+pub struct TemplateOrigins {
+    place: Vec<i64>,
+    text: Vec<i64>,
+    function: Vec<i64>,
+    ns: Vec<u64>,
+    units: Vec<u32>,
+    functions: Vec<Vec<Sid>>,
+    function_ns: Vec<Vec<u64>>,
+    /// Of each of those functions, the units, and what each takes for it.
+    function_units: Vec<Vec<Vec<u32>>>,
+    function_unit_ns: Vec<Vec<Vec<u64>>>,
+    others: u32,
+    others_ns: u64,
+}
+
+/// How many places a template's page lists its instances are requested from.
+const PLACES: usize = 50;
 
 /// A tree of the parts of a template's time.
 struct Part<T> {
@@ -1356,6 +1383,7 @@ impl Analysis<'_> {
 
         let of_template = self.instances_of(&position);
         let several = self.several_ns();
+        let file_ids: HashMap<&str, u32> = self.files.iter().enumerate().map(|(i, f)| (f.as_str(), i as u32)).collect();
         let mut details = Vec::new();
         for ((&t, (down, up, mut by_unit)), list) in order.iter().zip(rows).zip(&of_template) {
             let total = &totals[t as usize];
@@ -1392,10 +1420,12 @@ impl Analysis<'_> {
             // Of functions every way is known.
             let functions = kind == Some(0);
             let up = self.template_tree(up, functions, sources, &mut local);
+            let origins = self.template_origins(list, &file_ids, sources, &mut local);
             details.push(TemplateDetails {
                 down,
                 up,
                 units,
+                origins,
                 strings: local.table,
             });
         }
@@ -1813,21 +1843,10 @@ impl Analysis<'_> {
             list.sort_by_key(|(place, units)| (std::cmp::Reverse(units.count()), **place));
             let mut rows = OriginRows::default();
             for (&place, units) in list {
-                let place = &self.places[place as usize];
-                let (file, line) = place.rsplit_once(':').map_or((place.as_str(), 0), |(f, l)| (f, l.parse().unwrap_or(0)));
-                let known = file != "?";
-                rows.place.push(if known { i64::from(local.id(place)) } else { -1 });
-                let text = known.then(|| sources.line(file, line)).flatten();
-                rows.text.push(text.map_or(-1, |t| i64::from(local.id(&t))));
-                let around = file_ids
-                    .get(file)
-                    .and_then(|f| self.bodies.get(f))
-                    .and_then(|list| {
-                        list.iter()
-                            .filter(|&&(first, last, _)| first <= line && line <= last)
-                            .min_by_key(|&&(first, last, _)| last - first)
-                    });
-                rows.function.push(around.map_or(-1, |&(_, _, name)| i64::from(local.id(&self.instance_names.functions[name as usize]))));
+                let (place, text, function) = self.place_told(place, &file_ids, sources, local);
+                rows.place.push(place);
+                rows.text.push(text);
+                rows.function.push(function);
                 let units: Vec<u32> = units.iter().collect();
                 rows.ns.push(units.iter().map(|&u| self.time_in.get(&(key as u32, u)).copied().unwrap_or(0)).collect());
                 rows.units.push(units);
@@ -1840,6 +1859,80 @@ impl Analysis<'_> {
             chunk.strings = names.table;
         }
         (chunks, totals)
+    }
+
+    /// A place as a page tells it, of the strings: "file:line" (or -1 where
+    /// GCC tells no file), what is written there and the function around it
+    /// (or -1).
+    fn place_told(&self, place: u32, file_ids: &HashMap<&str, u32>, sources: &mut Sources, strings: &mut Strings) -> (i64, i64, i64) {
+        let place = &self.places[place as usize];
+        let (file, line) = place.rsplit_once(':').map_or((place.as_str(), 0), |(f, l)| (f, l.parse().unwrap_or(0)));
+        if file == "?" {
+            return (-1, -1, -1);
+        }
+        let text = sources.line(file, line).map_or(-1, |t| i64::from(strings.id(&t)));
+        let around = file_ids
+            .get(file)
+            .and_then(|f| self.bodies.get(f))
+            .and_then(|list| {
+                list.iter()
+                    .filter(|&&(first, last, _)| first <= line && line <= last)
+                    .min_by_key(|&&(first, last, _)| last - first)
+            });
+        let function = around.map_or(-1, |&(_, _, name)| i64::from(strings.id(&self.instance_names.functions[name as usize])));
+        (i64::from(strings.id(place)), text, function)
+    }
+
+    /// Where a template's instances that are functions are requested from
+    /// first, by place: what the units it is the place of take for them, and
+    /// for each of them. The most first, as far as PLACES.
+    fn template_origins(&self, list: &[u32], file_ids: &HashMap<&str, u32>, sources: &mut Sources, strings: &mut Strings) -> TemplateOrigins {
+        // By place: the units, and by function the units with the time in each.
+        type ByUnit = Vec<(u32, u64)>;
+        let mut by_place: HashMap<u32, (Units, HashMap<u32, ByUnit>)> = HashMap::new();
+        for &i in list {
+            for &key in &self.instances[i as usize].keys {
+                let Some(places) = self.origins.get(&key) else { continue };
+                for (&place, units) in places {
+                    let (all, fns) = by_place.entry(place).or_default();
+                    all.add(units);
+                    let of = fns.entry(key).or_default();
+                    of.extend(units.iter().map(|u| (u, self.time_in.get(&(key, u)).copied().unwrap_or(0))));
+                }
+            }
+        }
+        let mut places: Vec<(u32, Units, Vec<(u32, u64, ByUnit)>, u64)> = by_place
+            .into_iter()
+            .map(|(place, (units, fns))| {
+                let mut fns: Vec<(u32, u64, ByUnit)> = fns
+                    .into_iter()
+                    .map(|(key, mut by_unit)| {
+                        by_unit.sort_by_key(|&(u, ns)| (std::cmp::Reverse(ns), u));
+                        (key, by_unit.iter().map(|b| b.1).sum(), by_unit)
+                    })
+                    .collect();
+                fns.sort_by_key(|f| (std::cmp::Reverse(f.1), f.0));
+                let ns = fns.iter().map(|f| f.1).sum();
+                (place, units, fns, ns)
+            })
+            .collect();
+        places.sort_by_key(|p| (std::cmp::Reverse(p.3), p.0));
+        let mut c = TemplateOrigins::default();
+        c.others = places.len().saturating_sub(PLACES) as u32;
+        c.others_ns = places.iter().skip(PLACES).map(|p| p.3).sum();
+        for (place, units, fns, ns) in places.into_iter().take(PLACES) {
+            let (place, text, function) = self.place_told(place, file_ids, sources, strings);
+            c.place.push(place);
+            c.text.push(text);
+            c.function.push(function);
+            c.ns.push(ns);
+            c.units.push(units.count());
+            c.functions.push(fns.iter().map(|f| Sid::from(f.0)).collect());
+            c.function_ns.push(fns.iter().map(|f| f.1).collect());
+            c.function_units.push(fns.iter().map(|f| f.2.iter().map(|b| b.0).collect()).collect());
+            c.function_unit_ns.push(fns.iter().map(|f| f.2.iter().map(|b| b.1).collect()).collect());
+        }
+        c
     }
 
     /// The functions in a tree of a unit's front end with what they request:

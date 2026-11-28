@@ -4,7 +4,7 @@
 
 import { Fragment, useMemo, useState } from "react";
 import { rowsOf, timeOfFn, type FnEntry, type Model } from "../data/model";
-import type { FunctionOrigins } from "../data/types";
+import type { FunctionOrigins, TemplateDetails } from "../data/types";
 import type { FlameNode } from "../data/flame";
 import { TEMPLATE_KINDS } from "./Lists";
 import { abbreviate, bytes, dur, estimate, functionParts, headerTime, partlyEstimated, pathParts, pct, plural, size } from "../format";
@@ -215,19 +215,7 @@ function Origins({ m, of }: { m: Model; of: FunctionOrigins }) {
                   <button className="twisty" aria-label={isOpen ? "Collapse" : "Expand"}>
                     <Icon name="chevron" className={isOpen ? "open" : ""} />
                   </button>
-                  {r.place ? (
-                    <span className="bt-label mono">
-                      {r.fn && <><Name parts={functionParts(r.fn)} />{" "}</>}
-                      {r.header !== undefined ? (
-                        <a className="name-link" href={href.header(r.header)} onClick={(e) => e.stopPropagation()}>{r.fn ? r.place.split("/").pop() : r.place}</a>
-                      ) : (
-                        <span className={r.fn ? "muted" : undefined}>{r.fn ? r.place.split("/").pop() : r.place}</span>
-                      )}
-                    </span>
-                  ) : (
-                    <span className="bt-label muted" title="GCC tells no file of where it starts">where, not known</span>
-                  )}
-                  {r.text && <span className="bt-gloss mono code">{r.text}</span>}
+                  <PlaceLabel r={r} />
                 </span>
                 <span className="bt-bars" title="What the units it is the place of take for it (its body and optimizing it), summed">
                   <span className="bt-bar tone-unit" style={{ width: `calc((100% - 150px) * ${total(r) / most})` }} />
@@ -255,6 +243,132 @@ function Origins({ m, of }: { m: Model; of: FunctionOrigins }) {
           Show all {plural(rows.length, "place")}
         </button>
       )}
+    </>
+  );
+}
+
+/** A place in the source: the function around it, its file and line, and what is written there. */
+function PlaceLabel({ r }: { r: { place: string; header?: number; fn?: string; text?: string } }) {
+  return (
+    <>
+      {r.place ? (
+        <span className="bt-label mono">
+          {r.fn && <><Name parts={functionParts(r.fn)} />{" "}</>}
+          {r.header !== undefined ? (
+            <a className="name-link" href={href.header(r.header)} onClick={(e) => e.stopPropagation()}>{r.fn ? r.place.split("/").pop() : r.place}</a>
+          ) : (
+            <span className={r.fn ? "muted" : undefined}>{r.fn ? r.place.split("/").pop() : r.place}</span>
+          )}
+        </span>
+      ) : (
+        <span className="bt-label muted" title="GCC tells no file of where it starts">where, not known</span>
+      )}
+      {r.text && <span className="bt-gloss mono code">{r.text}</span>}
+    </>
+  );
+}
+
+interface TemplateOriginRow {
+  key: number;
+  place: string;
+  header?: number;
+  fn?: string;
+  text?: string;
+  ns: number;
+  units: number;
+  /** Function key, its time, and its units with the time in each. */
+  functions: [number, number, [number, number][]][];
+}
+
+/**
+ * Where a template's instances that are functions are requested from first, by place, as GCC's "required from here"
+ * tells: what those take in the units it is the place of; each place folds open to the instances it requests.
+ */
+function TemplateOrigins({ m, d }: { m: Model; d: TemplateDetails }) {
+  const O = d.origins;
+  const S = d.strings;
+  const rows: TemplateOriginRow[] = O.place.map((p, i) => {
+    const place = p >= 0 ? S[p] : "";
+    return {
+      key: i, place, header: p >= 0 ? m.headerOfPlace(place) : undefined,
+      fn: O.function[i] >= 0 ? S[O.function[i]] : undefined,
+      text: O.text[i] >= 0 ? S[O.text[i]].trim() : undefined,
+      ns: O.ns[i], units: O.units[i],
+      functions: O.functions[i].map((k, j) => [k, O.function_ns[i][j], O.function_units[i][j].map((u, n) => [u, O.function_unit_ns[i][j][n]] as [number, number])]),
+    };
+  });
+  const [open, setOpen] = useState<Set<string>>(() => new Set(rows.length === 1 ? ["0"] : []));
+  const [all, setAll] = useState(false);
+  const most = Math.max(1, ...rows.map((r) => r.ns));
+  const shown = all ? rows : rows.slice(0, 12);
+  const toggle = (k: string) => setOpen((o) => new Set(o.has(k) ? [...o].filter((x) => x !== k) : [...o, k]));
+  const nameOf = (k: number) => m.str(m.fnMap.get(k)?.name ?? -1) || "?";
+  return (
+    <>
+      <div className="bar-tree origins">
+        {shown.map((r) => {
+          const isOpen = open.has(String(r.key));
+          return (
+            <Fragment key={r.key}>
+              <div className="bt-row" onClick={() => toggle(String(r.key))} title={[r.place, r.fn, r.text].filter(Boolean).join("\n")}>
+                <span className="bt-name">
+                  <button className="twisty" aria-label={isOpen ? "Collapse" : "Expand"}>
+                    <Icon name="chevron" className={isOpen ? "open" : ""} />
+                  </button>
+                  <PlaceLabel r={r} />
+                </span>
+                <span className="bt-bars" title="What its instances requested from here take in the units it is the place of (their bodies and optimizing them), summed">
+                  <span className="bt-bar tone-unit" style={{ width: `calc((100% - 150px) * ${r.ns / most})` }} />
+                  <span className="bt-value">{dur(r.ns)}<span className="muted">in {plural(r.units, "unit")}</span></span>
+                </span>
+              </div>
+              {isOpen &&
+                r.functions.map(([k, ns, units]) => {
+                  const id = `${r.key}-${k}`;
+                  const fnOpen = open.has(id);
+                  return (
+                    <Fragment key={id}>
+                      <div className="bt-row" onClick={() => toggle(id)}>
+                        <span className="bt-name" style={{ paddingLeft: 16 }}>
+                          <button className="twisty" aria-label={fnOpen ? "Collapse" : "Expand"}>
+                            <Icon name="chevron" className={fnOpen ? "open" : ""} />
+                          </button>
+                          {m.fnMap.has(k) ? (
+                            <a className="bt-label mono name-link" href={href.fn(k)} onClick={(e) => e.stopPropagation()}><Name parts={functionParts(nameOf(k))} /></a>
+                          ) : (
+                            <span className="bt-label mono">{nameOf(k)}</span>
+                          )}
+                        </span>
+                        <span className="bt-bars" title="What this instance takes in the units it is requested from here in">
+                          <span className="bt-bar tone-unit" style={{ width: `calc((100% - 150px) * ${ns / most})` }} />
+                          <span className="bt-value">{dur(ns)}<span className="muted">in {plural(units.length, "unit")}</span></span>
+                        </span>
+                      </div>
+                      {fnOpen &&
+                        units.map(([u, uns]) => (
+                          <div key={`${id}-${u}`} className="bt-row">
+                            <span className="bt-name" style={{ paddingLeft: 52 }}>
+                              <a className="bt-label mono name-link" href={href.unit(u)}><Name parts={pathParts(m.unitName(u))} /></a>
+                            </span>
+                            <span className="bt-bars" title="What this unit takes for it: its body and optimizing it">
+                              <span className="bt-bar tone-unit" style={{ width: `calc((100% - 150px) * ${uns / most})` }} />
+                              <span className="bt-value">{dur(uns)}</span>
+                            </span>
+                          </div>
+                        ))}
+                    </Fragment>
+                  );
+                })}
+            </Fragment>
+          );
+        })}
+      </div>
+      {!all && rows.length > shown.length && (
+        <button className="more" onClick={() => setAll(true)}>
+          Show all {plural(rows.length, "place")}
+        </button>
+      )}
+      {O.others > 0 && <p className="note">And {plural(O.others, "other place")}, {dur(O.others_ns)} in all.</p>}
     </>
   );
 }
@@ -353,7 +467,7 @@ export function TemplatePage({ m, name }: { m: Model; name: number }) {
   const t = m.templateMap.get(name);
   const details = t && m.templateDetails(t);
   const down = useMemo(() => details && requestTree(m, details, "down", m.str(name)), [m, details, name]);
-  if (!t || !down) return <NotFound />;
+  if (!t || !details || !down) return <NotFound />;
   const g = m.groupMap.get(name);
   const back = g?.total ?? 0;
   // Estimated, of a part of the samples.
@@ -405,6 +519,11 @@ export function TemplatePage({ m, name }: { m: Model; name: number }) {
           ]}
         />
       </Section>
+      {details.origins.place.length > 0 && (
+        <Section title="Requested from" aside={<span className="head-value" title="Places in the units' sources where what needs its instances that are functions first starts">{plural(details.origins.place.length + details.origins.others, "place")}</span>}>
+          <TemplateOrigins m={m} d={details} />
+        </Section>
+      )}
     </div>
   );
 }

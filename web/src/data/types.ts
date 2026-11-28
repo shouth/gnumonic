@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The embedded view data (gnumonic.view/27), as built by cli/src/view.rs.
+// The embedded view data (gnumonic.view/28), as built by cli/src/view.rs.
 // Columns are parallel arrays; strings are indices into `strings` (-1: none).
 
 export type Sid = number;
@@ -384,6 +384,13 @@ export interface TemplateDetails {
   up: RequestRows;
   /** The time of its instances and what they request in each unit that has any, sampled or not. */
   units: UnitTimes;
+  /**
+   * Where its instances that are functions are requested from first (GCC's "required from here"), by place: "file:line"
+   * of the strings or -1 where GCC tells no file; what is written there and the function around it, or -1; what the units
+   * it is the place of take for those instances (their bodies and optimizing them), in how many units; those functions,
+   * with that time each, and each one's units with what each takes. The most first; others left out.
+   */
+  origins: { place: number[]; text: number[]; function: number[]; ns: number[]; units: number[]; functions: number[][]; function_ns: number[][]; function_units: number[][][]; function_unit_ns: number[][][]; others: number; others_ns: number };
   /** What names in the trees are in. */
   strings: string[];
 }
