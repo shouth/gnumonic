@@ -305,6 +305,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 
 /* Modes of a list: what it is by. */
 .modes { display: flex; gap: 4px; }
+.section-head .modes { margin-left: auto; align-self: center; }
 .modes a, .modes button { padding: 3px 12px; border: 0; border-radius: 4px; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
 .modes a:hover, .modes button:hover { background: var(--bg-2); color: var(--fg); text-decoration: none; }
 .modes a.active, .modes button.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }

@@ -63,6 +63,9 @@ async function checkTrees(server, m, wrong) {
     // As the list has it: its body and its optimization.
     total(`function ${m.str(f.name)}`, t, f.total + Math.max(f.bodies?.ns ?? 0, f.body));
     walk(`function ${m.str(f.name)}`, t);
+    const byUnitTree = F.functionTreeByUnit(m, f);
+    walk(`function ${m.str(f.name)} by unit tree`, byUnitTree);
+    total(`function ${m.str(f.name)} by unit tree`, byUnitTree, t.value);
     // Its units' times are all of it; bodies in units that do not optimize it are by no unit.
     const byUnit = F.functionUnits(m, f);
     walk(`function ${m.str(f.name)} by unit`, byUnit);

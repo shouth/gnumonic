@@ -230,6 +230,20 @@ export function functionTree(m: Model, f: FnEntry): FlameNode {
   return frontAndBack(m.str(f.name), front, back);
 }
 
+/** The same by unit: its body in each, and its optimization in each with the passes there. */
+export function functionTreeByUnit(m: Model, f: FnEntry): FlameNode {
+  const F = m.view.functions;
+  const rows = [...F.key.keys()].filter((i) => F.key[i] === f.key);
+  const body = bodyOf(m, f, bodiesByUnit(m, rows).get(f.key) ?? new Map());
+  const its = unitsTogether(node("its body", "part", body.value, undefined, body.children), body.units);
+  its.title = "Parsing its body (or instantiating it), by unit";
+  const front = unitsTogether(node("front end", "phase", body.value, "frontend", [its]), body.units);
+  listedOf(front);
+  const inEach = inUnits(m, f.units, (u) => passNodes(m, m.passesOf(u, f.key), f.units.get(u) ?? 0));
+  const back = unitsTogether(node("optimization", "phase", f.total, "backend", inEach), f.units.size);
+  return frontAndBack(m.str(f.name), front, back);
+}
+
 /** The passes run on a function, summed over the units optimizing it. */
 function passesOver(m: Model, f: FnEntry): FlameNode[] {
   const self = new Map<number, number>();

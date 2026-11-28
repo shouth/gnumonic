@@ -10,7 +10,7 @@ import { TEMPLATE_KINDS } from "./Lists";
 import { abbreviate, bytes, dur, estimate, functionParts, headerTime, partlyEstimated, pathParts, pct, plural, size } from "../format";
 
 const count = (n: number) => n.toLocaleString("en-US");
-import { href } from "../route";
+import { href, query, setQuery } from "../route";
 import { Table } from "../components/Table";
 import { IncludeMap } from "../components/IncludeMap";
 import { buildIncludeMap, mapAround, mapOfUnit } from "../data/includeMap";
@@ -18,7 +18,7 @@ import { Timeline } from "../components/Timeline";
 import { Fact, FoldedSection, Icon, Name, NotFound, PageHead, Section, SelectionBar } from "../components/ui";
 import { UnitBars } from "../components/UnitBars";
 import { TimeTree } from "../components/TimeTree";
-import { fileTree, functionTree, functionUnits, requestTree, unitTree } from "../data/flame";
+import { fileTree, functionTree, functionTreeByUnit, functionUnits, requestTree, unitTree } from "../data/flame";
 import { Timevars } from "../components/Timevars";
 
 
@@ -97,7 +97,12 @@ function DefinedIn({ m, file, line }: { m: Model; file: number; line?: number })
 
 export function FunctionPage({ m, k }: { m: Model; k: number }) {
   const f = m.fnMap.get(k);
-  const tree = useMemo(() => (f ? functionTree(m, f) : null), [m, f]);
+  const [byUnit, setByUnitState] = useState(() => query().get("tree") === "units");
+  const setByUnit = (b: boolean) => {
+    setByUnitState(b);
+    setQuery({ tree: b ? "units" : null });
+  };
+  const tree = useMemo(() => (f ? (byUnit ? functionTreeByUnit : functionTree)(m, f) : null), [m, f, byUnit]);
   const units = useMemo(() => (f ? functionUnits(m, f) : null), [m, f]);
   if (!f) return <NotFound />;
   const origins = m.originsOf(k);
@@ -113,7 +118,15 @@ export function FunctionPage({ m, k }: { m: Model; k: number }) {
       {tree && (
         <Section
           title="Front end and optimization"
-          aside={<span className="head-value" title="The front end's time in its body, and the time of the optimization passes, summed over units; without what it requests">{dur(timeOfFn(f))}</span>}
+          aside={
+            <>
+              <span className="head-value" title="The front end's time in its body, and the time of the optimization passes, summed over units; without what it requests">{dur(timeOfFn(f))}</span>
+              <nav className="modes" aria-label="Show the time by">
+                <button className={byUnit ? undefined : "active"} onClick={() => setByUnit(false)} title="Passes summed over the units">Passes</button>
+                <button className={byUnit ? "active" : undefined} onClick={() => setByUnit(true)} title="Each unit, with its passes">By unit</button>
+              </nav>
+            </>
+          }
         >
           <TimeTree
             m={m}
