@@ -373,6 +373,71 @@ function TemplateOrigins({ m, d }: { m: Model; d: TemplateDetails }) {
   );
 }
 
+interface InlinedRow {
+  group: number;
+  insns: number;
+  copies: number;
+  fns: number;
+}
+
+/** What was inlined into a template's instances, by the template or function it is of: what their size is made of. */
+function InlinedIntoTemplate({ m, fns, own, ofInlined }: { m: Model; fns: FnEntry[]; own: number; ofInlined: number }) {
+  const rows = useMemo(() => {
+    const by = new Map<number, InlinedRow & { keys: Set<number> }>();
+    for (const f of fns) {
+      for (const i of m.inlinedInto(f.key)) {
+        const g = m.fnMap.get(i.from)?.group;
+        if (g === undefined) continue;
+        const r = by.get(g) ?? { group: g, insns: 0, copies: 0, fns: 0, keys: new Set<number>() };
+        r.insns += i.insns;
+        r.copies += i.copies;
+        r.keys.add(i.from);
+        r.fns = r.keys.size;
+        by.set(g, r);
+      }
+    }
+    return [...by.values()];
+  }, [m, fns]);
+  const listed = rows.reduce((a, r) => a + r.insns, 0);
+  // Their own, then what is inlined by what it is of, then the rest.
+  const all: InlinedRow[] = [{ group: -2, insns: own, copies: 0, fns: 0 }, ...rows, ...(ofInlined > listed ? [{ group: -1, insns: ofInlined - listed, copies: 0, fns: 0 }] : [])];
+  const n = (x: number) => x.toLocaleString("en-US");
+  const link = (r: InlinedRow) => {
+    if (r.group < 0) return undefined;
+    if (m.templateMap.has(r.group)) return href.template(r.group);
+    const keys = m.groupMap.get(r.group)?.keys ?? [];
+    return keys.length === 1 ? href.fn(keys[0]) : undefined;
+  };
+  return (
+    <div>
+      <Table<InlinedRow>
+        rows={all}
+        rowKey={(r) => r.group}
+        href={link}
+        noun="parts"
+        sort="insns"
+        limit={8}
+        columns={[
+          {
+            id: "name", label: "Part", value: (r) => (r.group < 0 ? "" : m.str(r.group)),
+            render: (r) =>
+              r.group === -2 ? (
+                <span className="muted" title="What is of no function inlined into them">their own</span>
+              ) : r.group < 0 ? (
+                <span className="muted" title="Each a small part of them, or more than this report keeps">other functions inlined</span>
+              ) : (
+                <span className="mono" title={m.str(r.group)}><Name parts={functionParts(m.str(r.group))} /></span>
+              ),
+          },
+          { id: "insns", label: "Instructions", num: true, bar: true, tone: "back", value: (r) => r.insns, render: (r) => n(r.insns) },
+          { id: "copies", label: "Copies", num: true, width: "80px", title: "Copies inlining left in its instances", value: (r) => r.copies, render: (r) => (r.copies ? n(r.copies) : "–") },
+          { id: "fns", label: "Functions", num: true, width: "90px", title: "Its functions (instances) inlined", value: (r) => r.fns, render: (r) => r.fns || "–" },
+        ]}
+      />
+    </div>
+  );
+}
+
 /** How many units compile a function, and what one takes: the median, and the least and most when they differ much. */
 function PerUnit({ m, units }: { m: Model; units: FlameNode }) {
   const each = units.children.filter((n) => n.kind === "unit").map((n) => n.value).sort((a, b) => a - b);
@@ -437,7 +502,7 @@ function ItsCode({ m, f }: { m: Model; f: FnEntry }) {
     ...listed.map((i) => ({ key: String(i.from), fn: i.from, insns: i.insns, copies: i.copies, units: i.units })),
     ...(rest > 0 ? [{ key: "rest", label: "other functions inlined", insns: rest, title: "Each a small part of it" }] : []),
   ];
-  return <CodeTable m={m} rows={rows} noun="parts" of="Of" />;
+  return <CodeTable m={m} rows={rows} noun="parts" of="Part" />;
 }
 
 /** Where inlining left copies of a function. */
@@ -524,7 +589,66 @@ export function TemplatePage({ m, name }: { m: Model; name: number }) {
           <TemplateOrigins m={m} d={details} />
         </Section>
       )}
+      <TemplateCode m={m} name={name} />
     </div>
+  );
+}
+
+/** What a template's instances that are functions were compiled to, and what inlining copied of them into others. */
+function TemplateCode({ m, name }: { m: Model; name: number }) {
+  const [byInstance, setByInstanceState] = useState(() => query().get("code") === "instances");
+  const setByInstance = (b: boolean) => {
+    setByInstanceState(b);
+    setQuery({ code: b ? "instances" : null });
+  };
+  const fns = useMemo(() => (m.groupMap.get(name)?.keys ?? []).map((k) => m.fnMap.get(k)).filter((f): f is FnEntry => !!f?.code), [m, name]);
+  if (fns.length === 0) return null;
+  const sum = (of: (c: NonNullable<FnEntry["code"]>) => number) => fns.reduce((a, f) => a + of(f.code!), 0);
+  const [insns, ofInlined, copies, inlined] = [sum((c) => c.insns), sum((c) => c.ofInlined), sum((c) => c.inlinedCopies), sum((c) => c.inlinedInsns)];
+  if (insns + inlined === 0) return null;
+  const n = (x: number) => x.toLocaleString("en-US");
+  return (
+    <Section
+      title="Its code"
+      aside={
+        <>
+          <span className="head-value" title="What GCC compiled its instances to, but debug instructions, summed over the units that did; with what was inlined into them, which their optimization took the time of">{count(insns)} instructions</span>
+          <nav className="modes" aria-label="Show the code by">
+            <button className={byInstance ? undefined : "active"} onClick={() => setByInstance(false)} title="What their code is made of: their own, and what was inlined into them">Made of</button>
+            <button className={byInstance ? "active" : undefined} onClick={() => setByInstance(true)} title="Each instance's code">By instance</button>
+          </nav>
+        </>
+      }
+    >
+      <SelectionBar name="all instances">
+        <Fact value={fns.length} label={fns.length === 1 ? "instance" : "instances"} title="Its instances that are functions some unit compiled" />
+        <Fact value={n(insns - ofInlined)} label="of their own" title="Their instructions that are of no function inlined into them" />
+        <Fact value={n(ofInlined)} label="inlined into them" title="Their instructions that are of functions inlined into them" />
+        {copies > 0 && <Fact value={`${n(copies)}× · ${n(inlined)}`} label="inlined elsewhere" title="Copies of their bodies that inlining left in other functions, and their instructions: those functions' optimization took the time of them" />}
+      </SelectionBar>
+      {!byInstance && <InlinedIntoTemplate m={m} fns={fns} own={insns - ofInlined} ofInlined={ofInlined} />}
+      {byInstance && <Table<FnEntry>
+        rows={fns}
+        rowKey={(f) => f.key}
+        href={(f) => href.fn(f.key)}
+        noun="instances"
+        sort="code"
+        limit={12}
+        columns={[
+          { id: "name", label: "Instance", value: (f) => m.str(f.name), render: (f) => <span className="mono" title={m.str(f.name)}><Name parts={functionParts(m.str(f.name))} /></span> },
+          {
+            id: "code", label: "Instructions", num: true, bar: true,
+            title: "What GCC compiled it to, summed over units: its own (solid), and the copies inlining left of it in other functions (hatched), which are in those functions' instructions as well",
+            value: (f) => f.code!.insns + f.code!.inlinedInsns,
+            parts: (f) => [{ value: f.code!.insns, tone: "back" }, { value: f.code!.inlinedInsns, tone: "back", hatched: true }],
+            render: (f) => n(f.code!.insns + f.code!.inlinedInsns),
+          },
+          { id: "own", label: "Its own", num: true, width: "100px", title: "The instructions it was compiled to, summed over the units that compiled it", value: (f) => f.code!.insns, render: (f) => (f.code!.insns ? n(f.code!.insns) : "–") },
+          { id: "units", label: "Units", num: true, width: "70px", title: "Units that compiled it", value: (f) => f.code!.units, render: (f) => f.code!.units || "–" },
+          { id: "copies", label: "Copies", num: true, width: "80px", title: "Copies of it that inlining left in other functions", value: (f) => f.code!.inlinedCopies, render: (f) => (f.code!.inlinedCopies ? n(f.code!.inlinedCopies) : "–") },
+        ]}
+      />}
+    </Section>
   );
 }
 
