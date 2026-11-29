@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { FunctionPart, Main, OnDemand, TemplateDetails, UnitDetails, View, FunctionRequestChunk } from "./types";
+import type { FunctionPart, Main, OnDemand, TemplateDetails, UnitDetails, UnitFrontEnd, View, FunctionRequestChunk } from "./types";
 
-const SCHEMA = "gnumonic.view/30";
+const SCHEMA = "gnumonic.view/31";
 
 /** What not every browser has; it takes a small part of the time. */
 const { fromBase64 } = Uint8Array as { fromBase64?: (text: string) => Uint8Array<ArrayBuffer> };
@@ -85,7 +85,11 @@ export const loadView = () => (view ??= readView());
 
 export const loadTemplate = (row: number) => part<TemplateDetails>(`template-${row}`);
 
-export const loadUnit = (unit: number) => part<UnitDetails>(`unit-${unit}`);
+/** A unit's details, with its front end, made apart. */
+export const loadUnit = async (unit: number): Promise<UnitDetails> => {
+  const [details, frontEnd] = await Promise.all([part<UnitDetails>(`unit-${unit}`), part<UnitFrontEnd | null>(`unit-front-${unit}`)]);
+  return { ...details, front_end: frontEnd };
+};
 
 export const loadRequests = (chunk: number) => part<FunctionRequestChunk>(`requests-${chunk}`);
 

@@ -44,6 +44,8 @@ pub enum Form {
 /// its size and the file to open.
 pub fn write(path: &Path, form: Form, session: &Session, summary: &Summary, limits: &Limits) -> Result<(u64, PathBuf)> {
     let view = view::build(session, summary, limits);
+    // Those put as they were made, and the rest.
+    let made = view.made.finish()?;
     let parts = {
         let parts = view.parts();
         crate::progress::stage("compressing", parts.len());
@@ -53,6 +55,7 @@ pub fn write(path: &Path, form: Form, session: &Session, summary: &Summary, limi
             compressed
         })
     };
+    let parts: Vec<Result<(String, Vec<u8>)>> = parts.into_iter().chain(made.into_iter().map(Ok)).collect();
     crate::progress::stage("writing", 0);
     let (before, after) = PAGE
         .split_once(PLACEHOLDER)

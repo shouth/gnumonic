@@ -24,20 +24,20 @@ use crate::invocation::{Invocation, Phase, Timevar};
 use crate::limits::{Limit, Limits};
 use crate::pass_tree::{FunctionPasses, Largest, PassFunctions, PassTree, Times, UnitPasses};
 use crate::records::in_parallel;
-use crate::requests::{self, RequestColumns, TemplateDetails};
+use crate::requests::{self, RequestColumns};
 use crate::scope;
 use crate::strings::{Sid, Strings};
 use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/30";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/31";
 
 /// The parts of the view.
 pub struct View<'a> {
     main: Main<'a>,
     functions: FunctionPart,
     strings: Vec<String>,
-    units: Vec<UnitDetails>,
-    templates: Vec<TemplateDetails>,
+    /// The parts put as they were made: units' and templates'.
+    pub made: crate::parts::Parts,
     /// What functions request, in parts by their numbers.
     function_requests: Vec<requests::FunctionRequestChunk>,
     /// Of all units, the functions with the most time in each pass, by pass
@@ -112,12 +112,6 @@ impl View<'_> {
         ];
         for (i, strings) in string_parts(&self.strings).into_iter().enumerate() {
             parts.push((format!("strings-{i}"), Box::new(strings)));
-        }
-        for (u, details) in self.units.iter().enumerate() {
-            parts.push((format!("unit-{u}"), Box::new(details)));
-        }
-        for (t, details) in self.templates.iter().enumerate() {
-            parts.push((format!("template-{t}"), Box::new(details)));
         }
         for (c, chunk) in self.function_requests.iter().enumerate() {
             parts.push((format!("requests-{c}"), Box::new(chunk)));
@@ -196,9 +190,10 @@ struct FunctionPart {
     requested: requests::RequestedTotals,
 }
 
-/// What only the pages of a unit and of its functions show.
+/// What only the pages of a unit and of its functions show; its front end
+/// is a part of its own (`unit-front-<unit>`), made later.
 #[derive(Serialize)]
-struct UnitDetails {
+struct UnitDetails<'a> {
     /// The self time of each pass instance on each function, of as many as the
     /// unit-functions limit keeps, at every level by the function-passes limit.
     function_passes: FunctionPasses,
@@ -206,9 +201,7 @@ struct UnitDetails {
     /// pass-functions limit.
     pass_functions: PassFunctions,
     /// The front end's time in function bodies, from kinds down.
-    body_tree: body_tree::Rows,
-    /// Its front end by the files it is for, in C++ units.
-    front_end: Option<requests::UnitFrontEnd>,
+    body_tree: &'a body_tree::Rows,
 }
 
 #[derive(Serialize)]
@@ -486,7 +479,7 @@ pub fn facts(session: &Session, summary: &Summary, limits: &Limits) -> Facts {
     let requests = requests::analyze(records, functions, &summary.project);
     let mut sources = requests::Sources::new(summary.project.root(), None);
     let mut strings = Strings::default();
-    let (_, by_file, _, _) = requests.unit_front_ends(
+    let (by_file, _, _) = requests.unit_front_ends(
         records,
         functions,
         limits,
@@ -497,6 +490,7 @@ pub fn facts(session: &Session, summary: &Summary, limits: &Limits) -> Facts {
         },
         &mut sources,
         &mut strings,
+        &mut |_, _| {},
     );
     let header_fronts =
         crate::headers::front_ends(records, &summary.project, &summary.headers, &by_file);
@@ -520,14 +514,19 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
     let functions = &summary.functions;
     let b = &summary.build;
     crate::progress::stage("function bodies and passes", 0);
+    // The largest parts are put as soon as they are made.
+    let made = crate::parts::Parts::default();
     let (body_tree, unit_bodies) = body_trees(records, functions, limits, &mut strings);
-    let (passes, unit_passes) = passes(records, functions, limits, &mut strings);
+    let passes = passes(records, functions, limits, &mut strings, &unit_bodies, &made);
+    drop(unit_bodies);
     crate::progress::stage("templates", 0);
     let requests = requests::analyze(records, functions, &summary.project);
     // What is written on lines, as long as the files are as the build had them.
     let since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(session.info.started_at);
     let mut sources = requests::Sources::new(summary.project.root(), Some(since));
-    let (templates, template_details) = requests.columns(limits, &mut sources, &mut strings);
+    let templates = requests.columns(limits, &mut sources, &mut strings, &mut |row, details| {
+        made.put(format!("template-{row}"), &details);
+    });
     crate::progress::stage("front ends", 0);
     // Every header has a page.
     let pages: std::collections::HashSet<&str> = summary
@@ -536,7 +535,7 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         .filter(|h| !h.is_source)
         .map(|h| h.path.as_str())
         .collect();
-    let (front_ends, by_file, all_front_ends, function_requests) = requests.unit_front_ends(
+    let (by_file, all_front_ends, function_requests) = requests.unit_front_ends(
         records,
         functions,
         limits,
@@ -547,6 +546,7 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         },
         &mut sources,
         &mut strings,
+        &mut |record, front| made.put(format!("unit-front-{record}"), &front),
     );
     let header_fronts =
         crate::headers::front_ends(records, &summary.project, &summary.headers, &by_file);
@@ -667,19 +667,9 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         header_trees,
         functions,
         strings: strings.table,
-        templates: template_details,
         function_requests,
         facts,
-        units: std::iter::zip(std::iter::zip(unit_passes, unit_bodies), front_ends)
-            .map(
-                |(((function_passes, pass_functions), body_tree), front_end)| UnitDetails {
-                    function_passes,
-                    pass_functions,
-                    body_tree,
-                    front_end,
-                },
-            )
-            .collect(),
+        made,
     }
 }
 
@@ -946,12 +936,16 @@ fn body_trees(
 }
 
 /// The passes over all units, and those on the functions of each unit.
+/// The passes over all units; each unit's, with its function bodies, put as
+/// the part `unit-<unit>`.
 fn passes(
     records: &[Invocation],
     functions: &Functions,
     limits: &Limits,
     strings: &mut Strings,
-) -> (PassViews, Vec<(FunctionPasses, PassFunctions)>) {
+    bodies: &[body_tree::Rows],
+    made: &crate::parts::Parts,
+) -> PassViews {
     let pass_limit = limits.get("function-passes");
     let function_limit = limits.get("pass-functions");
     let unit_limit = limits.get("unit-functions");
@@ -971,7 +965,7 @@ fn passes(
     };
 
     let units: Vec<u32> = (0..records.len() as u32).collect();
-    let units = in_parallel(&units, |&unit| {
+    in_parallel(&units, |&unit| {
         // Clones of a function add up.
         let mut by_key: BTreeMap<u32, (u64, Vec<usize>)> = BTreeMap::new();
         let list = &records[unit as usize].functions.list;
@@ -999,7 +993,12 @@ fn passes(
             }
             times.clear();
         }
-        (passes, functions.finish())
+        let details = UnitDetails {
+            function_passes: passes,
+            pass_functions: functions.finish(),
+            body_tree: &bodies[unit as usize],
+        };
+        made.put(format!("unit-{unit}"), &details);
     });
 
     // Over all units: each function's rows, some functions at a time.
@@ -1028,7 +1027,7 @@ fn passes(
     let mut all = Largest::new(tree, function_limit);
     parts.into_iter().for_each(|part| all.merge(part));
     c.pass_functions = all.finish();
-    (c, units)
+    c
 }
 
 #[derive(Serialize, Default)]

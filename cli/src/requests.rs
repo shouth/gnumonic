@@ -296,6 +296,9 @@ pub struct TemplateOrigins {
     others_ns: u64,
 }
 
+/// How many templates' details are made at once.
+const TEMPLATES_AT_A_TIME: usize = 64;
+
 /// How many places a template's page lists its instances are requested from.
 const PLACES: usize = 50;
 
@@ -1307,7 +1310,9 @@ impl Analysis<'_> {
         limits: &Limits,
         sources: &mut Sources,
         strings: &mut Strings,
-    ) -> (RequestColumns, Vec<TemplateDetails>) {
+        // Each template's details, by its row, as soon as they are made.
+        emit: &mut dyn FnMut(usize, TemplateDetails),
+    ) -> RequestColumns {
         let totals = self.totals();
         let mut c = RequestColumns {
             all_ns: self.merged.nodes.iter().flat_map(|n| n.front).sum(),
@@ -1356,7 +1361,7 @@ impl Analysis<'_> {
         let limit = limits.get("template-requests");
         let instance_limit = limits.get("template-instances");
         let indexes: Vec<usize> = (0..order.len()).collect();
-        let rows = in_parallel(&indexes, |&at| {
+        let rows_of = |&at: &usize| {
             let mut up = Part::default();
             for &(at_node, i) in &above[at] {
                 let node = &self.merged.nodes[at_node as usize];
@@ -1394,13 +1399,21 @@ impl Analysis<'_> {
                 up.rows(limit, limit, false),
                 by_unit,
             )
-        });
+        };
 
         let of_template = self.instances_of(&position);
         let several = self.several_ns();
         let file_ids: HashMap<&str, u32> = self.files.iter().enumerate().map(|(i, f)| (f.as_str(), i as u32)).collect();
-        let mut details = Vec::new();
-        for ((&t, (down, up, mut by_unit)), list) in order.iter().zip(rows).zip(&of_template) {
+        // Some at a time, each put as a part as soon as it is made: all of
+        // their trees at once are gigabytes in a large build.
+        let mut rows = Vec::new();
+        for (at, (&t, list)) in order.iter().zip(&of_template).enumerate() {
+            if at % TEMPLATES_AT_A_TIME == 0 {
+                let end = (at + TEMPLATES_AT_A_TIME).min(order.len());
+                rows = in_parallel(&indexes[at..end], rows_of);
+                rows.reverse();
+            }
+            let (down, up, mut by_unit) = rows.pop().expect("a batch has a row for each template");
             let total = &totals[t as usize];
             c.name.push(strings.id(&self.names[t as usize]));
             for (column, ns) in c.front.iter_mut().zip(total.front) {
@@ -1436,15 +1449,16 @@ impl Analysis<'_> {
             let functions = kind == Some(0);
             let up = self.template_tree(up, functions, sources, &mut local);
             let origins = self.template_origins(list, &file_ids, sources, &mut local);
-            details.push(TemplateDetails {
+            let details = TemplateDetails {
                 down,
                 up,
                 units,
                 origins,
                 strings: local.table,
-            });
+            };
+            emit(at, details);
         }
-        (c, details)
+        c
     }
 
     /// What is told of a template by its instances: how many there are, what
@@ -1504,8 +1518,9 @@ impl Analysis<'_> {
             .collect()
     }
 
-    /// Each unit's front end but for preprocessing, by files, by records: none
-    /// of those without requests (C, say).
+    /// Each unit's front end but for preprocessing, by files, given to `emit`
+    /// as soon as it is made (none for those without requests, in C say); and
+    /// what files, headers and functions have of it.
     pub fn unit_front_ends(
         &self,
         records: &[Invocation],
@@ -1514,12 +1529,9 @@ impl Analysis<'_> {
         files: Files,
         sources: &mut Sources,
         strings: &mut Strings,
-    ) -> (
-        Vec<Option<UnitFrontEnd>>,
-        Vec<UnitFiles>,
-        FrontEnds,
-        FunctionsRequests,
-    ) {
+        // Each unit's front end, by its record, as soon as it is made.
+        emit: &mut dyn FnMut(usize, Option<UnitFrontEnd>),
+    ) -> (Vec<UnitFiles>, FrontEnds, FunctionsRequests) {
         let Files {
             project,
             pages,
@@ -1665,7 +1677,6 @@ impl Analysis<'_> {
                 of_functions,
             )
         };
-        let mut out: Vec<Option<UnitFrontEnd>> = (0..records.len()).map(|_| None).collect();
         let mut by_file = vec![UnitFiles::default(); records.len()];
         // All units' together, by the files and functions of all.
         let mut all = Part::default();
@@ -1726,8 +1737,15 @@ impl Analysis<'_> {
                     within: &within,
                     units: false,
                 };
-                out[unit.record] = Some(self.front_end_columns(tree, functions, sources, strings));
+                // Each unit's is a part, put as soon as it is made.
+                let front = self.front_end_columns(tree, functions, sources, strings);
+                emit(unit.record, Some(front));
             }
+        }
+        // A unit that is not told by files has none, which its page reads too.
+        let told: std::collections::HashSet<usize> = self.units.iter().map(|u| u.record).collect();
+        for record in (0..records.len()).filter(|r| !told.contains(r)) {
+            emit(record, None);
         }
         // Each header's, then all of it.
         let mut headers = Vec::new();
@@ -1767,7 +1785,7 @@ impl Analysis<'_> {
                 trees: headers.into_iter().map(|h| h.1).collect(),
             },
         };
-        (out, by_file, fronts, FunctionsRequests(by_function))
+        (by_file, fronts, FunctionsRequests(by_function))
     }
 
     /// Of the functions of `keys`: the front end's time for each in each unit,
@@ -2658,10 +2676,12 @@ mod tests {
         for limit in ["1", "all"] {
             let limits = Limits::parse(&[limit.to_owned()]).unwrap();
             let mut strings = Strings::default();
-            let (c, details) = a.columns(
+            let mut details = Vec::new();
+        let c = a.columns(
                 &limits,
                 &mut Sources::new(std::path::Path::new("/nowhere"), None),
                 &mut strings,
+                &mut |_, d| details.push(d),
             );
             assert_eq!(c.few_samples, 0);
             for (row, d) in details.iter().enumerate() {
@@ -2691,10 +2711,12 @@ mod tests {
         let records = [one, record(2)];
         let mut strings = Strings::default();
         let a = analysis(&records);
-        let (c, details) = a.columns(
+        let mut details = Vec::new();
+    let c = a.columns(
             &Limits::default(),
             &mut Sources::new(std::path::Path::new("/nowhere"), None),
             &mut strings,
+            &mut |_, d| details.push(d),
         );
         let (row, helper) = of(&c, &details, &strings, "helper<...>");
         assert_eq!(
@@ -2749,10 +2771,12 @@ mod tests {
         let other = Invocation::from_slice(&serde_json::to_vec(&other).unwrap()).unwrap();
         let records = [record(1), other];
         let mut strings = Strings::default();
-        let (c, details) = analysis(&records).columns(
+        let mut details = Vec::new();
+    let c = analysis(&records).columns(
             &Limits::default(),
             &mut Sources::new(std::path::Path::new("/nowhere"), None),
             &mut strings,
+            &mut |_, d| details.push(d),
         );
         let (_, outer) = of(&c, &details, &strings, "outer<...>");
         // Down to what it requests, and up to where it starts.
@@ -2774,7 +2798,8 @@ mod tests {
         let project = Project::new(std::path::Path::new("/p"), Default::default());
         let functions = functions::analyze(&records, &project);
         let mut sources = Sources::new(std::path::Path::new("/nowhere"), None);
-        let (front, _, _, _) = a.unit_front_ends(
+        let mut fronts = Vec::new();
+        a.unit_front_ends(
             &records,
             &functions,
             &Limits::default(),
@@ -2785,8 +2810,9 @@ mod tests {
             },
             &mut sources,
             &mut strings,
+            &mut |_, front| fronts.push(front),
         );
-        let front = front[0].as_ref().unwrap();
+        let front = fronts[0].as_ref().unwrap();
         // 400 ms of front end; the two bodies take a nanosecond each.
         assert_eq!(front.rest_ns, 400 * MS - 2);
         let t = &front.tree;
@@ -2848,7 +2874,7 @@ mod tests {
         let functions = functions::analyze(&records, &project);
         let mut sources = Sources::new(std::path::Path::new("/nowhere"), None);
         let mut strings = Strings::default();
-        let (_, _, _, of) = a.unit_front_ends(
+        let (_, _, of) = a.unit_front_ends(
             &records,
             &functions,
             &Limits::default(),
@@ -2859,6 +2885,7 @@ mod tests {
             },
             &mut sources,
             &mut strings,
+            &mut |_, _| {},
         );
         let key = |i: usize| Sid::from(functions.rows[0][i].key.unwrap());
         for (i, ns) in [(0, 3), (1, 5)] {
@@ -2918,10 +2945,11 @@ mod tests {
             n.5 /= 10;
         }
         let records = [r];
-        let (c, _) = analysis(&records).columns(
+        let c = analysis(&records).columns(
             &Limits::default(),
             &mut Sources::new(std::path::Path::new("/nowhere"), None),
             &mut Strings::default(),
+            &mut |_, _| {},
         );
         assert_eq!((c.name.len(), c.few_samples), (0, 3));
     }
