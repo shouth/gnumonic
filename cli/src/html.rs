@@ -44,7 +44,16 @@ pub enum Form {
 /// its size and the file to open.
 pub fn write(path: &Path, form: Form, session: &Session, summary: &Summary, limits: &Limits) -> Result<(u64, PathBuf)> {
     let view = view::build(session, summary, limits);
-    let parts = in_parallel(&view.parts(), compress);
+    let parts = {
+        let parts = view.parts();
+        crate::progress::stage("compressing", parts.len());
+        in_parallel(&parts, |part| {
+            let compressed = compress(part);
+            crate::progress::tick();
+            compressed
+        })
+    };
+    crate::progress::stage("writing", 0);
     let (before, after) = PAGE
         .split_once(PLACEHOLDER)
         .context("the page has no place for the data")?;
@@ -75,14 +84,18 @@ pub fn write(path: &Path, form: Form, session: &Session, summary: &Summary, limi
                 fs::remove_dir_all(&tmp)?;
             }
             fs::create_dir_all(tmp.join(DATA)).with_context(|| format!("cannot create {}", tmp.display()))?;
-            let mut size = 0;
-            for part in parts {
-                let (name, data) = part?;
+            let data_dir = tmp.join(DATA);
+            let sizes = in_parallel(&parts, |part| -> Result<u64> {
+                let (name, data) = part.as_ref().map_err(|e| anyhow::anyhow!("{e:#}"))?;
                 // Called by the page for each part it loads; the id tells a
                 // part of another report.
-                let script = format!("gnumonicPart(\"{id}\",\"{name}\",\"{}\");\n", encode(&data));
-                fs::write(tmp.join(DATA).join(format!("{name}.js")), &script)?;
-                size += script.len() as u64;
+                let script = format!("gnumonicPart(\"{id}\",\"{name}\",\"{}\");\n", encode(data));
+                fs::write(data_dir.join(format!("{name}.js")), &script)?;
+                Ok(script.len() as u64)
+            });
+            let mut size = 0;
+            for s in sizes {
+                size += s?;
             }
             let page = format!("{before}{MARK} content=\"{id}\">{after}");
             fs::write(tmp.join(INDEX), &page)?;
@@ -122,8 +135,11 @@ fn encode(data: &[u8]) -> String {
 }
 
 fn compress((name, part): &Part) -> Result<(String, Vec<u8>)> {
-    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    part.write(&mut encoder)?;
+    // JSON is written a few bytes at a time; the encoder is fast on large
+    // pieces only.
+    let mut out = BufWriter::with_capacity(1 << 16, flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default()));
+    part.write(&mut out)?;
+    let encoder = out.into_inner().map_err(|e| e.into_error())?;
     Ok((name.clone(), encoder.finish()?))
 }
 

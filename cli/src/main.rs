@@ -249,7 +249,10 @@ fn report_command(
     limit: &[String],
 ) -> anyhow::Result<()> {
     let limits = limits::Limits::parse(limit)?;
+    let _shown = html.map(|_| gnumonic::progress::start("writing the report"));
+    gnumonic::progress::stage("reading the records", 0);
     let (dir, session) = of.load(configure_checks)?;
+    gnumonic::progress::stage("summarizing", 0);
     let summary = summary::summarize(&session);
     if let Some(standalone) = html {
         let (form, default) = match standalone {
@@ -263,6 +266,7 @@ fn report_command(
             html::Form::Standalone => limits,
         };
         let (size, page) = html::write(&path, form, &session, &summary, &limits)?;
+        drop(_shown);
         eprintln!(
             "gnumonic: wrote the HTML report ({:.1} MB)",
             size as f64 / 1e6

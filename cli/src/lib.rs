@@ -23,6 +23,7 @@ pub mod paths;
 pub mod pch;
 pub mod plugin_cache;
 pub mod preload;
+pub mod progress;
 pub mod records;
 pub mod report;
 pub mod requests;

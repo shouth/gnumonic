@@ -519,13 +519,16 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
     let mut strings = Strings::default();
     let functions = &summary.functions;
     let b = &summary.build;
+    crate::progress::stage("function bodies and passes", 0);
     let (body_tree, unit_bodies) = body_trees(records, functions, limits, &mut strings);
     let (passes, unit_passes) = passes(records, functions, limits, &mut strings);
+    crate::progress::stage("templates", 0);
     let requests = requests::analyze(records, functions, &summary.project);
     // What is written on lines, as long as the files are as the build had them.
     let since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(session.info.started_at);
     let mut sources = requests::Sources::new(summary.project.root(), Some(since));
     let (templates, template_details) = requests.columns(limits, &mut sources, &mut strings);
+    crate::progress::stage("front ends", 0);
     // Every header has a page.
     let pages: std::collections::HashSet<&str> = summary
         .headers
@@ -602,7 +605,10 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         .copied()
         .collect();
     let (function_requests, requested) =
-        requests.function_requests(function_requests, &keys, limits, &mut sources);
+        {
+            crate::progress::stage("functions", 0);
+            requests.function_requests(function_requests, &keys, limits, &mut sources)
+        };
     let facts = Facts {
         functions: function_facts(
             &optimized,
