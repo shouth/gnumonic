@@ -18,8 +18,8 @@ interface Props {
 }
 
 const ROW = 20;
-/** The chart's height, on every page: as tall as most units' trees are drawn whole. */
-const height = 15 * ROW;
+/** The chart's height at most, on every page: as tall as most units' trees are drawn whole. */
+const ROOM = 15 * ROW;
 const CHAR = 6.6;
 
 export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
@@ -40,6 +40,8 @@ export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
     walk(root);
     return (deepest + 1) * ROW;
   }, [root]);
+  // Of a shallower tree, as tall as it: at any zoom all the same.
+  const height = Math.min(ROOM, all);
   // Most blocks are too narrow to be drawn, and there can be many of them.
   const wide = useMemo(() => {
     const part = (t: number) => (t - root.x) / Math.max(root.w, 1);

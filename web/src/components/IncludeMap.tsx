@@ -112,7 +112,14 @@ function short(m: Model, file: Sid): string {
   // A file from outside as the project includes it: <vector>.
   const spelled = m.fileName(file);
   if (spelled.startsWith("<")) return spelled;
-  return names.get(file) ?? base(m.str(file));
+  return names.get(file) ?? fileLabel(m, file, true);
+}
+
+/** A file as told: one from outside as the project includes it (<vector>), others by their path or (`short`) their name. */
+function fileLabel(m: Model, file: Sid, short = false): string {
+  const spelled = m.fileName(file);
+  if (spelled.startsWith("<")) return spelled;
+  return short ? base(m.str(file)) : m.str(file);
 }
 
 /** The pages of a file: a header's, or those of a source's units. */
@@ -287,7 +294,7 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
     if (isPair(t)) return t.paths?.light ?? { nodes: new Set([t.a.file, t.b.file]), edges: new Set() };
     return highlightNode(graph, t);
   };
-  const name = (n: MapNode) => m.str(n.file);
+  const name = (n: MapNode) => fileLabel(m, n.file);
   // On a page of a file, that file is the first selected, always: a click selects a second one connected to it, the
   // include between them or the paths from one to the other, and the pointer shows what it would. Elsewhere a click
   // selects a file.
@@ -309,11 +316,11 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
 
   // What shift-clicking a file would select.
   const pairTip = (n: MapNode) => {
-    if (!pairs(n)) return { title: base(name(n)), text: `Not connected to ${base(name(first!))}` };
+    if (!pairs(n)) return { title: fileLabel(m, n.file, true), text: `Not connected to ${fileLabel(m, first!.file, true)}` };
     const t = pairWith(first!, n);
-    if (isEdge(t)) return { title: `${base(name(t.from))} includes ${base(name(t.to))}`, text: "Click to select this include" };
+    if (isEdge(t)) return { title: `${fileLabel(m, t.from.file, true)} includes ${fileLabel(m, t.to.file, true)}`, text: "Click to select this include" };
     const [a, b] = isPair(t) && t.paths ? [t.paths.above, t.paths.below] : [first!, n];
-    return { title: `${base(name(a))} leads to ${base(name(b))}`, text: "Click to select the paths between them" };
+    return { title: `${fileLabel(m, a.file, true)} leads to ${fileLabel(m, b.file, true)}`, text: "Click to select the paths between them" };
   };
   const leave = () => {
     setUnder(null);
@@ -591,7 +598,7 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
           </Tooltip>
         )}
       </div>
-      <p className="im-hint muted">Drag to move; zoom with the wheel, a pinch or the buttons. The nearer, the more names; the heaviest show first.{" "}{focus === undefined ? "Click a file to select it." : `Click a file connected to ${base(m.str(focus))} for the include between them, or the paths from one to the other.`}</p>
+      <p className="im-hint muted">Drag to move; zoom with the wheel, a pinch or the buttons. The nearer, the more names; the heaviest show first.{" "}{focus === undefined ? "Click a file to select it." : `Click a file connected to ${fileLabel(m, focus, true)} for the include between them, or the paths from one to the other.`}</p>
     </div>
   );
 }
@@ -731,7 +738,7 @@ function Selected(p: {
     const none = "No other include of the project leads to the file, in these units" + outside;
     const name = (
       <>
-        {named(target.from, base(m.str(target.from.file)))} <span className="muted">includes</span> {named(target.to, base(m.str(target.to.file)))}
+        {named(target.from, fileLabel(m, target.from.file, true))} <span className="muted">includes</span> {named(target.to, fileLabel(m, target.to.file, true))}
       </>
     );
     return (
@@ -756,11 +763,11 @@ function Selected(p: {
     const { a, b, paths } = target;
     const [above, below] = paths ? [paths.above, paths.below] : [a, b];
     const outside = below.kind === "external" ? "; headers from outside can lead to it as well, which is not shown" : "";
-    const pairOthers = `Includes that do not go through ${base(m.str(above.file))} lead to ${base(m.str(below.file))} too, in these units` + outside;
-    const pairNone = `Only through ${base(m.str(above.file))} does ${base(m.str(below.file))} come in, in these units` + outside;
+    const pairOthers = `Includes that do not go through ${fileLabel(m, above.file, true)} lead to ${fileLabel(m, below.file, true)} too, in these units` + outside;
+    const pairNone = `Only through ${fileLabel(m, above.file, true)} does ${fileLabel(m, below.file, true)} come in, in these units` + outside;
     const name = (
       <>
-        {named(above, base(m.str(above.file)))} <span className="muted">{paths ? "leads to" : "and"}</span> {named(below, base(m.str(below.file)))}
+        {named(above, fileLabel(m, above.file, true))} <span className="muted">{paths ? "leads to" : "and"}</span> {named(below, fileLabel(m, below.file, true))}
       </>
     );
     return (
@@ -787,7 +794,7 @@ function Selected(p: {
   const into = edges.filter((e) => e.to === target).length;
   const kind = { source: "unit", project: "project header", external: "header from outside" }[target.kind];
   return (
-    <SelectionBar kind={kind} name={named(target, m.str(target.file))} mono links={pages([target])} onClose={onClose}>
+    <SelectionBar kind={kind} name={named(target, fileLabel(m, target.file))} mono links={pages([target])} onClose={onClose}>
       {target.kind === "source" ? (
         <>
           <Fact value={dur(target.value)} label="compiling" title="Its compiler run, without garbage collection and gnumonic's own time" />
