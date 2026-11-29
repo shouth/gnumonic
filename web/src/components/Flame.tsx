@@ -3,10 +3,11 @@
 // A flame chart: each block is a piece of measured time, under the block it
 // is part of; width is time. Clicking a block selects it.
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { FlameNode } from "../data/flame";
 import { dur, estimate, pct, plural } from "../format";
 import { Tooltip, usePointer, useWidth } from "./hooks";
+import { HScrollbar, useHZoom, VScrollbar, ZoomButtons } from "./hzoom";
 
 interface Props {
   root: FlameNode;
@@ -17,31 +18,51 @@ interface Props {
 }
 
 const ROW = 20;
+/** The chart's height, on every page: as tall as most units' trees are drawn whole. */
+const height = 15 * ROW;
 const CHAR = 6.6;
 
 export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
   const [box, width] = useWidth(800);
   const pointer = usePointer<FlameNode>(box);
+  // How far down the blocks are moved, where zooming shows more than there is room for.
+  const [top, setTop] = useState(0);
+  // Down to a millisecond across.
+  const z = useHZoom(box, width, Math.min(1e5, Math.max(1, root.w / 1e6)), root, (dy) => setTop((t) => t - dy));
 
-  // Most blocks are too narrow to be drawn, and there can be many of them.
-  const { wide, height } = useMemo(() => {
-    const k = width / Math.max(root.w, 1);
-    const wide: { n: FlameNode; x0: number; x1: number }[] = [];
-    let maxDepth = 0;
+  // How deep the blocks go, all of them: the blocks can be moved up as far as that, with a drag or the bar at the right.
+  const all = useMemo(() => {
+    let deepest = 0;
     const walk = (n: FlameNode) => {
-      let x0 = (n.x - root.x) * k;
-      let x1 = x0 + n.w * k;
+      deepest = Math.max(deepest, n.depth);
+      n.children.forEach(walk);
+    };
+    walk(root);
+    return (deepest + 1) * ROW;
+  }, [root]);
+  // Most blocks are too narrow to be drawn, and there can be many of them.
+  const wide = useMemo(() => {
+    const part = (t: number) => (t - root.x) / Math.max(root.w, 1);
+    const wide: { n: FlameNode; x0: number; x1: number }[] = [];
+    const walk = (n: FlameNode) => {
+      let x0 = z.x(part(n.x));
+      let x1 = z.x(part(n.x + n.w));
       if (x1 <= 0 || x0 >= width || x1 - x0 < 0.5) return;
       x0 = Math.max(x0, 0);
       x1 = Math.min(x1, width);
       // A list is no block: its items are in its place.
       if (n.kind !== "list") wide.push({ n, x0, x1 });
-      maxDepth = Math.max(maxDepth, n.depth);
       n.children.forEach(walk);
     };
     walk(root);
-    return { wide, height: (maxDepth + 1) * ROW };
-  }, [root, width]);
+    return wide;
+  }, [root, width, z.view]);
+  const most = Math.max(0, all - height);
+  const shownTop = Math.min(Math.max(0, top), most);
+  // Kept within what there is, as zooming changes it.
+  useEffect(() => {
+    if (top !== shownTop) setTop(shownTop);
+  }, [top, shownTop]);
 
   // With a block selected, everything but it, what it is made of and what it
   // is part of fades; the selected and hovered blocks are drawn last, on top.
@@ -89,9 +110,9 @@ export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
               onMouseMove={(e) => pointer.point(e, n)}
               onMouseEnter={() => onHover(n)}
             >
-              <rect x={x0} y={n.depth * ROW} width={Math.max(w - 1, 0.5)} height={ROW - 1} fill={n.kind === "rest" ? "url(#fl-hatch)" : undefined} />
+              <rect x={x0} y={n.depth * ROW - shownTop} width={Math.max(w - 1, 0.5)} height={ROW - 1} fill={n.kind === "rest" ? "url(#fl-hatch)" : undefined} />
               {text && (
-                <text x={x0 + 4} y={n.depth * ROW + 14}>
+                <text x={x0 + 4} y={n.depth * ROW - shownTop + 14}>
                   {text}
                 </text>
               )}
@@ -99,6 +120,9 @@ export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
           );
         })}
       </svg>
+      <VScrollbar top={shownTop} room={height} all={all} go={setTop} />
+      <ZoomButtons z={z} onWhole={() => setTop(0)} />
+      <HScrollbar z={z} />
       {pointer.at && (
         <Tooltip at={pointer.at} width={width} title={pointer.at.of.label}>
           {pointer.at.of.title && <div className="muted">{pointer.at.of.title}</div>}

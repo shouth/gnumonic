@@ -123,6 +123,21 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 /* Timeline */
 .timeline { position: relative; }
 .timeline svg { display: block; }
+/* Under a chart, while it is zoomed, where its view is; the room is there while not. */
+.hz-bar { position: relative; height: 8px; margin-top: 3px; border-radius: 4px; background: var(--bg-2); cursor: pointer; touch-action: none; }
+.hz-buttons { position: absolute; top: 4px; right: 4px; z-index: 2; display: flex; gap: 3px; opacity: 0.4; transition: opacity 0.12s; }
+.timeline:hover .hz-buttons, .flame:hover .hz-buttons, .hz-buttons:focus-within { opacity: 1; }
+/* Left of the bar down the chart. */
+.flame .hz-buttons { right: 12px; }
+.hz-buttons button { display: grid; place-items: center; width: 22px; height: 18px; padding: 0; border: 1px solid var(--line); border-radius: 3px; background: var(--bg); color: var(--fg); cursor: pointer; }
+.hz-buttons button:disabled { opacity: 0.4; cursor: default; }
+.hz-buttons button:not(:disabled):hover { border-color: var(--fg); }
+.hz-buttons svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.hz-bar.off { background: none; cursor: default; }
+.vz-bar { position: absolute; top: 0; right: 0; width: 8px; z-index: 1; border-radius: 4px; background: color-mix(in srgb, var(--bg-2) 85%, transparent); cursor: pointer; touch-action: none; }
+.vz-bar:hover .hz-thumb { background: var(--muted); }
+.hz-thumb { position: absolute; top: 1px; bottom: 1px; min-width: 12px; border-radius: 4px; background: color-mix(in srgb, var(--muted) 70%, transparent); cursor: grab; }
+.hz-bar:hover .hz-thumb { background: var(--muted); }
 .timeline .grid { stroke: var(--line-2); }
 .timeline .axis { font-size: 10px; fill: var(--muted); }
 .bar { fill: var(--bar); cursor: pointer; }
@@ -269,7 +284,9 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .im-lines { position: absolute; top: 0; left: 0; pointer-events: none; }
 .im-pane { position: absolute; top: 0; left: 0; will-change: transform; }
 .im-pane svg { display: block; overflow: visible; }
-.im-zoom { position: absolute; right: 8px; top: 8px; display: flex; gap: 4px; }
+.im-zoom { position: absolute; right: 8px; top: 8px; display: flex; gap: 4px; opacity: 0.4; transition: opacity 0.12s; }
+/* Faint until the map is pointed at, as the charts' buttons. */
+.im-view:hover .im-zoom, .im-zoom:focus-within { opacity: 1; }
 .im-zoom button { display: grid; place-items: center; width: 26px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 3px; background: var(--bg); color: var(--fg); cursor: pointer; }
 .im-zoom svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .im-zoom button:hover { border-color: var(--fg); }

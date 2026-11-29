@@ -11,6 +11,7 @@ import type { Model, PerUnit } from "../data/model";
 import { href } from "../route";
 import { dur } from "../format";
 import { Tooltip, usePointer, useWidth } from "./hooks";
+import { HScrollbar, useHZoom, ZoomButtons } from "./hzoom";
 
 interface Props {
   m: Model;
@@ -53,11 +54,15 @@ export function Timeline({ m, highlight, lane = 12, selected = null, onSelect, h
   }, [m]);
 
   const span = Math.max(m.view.build.wall_ns, last, 1);
-  const x = (t: number) => (t / span) * width;
+  // Down to a tenth of a second across.
+  const z = useHZoom(box, width, Math.max(1, span / 1e8));
+  const x = (t: number) => z.x(t / span);
   const H = nLanes * lane + AXIS;
-  const step = niceStep(span / Math.max(2, Math.floor(width / 120)));
+  // Ticks over what is in view.
+  const shown = span / z.view.scale;
+  const step = niceStep(shown / Math.max(2, Math.floor(width / 120)));
   const ticks: number[] = [];
-  for (let t = 0; t <= span; t += step) ticks.push(t);
+  for (let t = Math.ceil((z.view.from * span) / step) * step; t <= z.view.from * span + shown; t += step) ticks.push(t);
 
   // Highlighted, selected and hovered bars on top.
   const rank = (u: number) => (hovered?.has(u) ? 3 : selected?.has(u) ? 2 : highlight?.units.has(u) ? 1 : 0);
@@ -108,6 +113,8 @@ export function Timeline({ m, highlight, lane = 12, selected = null, onSelect, h
           );
         })}
       </svg>
+      <ZoomButtons z={z} />
+      <HScrollbar z={z} />
       {pointer.at && at !== null && (
         <Tooltip at={pointer.at} width={width} title={other === null ? m.unitName(at) : other < 0 ? "Another compiler" : m.str(other)}>
           <div>
