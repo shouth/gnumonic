@@ -515,6 +515,60 @@ fn notes(out: &mut String, summary: &Summary) {
             plural(summary.unread_timevars)
         );
     }
+    let b = &summary.build;
+    let h = &summary.health;
+    if b.failed_runs > 0 {
+        let _ = writeln!(
+            out,
+            "\n{} compiler run{} ended with errors: GCC stopped, so what it measured stops there too",
+            b.failed_runs,
+            plural(b.failed_runs)
+        );
+    }
+    if b.max_parallelism > b.cpus {
+        let _ = writeln!(
+            out,
+            "\nUp to {} compilers ran at once on {} CPUs: their times include waiting for a CPU",
+            b.max_parallelism, b.cpus
+        );
+    }
+    if h.untimed_bodies > 0 {
+        let _ = writeln!(
+            out,
+            "\n{} function bod{} could not be timed (their start or end was not seen){}",
+            h.untimed_bodies,
+            if h.untimed_bodies == 1 { "y" } else { "ies" },
+            if h.untimed_ns > 0 { format!("; {} of time is in no body", duration(h.untimed_ns)) } else { String::new() }
+        );
+    }
+    if h.pass_mismatch_units > 0 {
+        let _ = writeln!(
+            out,
+            "\nIn {} unit{} gnumonic's marks of passes did not match GCC's: some pass times may be off",
+            h.pass_mismatch_units,
+            plural(h.pass_mismatch_units)
+        );
+    }
+    if h.own_ns * 10 > b.compiler_wall_ns {
+        let _ = writeln!(
+            out,
+            "\ngnumonic itself took {} of the compiler runs ({}): not in the times told",
+            duration(h.own_ns),
+            percent(h.own_ns, b.compiler_wall_ns)
+        );
+    }
+    if !h.changed_files.is_empty() {
+        let shown: Vec<&str> = h.changed_files.iter().take(3).map(String::as_str).collect();
+        let more = h.changed_files.len() - shown.len();
+        let _ = writeln!(
+            out,
+            "\n{} file{} of the project changed after the build started ({}{}): what is written on their lines is not shown",
+            h.changed_files.len(),
+            plural(h.changed_files.len()),
+            shown.join(", "),
+            if more > 0 { format!(" and {more} more") } else { String::new() }
+        );
+    }
     if !summary.unreadable_records.is_empty() {
         let _ = writeln!(
             out,

@@ -106,6 +106,8 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .section-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
 .section h2 { font-size: 15px; margin: 0; font-weight: 650; }
 .note { color: var(--muted); font-size: 13px; margin: 2px 0 10px; }
+/* What makes the measurements less than whole: told apart from the rest. */
+.note.warn { color: var(--fg); padding-left: 8px; border-left: 3px solid var(--error); }
 .notes { margin-top: 32px; }
 
 /* Timeline */

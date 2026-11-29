@@ -29,7 +29,7 @@ use crate::scope;
 use crate::strings::{Sid, Strings};
 use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/31";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/32";
 
 /// The parts of the view.
 pub struct View<'a> {
@@ -230,6 +230,11 @@ struct BuildView<'a> {
     compiler_busy_ns: u64,
     average_parallelism: f64,
     max_parallelism: usize,
+    /// Runs that ended with errors, records that could not be read, and what
+    /// else makes the measurements less than whole.
+    failed_runs: usize,
+    unreadable_records: usize,
+    health: &'a crate::summary::Health,
     max_concurrent_rss_bytes: u64,
 }
 
@@ -572,6 +577,9 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
             compiler_busy_ns: b.compiler_busy_ns,
             average_parallelism: b.average_parallelism,
             max_parallelism: b.max_parallelism,
+            failed_runs: b.failed_runs,
+            unreadable_records: summary.unreadable_records.len(),
+            health: &summary.health,
             max_concurrent_rss_bytes: b.max_concurrent_rss_bytes,
         },
         phases: Phase::ALL

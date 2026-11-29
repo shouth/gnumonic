@@ -3,7 +3,7 @@
 // Aggregation of a session: the build as a whole, translation units ranked by
 // cost, and where compile time goes across the build.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -122,6 +122,60 @@ pub struct Summary {
     pub checks: LeftOut,
     /// Records that could not be read (e.g. truncated by a crash).
     pub unreadable_records: Vec<PathBuf>,
+    /// What makes the measurements less than whole.
+    pub health: Health,
+}
+
+/// What makes a session's measurements less than whole, besides what is left
+/// out of the report on purpose.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Health {
+    /// Function bodies whose time could not be told (their start or end was
+    /// not seen, or an enclosing one ended first), and the time of those
+    /// given up, which no other body has.
+    pub untimed_bodies: u64,
+    pub untimed_ns: u64,
+    /// Units where a pass was left open: gnumonic's marks of passes did not
+    /// match GCC's.
+    pub pass_mismatch_units: usize,
+    /// gnumonic's own time in the compiler runs.
+    pub own_ns: u64,
+    /// Files of the project the compilers read that changed after the build
+    /// started: what is written on their lines is not shown.
+    pub changed_files: Vec<String>,
+}
+
+/// What makes the records' measurements less than whole.
+fn health(session: &Session, project: &Project) -> Health {
+    let mut h = Health::default();
+    let mut files: HashSet<String> = HashSet::new();
+    for r in &session.records {
+        let d = &r.diagnostics;
+        h.untimed_bodies += d.bodies_dropped + d.bodies_unmatched + d.bodies_open;
+        h.untimed_ns += d.bodies_dropped_ns;
+        // A marker after a pass that did not run (its gate was false) is as
+        // it should be; a pass left open is not.
+        if d.stale_pass_frames > 0 {
+            h.pass_mismatch_units += 1;
+        }
+        h.own_ns += r.own_by_phase().iter().map(|&(_, ns)| ns).sum::<u64>();
+        let read = r.includes.iter().flat_map(|inc| inc.files.iter().map(|f| f.path.as_str()));
+        for path in read.chain(r.unit.main_input.as_deref()) {
+            files.insert(project.display(&r.process.cwd, path));
+        }
+    }
+    let since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(session.info.started_at);
+    let mut changed: Vec<String> = files
+        .into_iter()
+        .filter(|f| project.contains(f))
+        .filter(|f| {
+            let modified = std::fs::metadata(project.root().join(f)).and_then(|m| m.modified());
+            modified.is_ok_and(|m| m > since)
+        })
+        .collect();
+    changed.sort();
+    h.changed_files = changed;
+    h
 }
 
 /// Runs and the sums of their times are those the report is of; what several
@@ -402,6 +456,7 @@ pub fn summarize(session: &Session) -> Summary {
         max_concurrent_rss_bytes: sweep.max_concurrent_rss,
     };
 
+    let health = health(session, &project);
     Summary {
         command: session.info.command.clone(),
         scope: session.scope.named(),
@@ -434,6 +489,7 @@ pub fn summarize(session: &Session) -> Summary {
         others: LeftOut::of(&session.others),
         checks: LeftOut::of(&session.checks),
         unreadable_records: session.unreadable.clone(),
+        health,
     }
 }
 

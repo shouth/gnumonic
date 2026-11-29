@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The embedded view data (gnumonic.view/31), as built by cli/src/view.rs.
+// The embedded view data (gnumonic.view/32), as built by cli/src/view.rs.
 // Columns are parallel arrays; strings are indices into `strings` (-1: none).
 
 export type Sid = number;
@@ -216,6 +216,20 @@ export interface Build {
   average_parallelism: number;
   max_parallelism: number;
   max_concurrent_rss_bytes: number;
+  /** Runs that ended with errors, records that could not be read, and what else makes the measurements less than whole. */
+  failed_runs: number;
+  unreadable_records: number;
+  health: {
+    /** Function bodies whose time could not be told, and the time of those given up. */
+    untimed_bodies: number;
+    untimed_ns: number;
+    /** Units where the marks of passes did not match GCC's passes. */
+    pass_mismatch_units: number;
+    /** gnumonic's own time in the compiler runs. */
+    own_ns: number;
+    /** Files of the project that changed after the build started. */
+    changed_files: string[];
+  };
 }
 
 export interface Units {

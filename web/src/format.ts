@@ -35,7 +35,7 @@ export function pct(part: number, whole: number): string {
   return whole ? ((part * 100) / whole).toFixed(1) + "%" : "-";
 }
 
-const PLURALS: Record<string, string> = { body: "bodies", pass: "passes", "other pass": "other passes", "other function or template": "other functions and templates" };
+const PLURALS: Record<string, string> = { body: "bodies", pass: "passes", "other pass": "other passes", "other function or template": "other functions and templates", "function body": "function bodies" };
 
 /** "1 unit", "2 units". */
 export function plural(n: number, what: string): string {

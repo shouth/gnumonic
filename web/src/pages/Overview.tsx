@@ -4,6 +4,7 @@
 // compile time with what it went to.
 
 import type { Model } from "../data/model";
+import type { Build } from "../data/types";
 import type { OnDemand } from "../data/types";
 import { useParts } from "../components/hooks";
 import { bytes, dur, pct, plural } from "../format";
@@ -31,6 +32,7 @@ export function Overview({ m }: { m: Model }) {
   const again = useMemo(() => repeatedRuns(m), [m]);
   const write = m.view.units.write_ns.reduce((a, x) => a + x, 0);
   const walls = useMemo(() => new Map(m.units.map((u) => [u, m.wall(u)])), [m]);
+  const health = healthNotes(b);
   return (
     <div className="page">
       <Section
@@ -89,8 +91,11 @@ export function Overview({ m }: { m: Model }) {
 
       <Timevars m={m} unit={null} />
 
-      {(b.precompiled > 0 || b.others.runs > 0 || b.checks.runs > 0 || b.ccache || b.unread_timevars > 0 || b.unmeasured.length > 0) && (
+      {(b.precompiled > 0 || b.others.runs > 0 || b.checks.runs > 0 || b.ccache || b.unread_timevars > 0 || b.unmeasured.length > 0 || health.length > 0) && (
         <div className="notes">
+          {health.map((h, i) => (
+            <p className="note warn" key={`h${i}`}>{h}</p>
+          ))}
           {b.precompiled > 0 && <p className="note">With {plural(b.precompiled, "precompiled header")} from elsewhere that units of this report use.</p>}
           {b.others.runs > 0 && (
             <p className="note">
@@ -113,4 +118,22 @@ export function Overview({ m }: { m: Model }) {
       )}
     </div>
   );
+}
+
+/** What makes the measurements less than whole, as notes. */
+function healthNotes(b: Build): string[] {
+  const h = b.health;
+  const out: string[] = [];
+  if (b.failed_runs > 0) out.push(`${plural(b.failed_runs, "compiler run")} ended with errors: GCC stopped, so what it measured stops there too.`);
+  if (b.unreadable_records > 0) out.push(`${plural(b.unreadable_records, "record")} could not be read (a compiler crashed or was killed?): those runs are not in this report.`);
+  if (b.max_parallelism > b.cpus) out.push(`Up to ${b.max_parallelism} compilers ran at once on ${b.cpus} CPUs: their times include waiting for a CPU.`);
+  if (h.untimed_bodies > 0)
+    out.push(`${plural(h.untimed_bodies, "function body")} could not be timed (their start or end was not seen)${h.untimed_ns > 0 ? `; ${dur(h.untimed_ns)} of time is in no body` : ""}.`);
+  if (h.pass_mismatch_units > 0) out.push(`In ${plural(h.pass_mismatch_units, "unit")} gnumonic's marks of passes did not match GCC's: some pass times may be off.`);
+  if (h.own_ns * 10 > b.compiler_wall_ns) out.push(`gnumonic itself took ${dur(h.own_ns)} (${pct(h.own_ns, b.compiler_wall_ns)}) of the compiler runs: not in the times told.`);
+  if (h.changed_files.length > 0) {
+    const more = h.changed_files.length - 3;
+    out.push(`${plural(h.changed_files.length, "file")} of the project changed after the build started (${h.changed_files.slice(0, 3).join(", ")}${more > 0 ? ` and ${more} more` : ""}): what is written on their lines is not shown.`);
+  }
+  return out;
 }
