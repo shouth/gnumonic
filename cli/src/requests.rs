@@ -1394,11 +1394,13 @@ impl Analysis<'_> {
                 down.mark(path.iter(), &unit.unit);
                 by_unit.entry(unit.record as u32).or_default();
             }
-            (
-                down.rows(instance_limit, limit, true),
-                up.rows(limit, limit, false),
-                by_unit,
-            )
+            // Its instances' tree is made here too, in parallel: names go
+            // into the template's own strings, first those of this tree.
+            let down = down.rows(instance_limit, limit, true);
+            let up = up.rows(limit, limit, false);
+            let mut local = Strings::default();
+            let down = self.instance_tree(down, &mut local);
+            (down, up, by_unit, local)
         };
 
         let of_template = self.instances_of(&position);
@@ -1413,7 +1415,7 @@ impl Analysis<'_> {
                 rows = in_parallel(&indexes[at..end], rows_of);
                 rows.reverse();
             }
-            let (down, up, mut by_unit) = rows.pop().expect("a batch has a row for each template");
+            let (down, up, mut by_unit, mut local) = rows.pop().expect("a batch has a row for each template");
             let total = &totals[t as usize];
             c.name.push(strings.id(&self.names[t as usize]));
             for (column, ns) in c.front.iter_mut().zip(total.front) {
@@ -1443,8 +1445,6 @@ impl Analysis<'_> {
             }
             let units = units.sorted();
 
-            let mut local = Strings::default();
-            let down = self.instance_tree(down, &mut local);
             // Of functions every way is known.
             let functions = kind == Some(0);
             let up = self.template_tree(up, functions, sources, &mut local);
