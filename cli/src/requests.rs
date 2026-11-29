@@ -600,13 +600,29 @@ fn together_from_outside(part: &mut Part<Here>, files: &[String], project: &Proj
     }
 }
 
-/// The front end of all units, and of each file that has a page.
+/// The front end of all units, and of each file that has a page; those of
+/// the files are a part of their own (see `HeaderTrees`).
 #[derive(Debug, Default, Serialize)]
 pub struct FrontEnds {
     all: UnitFrontEnd,
+    #[serde(skip)]
+    of_files: HeaderTrees,
+}
+
+/// The front end of each file that has a page, as that of a unit is: read
+/// when a header's page shows it.
+#[derive(Debug, Default, Serialize)]
+pub struct HeaderTrees {
     /// Names of the report's strings.
     files: Vec<Sid>,
     trees: Vec<UnitFrontEnd>,
+}
+
+impl FrontEnds {
+    /// Those of the files, for a part of their own.
+    pub fn take_files(&mut self) -> HeaderTrees {
+        std::mem::take(&mut self.of_files)
+    }
 }
 
 /// The front end's time in a unit for a file (but reading it), as a unit's
@@ -1747,8 +1763,10 @@ impl Analysis<'_> {
         let all = self.front_end_columns(tree, functions, sources, strings);
         let fronts = FrontEnds {
             all,
-            files: headers.iter().map(|h| h.0).collect(),
-            trees: headers.into_iter().map(|h| h.1).collect(),
+            of_files: HeaderTrees {
+                files: headers.iter().map(|h| h.0).collect(),
+                trees: headers.into_iter().map(|h| h.1).collect(),
+            },
         };
         (out, by_file, fronts, FunctionsRequests(by_function))
     }

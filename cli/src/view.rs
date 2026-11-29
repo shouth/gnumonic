@@ -29,7 +29,7 @@ use crate::scope;
 use crate::strings::{Sid, Strings};
 use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/28";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/29";
 
 /// The parts of the view.
 pub struct View<'a> {
@@ -40,6 +40,11 @@ pub struct View<'a> {
     templates: Vec<TemplateDetails>,
     /// What functions request, in parts by their numbers.
     function_requests: Vec<requests::FunctionRequestChunk>,
+    /// Of all units, the functions with the most time in each pass; read
+    /// when a pass's page shows them.
+    pass_functions: PassFunctions,
+    /// The front end of each header with a page; read when it shows it.
+    header_trees: requests::HeaderTrees,
     /// What a text report lists of the same.
     pub facts: Facts,
 }
@@ -115,6 +120,8 @@ impl View<'_> {
         for (c, chunk) in self.function_requests.iter().enumerate() {
             parts.push((format!("requests-{c}"), Box::new(chunk)));
         }
+        parts.push(("pass-functions".to_owned(), Box::new(&self.pass_functions)));
+        parts.push(("header-trees".to_owned(), Box::new(&self.header_trees)));
         parts
     }
 }
@@ -390,7 +397,8 @@ struct PassViews {
     /// Each unit's passes on the tree: self time and runs of each node.
     unit_passes: UnitPasses,
     /// For each pass node, the functions with the most time in it over all
-    /// units, kept by the pass-functions limit.
+    /// units, kept by the pass-functions limit: a part of its own.
+    #[serde(skip)]
     pass_functions: PassFunctions,
 }
 
@@ -624,7 +632,7 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         }
         c
     };
-    let functions = FunctionPart {
+    let mut functions = FunctionPart {
         file_groups,
         functions: optimized,
         unoptimized,
@@ -636,8 +644,12 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         requested,
     };
     main.string_parts = string_parts(&strings.table).len();
+    let pass_functions = std::mem::take(&mut main.passes.pass_functions);
+    let header_trees = functions.front_ends.take_files();
     View {
         main,
+        pass_functions,
+        header_trees,
         functions,
         strings: strings.table,
         templates: template_details,

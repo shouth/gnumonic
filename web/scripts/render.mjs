@@ -117,7 +117,7 @@ async function checkRoutes(server, wrong) {
     if (parse(hash).page !== page) wrong(`${hash} leads to ${parse(hash).page} instead of ${page}`);
 }
 
-const { view, loadUnit, loadTemplate, loadRequests } = readReport(process.argv[2]);
+const { view, loadUnit, loadTemplate, loadRequests, loadOnDemand } = readReport(process.argv[2]);
 
 const server = await createServer({
   root: dirname(dirname(fileURLToPath(import.meta.url))),
@@ -131,12 +131,12 @@ let pages = 0;
 try {
   const { buildModel } = await server.ssrLoadModule("/src/data/model.ts");
   const { Report } = await server.ssrLoadModule("/src/App.tsx");
-  const m = buildModel(view, loadUnit, loadTemplate, loadRequests);
-  const { detailsOf, templateOf, functionOf } = await server.ssrLoadModule("/src/App.tsx");
+  const m = buildModel(view, loadUnit, loadTemplate, loadRequests, loadOnDemand);
+  const { detailsOf, templateOf, functionOf, partsOf } = await server.ssrLoadModule("/src/App.tsx");
   const { parse } = await server.ssrLoadModule("/src/route.ts");
   const render = async (hash, found = true) => {
     globalThis.location = { hash };
-    await m.readDetails(detailsOf(m, parse(hash)), templateOf(m, parse(hash)), functionOf(parse(hash)));
+    await m.readDetails(detailsOf(m, parse(hash)), templateOf(m, parse(hash)), functionOf(parse(hash)), partsOf(parse(hash)));
     pages++;
     try {
       const out = renderToString(createElement(Report, { m }));
@@ -156,7 +156,7 @@ try {
     await render(`#/passes/${n}/units/0`);
   }
   for (const page of ["units", "functions", "templates", "headers", "passes"]) await render(`#/${page}/999999999`, false);
-  await m.readDetails(m.units);
+  await m.readDetails(m.units, undefined, undefined, ["pass-functions", "header-trees"]);
   await checkTrees(server, m, (what) => {
     failures++;
     console.log("WRONG", what);

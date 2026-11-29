@@ -38,40 +38,37 @@ what each page shows as it is opened; with `--standalone` it is one
 self-contained file (`report.html`), to send or keep as one:
 when each compiler ran, what compile time went to, how the project's headers
 get into its units, and lists of units, functions, templates, headers and passes with
-a page for each. Functions are those whose bodies some unit processes or that some
+a page for each. Every time a list shows is that of the row itself, measured or
+estimated, and rows do not overlap: what a row requests or includes is not added
+to it, which would put a cost on the first to need it and depend on the order of
+the source. Functions are those whose bodies some unit processes or that some
 unit optimizes, told apart by what declares them (scope, name, template arguments
-and parameter types; also of those that no unit emits): single ones, of templates
-their instances with arguments. Their time is that of the front end in
-their bodies and of optimization (measured), and with what they request first
-(the instances their lines or they need, estimated); where they came to be
-processed is told too. The page of a function, a template, a header or a pass has
-its time in each unit. Functions can also be listed by the instructions GCC compiled
-them to and those inlining copied of them into others; a function's page tells what
-its code is made of (what was inlined into it, which its optimization took the time
-of) and where it was inlined. Lists can be filtered by where the preprocessor found
-the files their rows are of: the directories the build searches (`-I`, `-isystem`,
-the compiler's own), down to directories and files in them; the search, order and
-filter are kept in the page's URL. Bars that are hatched are times that overlap, and do not
-add up. Templates are listed with what they
-request: what their instances need others for, as GCC tells it in errors ("required
-from here"), down from each instance and up to the places in the source it starts at.
-Their times are estimates (≈), of samples of the front end taken every millisecond of
-wall time; those with few samples are left out. Which instances there are, and in which
-units, is known exactly. A unit's front end is by the files it is for: the bodies of
-the functions defined in each, what it declares, and what the lines in its functions
-request, with what is written on those lines (as long as the files did not change
-since the build); the headers from outside of the project are together there. How
-those come in, and what bringing in a header costs, is on the Headers tab: its time is
-that of the front end for the header and all it includes (reading them and the same
-work for them). What several templates request is in the time of
-each, and GCC tells only the first to need an instance. It needs a browser with
-`DecompressionStream` (any current one) and loads nothing from the network.
-The session keeps every measurement; the report embeds as much as `--limit`
-allows (`--limit 20` keeps up to 20 items per parent in every list, `--limit
-all` everything, `--limit function-passes=all` one list), counting what it
-leaves out, and says how large the file is.
+and parameter types; also of those that no unit emits). Their time is that of the
+front end in their bodies and of optimization, by pass, summed over units or unit
+by unit. A function's page tells where in each unit what needs it first starts
+(GCC's "required from here", with the line and the function around it), what its
+code is made of (what was inlined into it, which its optimization took the time of)
+and where it was inlined. Functions can also be listed by the instructions GCC
+compiled them to. Templates are listed by the time of their instances: the front
+end's, estimated (≈) from samples taken every millisecond of wall time, and their
+optimization; a template's page lists its instances, where they are requested from
+first, and what their code is made of. A unit's front end is by the files it is for:
+the bodies of the functions defined in each, what it declares, and what the lines in
+its functions request, with what is written on those lines (as long as the files did
+not change since the build). A header's time is its own (reading it, what it
+declares, its functions' bodies and their optimization), not that of the instances
+its lines request; the include map shows what comes in with each header. Lists can
+be filtered by where the preprocessor found the files their rows are of (the
+directories the build searches, down to directories and files in them); the search,
+order and filter are kept in the page's URL. Long C++ names are laid out on hover.
+It needs a browser with `DecompressionStream` (any current one) and loads nothing
+from the network. The session keeps every measurement, and a report directory all
+of it; a standalone report (and the text report) keeps as much as `--limit` allows
+(`--limit 20` keeps up to 20 items per parent in every list, `--limit all`
+everything, `--limit function-passes=all` one list), counting what it leaves out,
+and says how large the file is.
 
-`--out FILE` writes a report of either kind elsewhere. They are of the latest
+`--out PATH` writes a report of any kind elsewhere. They are of the latest
 session in `.gnumonic`, or that of `--session DIR`.
 
 The reports show measured data only; they do not judge or advise.

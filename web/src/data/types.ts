@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The embedded view data (gnumonic.view/28), as built by cli/src/view.rs.
+// The embedded view data (gnumonic.view/29), as built by cli/src/view.rs.
 // Columns are parallel arrays; strings are indices into `strings` (-1: none).
 
 export type Sid = number;
@@ -36,7 +36,7 @@ export interface FunctionPart {
   /** Those declared inline, also by being defined in a class or constexpr. */
   inline_functions: number[];
   /** The front end of all units, and of each header with a page (by file, a Sid), as that of a unit is. */
-  front_ends: { all: UnitFrontEnd; files: Sid[]; trees: UnitFrontEnd[] };
+  front_ends: { all: UnitFrontEnd };
   /** Of each function that requests any: what it requests first, in all; the part estimated from so many samples. */
   requested: { key: number[]; ns: number[]; estimated_ns: number[]; samples: number[] };
 }
@@ -95,6 +95,12 @@ export interface FunctionOrigins {
 export interface FunctionRequested {
   all: FunctionRequests;
   strings: string[];
+}
+
+/** The parts that only some pages show, read when they do: over all units, the functions with the most time in each pass; the front end of each header with a page (by file, a Sid), as that of a unit is. */
+export interface OnDemand {
+  "pass-functions": PassFunctionRows;
+  "header-trees": { files: Sid[]; trees: UnitFrontEnd[] };
 }
 
 /** What only the pages of a unit and of its functions show, read when they do. */
@@ -160,8 +166,6 @@ export interface Main {
     whole_ns: number[];
     count: number[];
   };
-  /** Over all units. */
-  pass_functions: PassFunctionRows;
   /** The front end's time in function bodies. */
   body_tree: BodyTrees;
   /** The limits the report was made with, by list (null: all). */

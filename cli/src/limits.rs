@@ -8,7 +8,8 @@
 //
 // `--limit N` (or `all`) applies to every list; `--limit LIST=N` (or
 // `LIST=all`) to one list, before the overall limit. Without either, each
-// list has its own default.
+// list has its own default; a report directory, which reads what a page
+// shows as it is opened, keeps all instead.
 
 use std::collections::HashMap;
 
@@ -116,6 +117,13 @@ impl Limits {
         Ok(limits)
     }
 
+    /// With `limit` for the lists that have none of their own when no
+    /// overall one is given.
+    pub fn otherwise(mut self, limit: Limit) -> Self {
+        self.overall.get_or_insert(limit);
+        self
+    }
+
     /// The limit of a list: its own, else the overall one, else its default.
     pub fn get(&self, name: &str) -> Limit {
         let list = LISTS
@@ -160,7 +168,9 @@ pub fn help() -> String {
     let mut text = String::from(
         "How many items each list of the report keeps per parent, the largest \
          first (the rest are counted together): N or \"all\" for every list, \
-         LIST=N or LIST=all for one. Repeatable. Lists:",
+         LIST=N or LIST=all for one. Repeatable. A report directory keeps all \
+         unless told; the defaults are those of a standalone report and of \
+         the text report. Lists:",
     );
     for l in LISTS {
         let default = match l.default {
@@ -188,6 +198,10 @@ mod tests {
             Limit::Count(20)
         );
         assert_eq!(parse(&["all"]).unwrap().get("function-passes"), Limit::All);
+        // What a report directory keeps: all, but where told otherwise.
+        let dir = parse(&["templates=5"]).unwrap().otherwise(Limit::All);
+        assert_eq!((dir.get("templates"), dir.get("function-passes")), (Limit::Count(5), Limit::All));
+        assert_eq!(parse(&["7"]).unwrap().otherwise(Limit::All).get("templates"), Limit::Count(7));
         // A list's own limit comes before the overall one, in any order.
         let l = parse(&["function-passes=all", "3"]).unwrap();
         assert_eq!(l.get("function-passes"), Limit::All);

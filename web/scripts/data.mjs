@@ -39,5 +39,5 @@ export function readReport(path) {
   };
   const main = part("main");
   const strings = [...Array(main.string_parts).keys()].flatMap((i) => part(`strings-${i}`));
-  return { view: { ...main, ...part("functions"), strings }, loadUnit: async (u) => part(`unit-${u}`), loadTemplate: async (t) => part(`template-${t}`), loadRequests: async (c) => part(`requests-${c}`) };
+  return { view: { ...main, ...part("functions"), strings }, loadUnit: async (u) => part(`unit-${u}`), loadTemplate: async (t) => part(`template-${t}`), loadRequests: async (c) => part(`requests-${c}`), loadOnDemand: async (name) => part(name) };
 }

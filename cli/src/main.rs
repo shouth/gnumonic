@@ -119,7 +119,7 @@ enum Cmd {
         /// --standalone).
         #[arg(long, value_name = "PATH")]
         out: Option<PathBuf>,
-        /// How much of the session the HTML report embeds (see --help).
+        /// How much of the session the HTML report keeps (see --help).
         #[arg(long, value_name = "[LIST=]N|all", requires = "html", long_help = limits::help())]
         limit: Vec<String>,
     },
@@ -257,6 +257,11 @@ fn report_command(
             false => (html::Form::Directory, "report"),
         };
         let path = out.unwrap_or_else(|| dir.join(default));
+        // A directory is read as its pages are opened: it can keep all.
+        let limits = match form {
+            html::Form::Directory => limits.otherwise(limits::Limit::All),
+            html::Form::Standalone => limits,
+        };
         let (size, page) = html::write(&path, form, &session, &summary, &limits)?;
         eprintln!(
             "gnumonic: wrote the HTML report ({:.1} MB)",

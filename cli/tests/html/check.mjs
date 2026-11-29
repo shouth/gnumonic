@@ -9,8 +9,8 @@ import { buildModel } from "../../../web/src/data/model.ts";
 import { readReport } from "../../../web/scripts/data.mjs";
 
 const [htmlPath, summaryPath] = process.argv.slice(2);
-const { view: D, loadUnit, loadTemplate, loadRequests } = readReport(htmlPath);
-const M = buildModel(D, loadUnit, loadTemplate, loadRequests);
+const { view: D, loadUnit, loadTemplate, loadRequests, loadOnDemand } = readReport(htmlPath);
+const M = buildModel(D, loadUnit, loadTemplate, loadRequests, loadOnDemand);
 
 let failures = 0;
 const check = (what, a, b) => {

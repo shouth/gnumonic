@@ -4,7 +4,7 @@
 // defined as in the text reports (cli/src/summary.rs, functions.rs, headers.rs);
 // nothing here depends on GCC's details.
 
-import type { UnitTimes, BodyRows, FunctionOrigins, FunctionRequestChunk, FunctionRequested, FunctionPasses, PassFunctionRows, Sid, TemplateDetails, UnitDetails, UnitFrontEnd, View } from "./types";
+import type { OnDemand, UnitTimes, BodyRows, FunctionOrigins, FunctionRequestChunk, FunctionRequested, FunctionPasses, PassFunctionRows, Sid, TemplateDetails, UnitDetails, UnitFrontEnd, View } from "./types";
 
 /** Time per unit (unit index → ns). */
 export type PerUnit = Map<number, number>;
@@ -175,8 +175,8 @@ export interface Model {
   includeRows: Ranges;
   timevarRows: Ranges;
   /** Whether the details of these units were read; what says so below needs them. */
-  hasDetails(units: number[], template?: TemplateEntry, fn?: number): boolean;
-  readDetails(units: number[], template?: TemplateEntry, fn?: number): Promise<void>;
+  hasDetails(units: number[], template?: TemplateEntry, fn?: number, parts?: (keyof OnDemand)[]): boolean;
+  readDetails(units: number[], template?: TemplateEntry, fn?: number, parts?: (keyof OnDemand)[]): Promise<void>;
   /** What a function requests first, in all: the time, the part estimated, from so many samples. */
   requested(key: number): { ns: number; estimated: number; samples: number } | undefined;
   /** What a function requests, once read; null when it requests nothing, or little. */
@@ -321,6 +321,20 @@ function indexPassFunctions(t: PassFunctionRows): Map<number, PassFunctions> {
   return index;
 }
 
+/** The parts that only some pages show, as they are read. */
+function onDemandParts(load: <K extends keyof OnDemand>(name: K) => Promise<OnDemand[K]>) {
+  const read = new Map<keyof OnDemand, unknown>();
+  const reading = new Map<keyof OnDemand, Promise<void>>();
+  return {
+    has: (names: (keyof OnDemand)[]) => names.every((n) => read.has(n)),
+    read: (names: (keyof OnDemand)[]) => Promise.all(names.map((n) => at(reading, n, async () => void read.set(n, await load(n))))),
+    of: <K extends keyof OnDemand>(name: K): OnDemand[K] => {
+      if (!read.has(name)) throw new Error(`${name} was not read`);
+      return read.get(name) as OnDemand[K];
+    },
+  };
+}
+
 /** The details of units, as they are read. */
 function unitDetails(load: (unit: number) => Promise<UnitDetails>) {
   const index = (d: UnitDetails) => ({
@@ -415,8 +429,10 @@ export function buildModel(
   loadUnit: (unit: number) => Promise<UnitDetails>,
   loadTemplate: (row: number) => Promise<TemplateDetails>,
   loadRequests: (chunk: number) => Promise<FunctionRequestChunk>,
+  loadOnDemand: <K extends keyof OnDemand>(name: K) => Promise<OnDemand[K]>,
 ): Model {
   const details = unitDetails(loadUnit);
+  const onDemand = onDemandParts(loadOnDemand);
   const ofFunctions = functionRequests(loadRequests);
   const ofTemplates = templateDetails(loadTemplate);
   const S = view.strings;
@@ -540,12 +556,11 @@ export function buildModel(
     })(),
     frontEndOf: (unit) => (unit === null ? view.front_ends.all : details.of(unit).frontEnd),
     frontEndOfFile: (() => {
-      const F = view.front_ends;
-      const index = new Map(F.files.map((f, i) => [f, i]));
-      return (file: Sid) => {
-        const i = index.get(file);
-        return i === undefined ? null : F.trees[i];
-      };
+      const index = lazy(() => {
+        const F = onDemand.of("header-trees");
+        return new Map(F.files.map((f, i) => [f, F.trees[i]]));
+      });
+      return (file: Sid) => index().get(file) ?? null;
     })(),
     frontEndWork: (() => {
       const p = view.phases.findIndex((x) => x.name === "frontend");
@@ -600,11 +615,12 @@ export function buildModel(
       return runs;
     }),
     passFunctionsOf: (() => {
-      const all = lazy(() => indexPassFunctions(view.pass_functions));
+      const all = lazy(() => indexPassFunctions(onDemand.of("pass-functions")));
       return (unit: number | null, node: number) => (unit === null ? all() : details.of(unit).functions()).get(node);
     })(),
-    hasDetails: (units, template, fn) => details.has(units) && ofTemplates.has(template) && ofFunctions.has(fn),
-    readDetails: async (units, template, fn) => void (await Promise.all([details.read(units), ofTemplates.read(template), ofFunctions.read(fn)])),
+    hasDetails: (units, template, fn, parts = []) => details.has(units) && ofTemplates.has(template) && ofFunctions.has(fn) && onDemand.has(parts),
+    readDetails: async (units, template, fn, parts = []) =>
+      void (await Promise.all([details.read(units), ofTemplates.read(template), ofFunctions.read(fn), onDemand.read(parts)])),
     requestsOf: (key) => requestsOf(ofFunctions.of(key)),
     originsOf: (key) => ofFunctions.origins(key),
     fileGroups: view.file_groups.name.map((n, i) => ({ name: str(n), system: view.file_groups.system[i] })),

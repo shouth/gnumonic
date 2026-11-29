@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { buildModel, type Model, type TemplateEntry } from "./data/model";
-import { loadRequests, loadTemplate, loadUnit, loadView } from "./data/load";
+import type { OnDemand } from "./data/types";
+import { loadOnDemand, loadRequests, loadTemplate, loadUnit, loadView } from "./data/load";
 import { WithDetails } from "./components/hooks";
 import { Icon } from "./components/ui";
 import { dur } from "./format";
@@ -17,7 +18,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     loadView()
-      .then((v) => setM(buildModel(v, loadUnit, loadTemplate, loadRequests)))
+      .then((v) => setM(buildModel(v, loadUnit, loadTemplate, loadRequests, loadOnDemand)))
       .catch((e) => setError(String(e)));
   }, []);
   if (error) return <div className="splash err">Cannot read the report data: {error}</div>;
@@ -44,6 +45,7 @@ export function Report({ m }: { m: Model }) {
   }, [scope, command]);
   const status = !b.exit ? "did not finish" : "code" in b.exit ? (b.exit.code === 0 ? "succeeded" : `failed (exit ${b.exit.code})`) : `killed (signal ${b.exit.signal})`;
   const units = useMemo(() => detailsOf(m, page), [m, page]);
+  const parts = useMemo(() => partsOf(page), [page]);
   const ok = !!b.exit && "code" in b.exit && b.exit.code === 0;
 
   return (
@@ -93,7 +95,7 @@ export function Report({ m }: { m: Model }) {
         </div>
       </header>
       <main>
-        <WithDetails m={m} units={units} template={templateOf(m, page)} fn={functionOf(page)}>
+        <WithDetails m={m} units={units} template={templateOf(m, page)} fn={functionOf(page)} parts={parts}>
           {() => <Body m={m} page={page} />}
         </WithDetails>
       </main>
@@ -120,6 +122,13 @@ export function detailsOf(m: Model, page: Page): number[] {
 
 /** The template whose details a page shows. */
 /** The function whose page it is: what it requests is read for it. */
+/** The parts only some pages show that a page does. */
+export function partsOf(page: Page): (keyof OnDemand)[] {
+  if (page.page === "pass" && page.unit === null) return ["pass-functions"];
+  if (page.page === "header") return ["header-trees"];
+  return [];
+}
+
 export function functionOf(page: Page): number | undefined {
   return page.page === "function" ? page.key : undefined;
 }

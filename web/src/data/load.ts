@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { FunctionPart, Main, TemplateDetails, UnitDetails, View, FunctionRequestChunk } from "./types";
+import type { FunctionPart, Main, OnDemand, TemplateDetails, UnitDetails, View, FunctionRequestChunk } from "./types";
 
-const SCHEMA = "gnumonic.view/28";
+const SCHEMA = "gnumonic.view/29";
 
 /** What not every browser has; it takes a small part of the time. */
 const { fromBase64 } = Uint8Array as { fromBase64?: (text: string) => Uint8Array<ArrayBuffer> };
@@ -88,3 +88,5 @@ export const loadTemplate = (row: number) => part<TemplateDetails>(`template-${r
 export const loadUnit = (unit: number) => part<UnitDetails>(`unit-${unit}`);
 
 export const loadRequests = (chunk: number) => part<FunctionRequestChunk>(`requests-${chunk}`);
+
+export const loadOnDemand = <K extends keyof OnDemand>(name: K) => part<OnDemand[K]>(name);
