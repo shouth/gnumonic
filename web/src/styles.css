@@ -1,68 +1,36 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 :root {
-  --bg: #ffffff;
-  --bg-2: #f5f6f8;
-  --fg: #1b1f24;
-  --muted: #6a727d;
-  --line: #e3e6ea;
-  --line-2: #eff1f3;
-  --accent: #2b65c9;
-  --accent-soft: #dfe9f8;
-  /* A compiler run (a unit): its bar in time, and its files in the include map. */
-  --bar: #6fa47e;
-  --bar-off: #dde1e7;
-  --error: #c8372d;
-  --ph-front: #4a80d6;
-  --ph-opt: #e48b33;
-  /* Where one is, on a map: the page's file. */
-  --here: #f5c518;
-  --pin: #d1242f;
-  --ph-other: #b8bec6;
-  --fl-h0: #9cc0ee; --fl-h1: #b3cff3; --fl-h2: #86b1e8;
-  --fl-c0: #f2b277; --fl-c1: #f5c597; --fl-c2: #eea25e;
-  --fl-text: #1b1f24;
-  --fl-rest: #eceef1; --fl-rest-line: #d3d7dc;
-  --fl-p0: #b7a6e3; --fl-p1: #c9bcea; --fl-p2: #a693dc;
-  --fl-omit: #dfe2e6;
-  --fl-gc: #d4d8dd;
-  --im-ground-l: 0.935; --im-external: #b8437a; --im-mark-l: 0.06;
-  --path: #a88100; --path-other: #5a6f9c;
-  --code-keyword: #9b30c6; --code-type: #9a6700; --code-primitive: #0e7c86; --code-function: #2463c7; --code-namespace: #9a6700; --code-property: var(--fg); --code-variable: var(--fg); --code-operator: #0e7c86; --code-string: #2f7d32; --code-escape: #0e7c86; --code-number: #b5530a; --code-comment: #7d858f; --code-preprocessor: #c0267a;
+  /* The report is dark: its colors are made for a dark page. */
+  --bg: #15181c;
+  --bg-2: #1c2025;
+  --fg: #e4e7eb;
+  --muted: #98a1ab;
+  --line: #2d333a;
+  --line-2: #22272d;
+  --accent: #7aabf2;
+  --accent-soft: #1f2d42;
+  --bar: #79ad88;
+  --bar-off: #2a3038;
+  --error: #ef6b62;
+  --ph-front: #5b92e6;
+  --ph-opt: #e6994d;
+  --here: #f2c94c;
+  --pin: #ff6b6b;
+  --ph-other: #6b737c;
+  --fl-h0: #3d6aa8; --fl-h1: #345d95; --fl-h2: #4876b6;
+  --fl-c0: #a8682d; --fl-c1: #96592a; --fl-c2: #b57536;
+  --fl-text: #eef1f4;
+  --fl-rest: #22272d; --fl-rest-line: #2f363e;
+  --fl-p0: #6c5ba6; --fl-p1: #5e4f94; --fl-p2: #7a68b6;
+  --fl-omit: #2c3238;
+  --fl-gc: #353c44;
+  --im-ground-l: 0.285; --im-external: #e07aa6; --im-mark-l: 0.1;
+  --path: #cfa83f; --path-other: #8fa3cf;
+  --code-keyword: #c678dd; --code-type: #e5c07b; --code-primitive: #56b6c2; --code-function: #61afef; --code-namespace: #e5c07b; --code-property: var(--fg); --code-variable: var(--fg); --code-operator: #56b6c2; --code-string: #98c379; --code-escape: #56b6c2; --code-number: #d19a66; --code-comment: #7f8893; --code-preprocessor: #f472b6;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-  color-scheme: light;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #15181c;
-    --bg-2: #1c2025;
-    --fg: #e4e7eb;
-    --muted: #98a1ab;
-    --line: #2d333a;
-    --line-2: #22272d;
-    --accent: #7aabf2;
-    --accent-soft: #1f2d42;
-    --bar: #79ad88;
-    --bar-off: #2a3038;
-    --error: #ef6b62;
-    --ph-front: #5b92e6;
-    --ph-opt: #e6994d;
-    --here: #f2c94c;
-    --pin: #ff6b6b;
-    --ph-other: #6b737c;
-    --fl-h0: #3d6aa8; --fl-h1: #345d95; --fl-h2: #4876b6;
-    --fl-c0: #a8682d; --fl-c1: #96592a; --fl-c2: #b57536;
-    --fl-text: #eef1f4;
-    --fl-rest: #22272d; --fl-rest-line: #2f363e;
-    --fl-p0: #6c5ba6; --fl-p1: #5e4f94; --fl-p2: #7a68b6;
-    --fl-omit: #2c3238;
-    --fl-gc: #353c44;
-    --im-ground-l: 0.285; --im-external: #e07aa6; --im-mark-l: 0.1;
-    --path: #cfa83f; --path-other: #8fa3cf;
-    --code-keyword: #c678dd; --code-type: #e5c07b; --code-primitive: #56b6c2; --code-function: #61afef; --code-namespace: #e5c07b; --code-property: var(--fg); --code-variable: var(--fg); --code-operator: #56b6c2; --code-string: #98c379; --code-escape: #56b6c2; --code-number: #d19a66; --code-comment: #7f8893; --code-preprocessor: #f472b6;
-    color-scheme: dark;
-  }
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }

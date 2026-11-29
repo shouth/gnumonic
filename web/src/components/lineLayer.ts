@@ -257,11 +257,6 @@ export class LineLayer {
     gl.bindVertexArray(null);
   }
 
-  /** Colors are read anew: the scheme changed, say. */
-  recolor() {
-    this.colors.clear();
-  }
-
   /** Gives the context back: a page can have only so many. */
   dispose() {
     for (const [type, f] of this.listen) this.canvas.removeEventListener(type, f);

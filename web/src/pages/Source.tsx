@@ -243,10 +243,11 @@ export function SourcePage({ m, row, unit }: { m: Model; row: number; unit: numb
   const [line, setLine] = useState<number | null>(() => Number(query().get("line")) || null);
   // Counted up when a line is chosen from elsewhere (the list, a link), for the code to go to it.
   const [reveal, setReveal] = useState(0);
-  const [listed, setListedState] = useState(() => query().get("lines") === "1");
+  // Shown unless hidden: "?lines=0" keeps it hidden.
+  const [listed, setListedState] = useState(() => query().get("lines") !== "0");
   const setListed = (on: boolean) => {
     setListedState(on);
-    setQuery({ lines: on ? "1" : null });
+    setQuery({ lines: on ? null : "0" });
   };
   const pick = (l: number) => {
     select(l);

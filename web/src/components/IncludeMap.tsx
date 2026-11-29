@@ -18,7 +18,7 @@ import { arrange, highlightEdge, highlightNode, pairOf, type Highlight, type Inc
 import type { Sid } from "../data/types";
 import { dur, pathParts, plural } from "../format";
 import { href } from "../route";
-import { Tooltip, usePointer, useScheme, useWidth } from "./hooks";
+import { Tooltip, usePointer, useWidth } from "./hooks";
 import { LineLayer, type Curve, type LineLook } from "./lineLayer";
 import { Fact, Name, SelectionBar } from "./ui";
 
@@ -374,8 +374,6 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
   useLayoutEffect(() => {
     layer.current?.set("all", lines.map(({ curve, dash }) => ({ curve, dashed: dash.length > 0 })));
   }, [lines]);
-  const scheme = useScheme();
-  useLayoutEffect(() => layer.current?.recolor(), [scheme]);
   useLayoutEffect(() => {
     const of = (pick: (e: MapEdge) => boolean) => lines.filter(({ edge }) => pick(edge)).map(({ curve, dash }) => ({ curve, dashed: dash.length > 0 }));
     const sel = (e: MapEdge) => !!active && same(active, e);
@@ -392,7 +390,7 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
       ["sel", { color: "var(--path)", alpha: 0.85, width: 1.8 }],
     ];
     paint(current());
-  }, [lines, light, active, part, scheme, room, height]);
+  }, [lines, light, active, part, room, height]);
 
   // The map moves under the view as it is dragged; a drag is no click.
   const [dragging, setDragging] = useState(false);

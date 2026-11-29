@@ -27,12 +27,14 @@ export function App() {
   return <Report m={m} />;
 }
 
+// From the build down to what is finer, which is also from the front end to
+// optimization: headers and templates, then functions, then passes.
 const NAV: { id: Page["page"]; label: string; href: string; owns: Page["page"][] }[] = [
   { id: "overview", label: "Overview", href: href.overview, owns: [] },
   { id: "units", label: "Units", href: href.units, owns: ["unit"] },
-  { id: "functions", label: "Functions", href: href.functions, owns: ["function"] },
-  { id: "templates", label: "Templates", href: href.templates, owns: ["template"] },
   { id: "headers", label: "Headers", href: href.headers, owns: ["header"] },
+  { id: "templates", label: "Templates", href: href.templates, owns: ["template"] },
+  { id: "functions", label: "Functions", href: href.functions, owns: ["function"] },
   { id: "passes", label: "Passes", href: href.passes, owns: [] },
 ];
 
