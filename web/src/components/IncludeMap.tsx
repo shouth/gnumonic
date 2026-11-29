@@ -31,7 +31,7 @@ const STEP = 220;
 const LETTER = 6.2;
 /** The height of the view, at most. */
 const VIEW = 600;
-const HEAD = 22;
+const HEAD = 6;
 /** The least of its color a fill has, in percent. */
 const FAINT = 35;
 /** How far it zooms. */
@@ -109,6 +109,9 @@ function short(m: Model, file: Sid): string {
       left = next;
     }
   }
+  // A file from outside as the project includes it: <vector>.
+  const spelled = m.fileName(file);
+  if (spelled.startsWith("<")) return spelled;
   return names.get(file) ?? base(m.str(file));
 }
 
@@ -160,7 +163,6 @@ function overlapping(a: Rect, b: Rect): [number, number] {
   return lo < hi ? [lo, hi] : [0, 0];
 }
 
-const KINDS = { source: "Units", project: "Project headers", external: "Headers from outside" };
 
 const same = (a: Target | null, b: Target) => {
   if (!a || isEdge(a) !== isEdge(b) || isPair(a) !== isPair(b)) return false;
@@ -206,6 +208,12 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
   // The view: as tall as the map at its size, up to VIEW.
   // Or as large as the window, the map on its own.
   const [full, setFull] = useState(false);
+  const [legend, setLegend] = useLegendOpen();
+  const count = useMemo(() => {
+    const c = { units: 0, project: 0, external: 0 };
+    for (const n of graph.nodes.values()) c[n.kind === "source" ? "units" : n.kind === "project" ? "project" : "external"]++;
+    return c;
+  }, [graph]);
   const [fullHeight, setFullHeight] = useState(VIEW);
   useLayoutEffect(() => {
     const el = outer.current;
@@ -372,9 +380,9 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
       // While something is lit, the rest far back, so that what is lit stands out.
       ["all", { color: "var(--muted)", alpha: light ? (part ? 0.06 : 0.08) : 1, fade: [strong, middle], width: 1.2 }],
       // In a color of their own, not of the phases that fill the boxes.
-      ["on", { color: "var(--path)", alpha: part ? 0.75 : 0.7, width: 1.3 }],
-      ["other", { color: "var(--path-other)", alpha: 0.9, width: 1.2 }],
-      ["sel", { color: "var(--path)", alpha: 1, width: 2.2 }],
+      ["on", { color: "var(--path)", alpha: part ? 0.5 : 0.42, width: 1.1 }],
+      ["other", { color: "var(--path-other)", alpha: 0.6, width: 1.1 }],
+      ["sel", { color: "var(--path)", alpha: 0.85, width: 1.8 }],
     ];
     paint(current());
   }, [lines, light, active, part, scheme, room, height]);
@@ -384,7 +392,7 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
   const from = useRef<{ x: number; y: number; view: View; moved: boolean } | null>(null);
   const drag = {
     down: (ev: PointerEvent) => {
-      if (ev.button !== 0 || (ev.target as Element).closest(".im-zoom")) return;
+      if (ev.button !== 0 || (ev.target as Element).closest(".im-zoom, .im-legend")) return;
       from.current = { x: ev.clientX, y: ev.clientY, view: current(), moved: false };
     },
     move: (ev: PointerEvent) => {
@@ -466,12 +474,22 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
     return placed;
   }, [graph, layout, kFit, focus]);
   const inBoxes = v.k >= ALL_NAMED;
-  const labeled = useMemo(() => new Set(fromZoom.filter((b) => inBoxes || v.k >= b.from).map((b) => b.n)), [fromZoom, v.k, inBoxes]);
+  // The files selected, as a pin on a map: named at any zoom (but the page's, which is where one is).
+  const chosen = useMemo(() => {
+    const files = !selected ? [] : isEdge(selected) ? [selected.from, selected.to] : isPair(selected) ? [selected.a, selected.b] : [selected];
+    return new Set(files.map((n) => n.file).filter((f) => f !== focus));
+  }, [selected, focus]);
+  const labeled = useMemo(
+    () => new Set(fromZoom.filter((b) => inBoxes || v.k >= b.from || chosen.has(b.n.file)).map((b) => b.n)),
+    [fromZoom, v.k, inBoxes, chosen],
+  );
   const places = useMemo(() => {
     const k = v.k;
     const room = WIDE * k - 10;
+    // Those selected last, above the others.
     return fromZoom
       .filter((b) => labeled.has(b.n))
+      .sort((a, b) => Number(chosen.has(a.n.file)) - Number(chosen.has(b.n.file)))
       .map(({ n, tier }) => {
         const { size, letter } = tier;
         const full = short(m, n.file);
@@ -481,7 +499,7 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
           <text
             key={n.file}
             data-file={n.file}
-            className={"im-place " + tier.name + (n.file === focus ? " here" : "") + (light && !light.nodes.has(n.file) ? " dim" : "")}
+            className={"im-place " + tier.name + (n.file === focus ? " here" : chosen.has(n.file) ? " chosen" : "") + (light && !light.nodes.has(n.file) ? " dim" : "")}
             x={tx}
             y={ty}
             style={{ fontSize: size / k, strokeWidth: HALO / k }}
@@ -490,20 +508,21 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
           </text>
         );
       });
-  }, [fromZoom, labeled, v.k, light]);
+  }, [fromZoom, labeled, v.k, light, chosen]);
   const boxes = useMemo(
     () =>
       [...graph.nodes.values()].map((n) => (
         <g
           key={n.file}
           transform={`translate(${x(n.column)} ${layout.y.get(n)})`}
-          className={"im-node " + n.kind + (!light || light.nodes.has(n.file) ? "" : " dim") + (active && same(active, n) ? " sel" : "") + (n.file === focus ? " focus" : "") + (!inBoxes && labeled.has(n) ? " named" : "") + (pairing && !pairs(n) ? " inert" : "")}
+          className={"im-node " + n.kind + (!light || light.nodes.has(n.file) ? "" : " dim") + (active && same(active, n) ? " sel" : "") + (n.file === focus ? " focus" : chosen.has(n.file) ? " chosen" : "") + (!inBoxes && labeled.has(n) ? " named" : "") + (pairing && !pairs(n) ? " inert" : "")}
           onMouseEnter={() => !from.current?.moved && setUnder(n)}
           onMouseLeave={leave}
           onMouseMove={(ev) => !from.current?.moved && pointer.point(ev, pairing ? pairTip(n) : { title: name(n), text: what(n) })}
           onClick={() => click(n)}
         >
           {n.file === focus && <rect className="here" x={-6} y={-6} width={WIDE + 12} height={BOX + 12} rx={8} />}
+          {chosen.has(n.file) && <rect className="pin" x={-6} y={-6} width={WIDE + 12} height={BOX + 12} rx={8} />}
           <rect className="ground" x={-1} y={-1} width={WIDE + 2} height={BOX + 2} rx={4} />
           <rect className="box" width={WIDE} height={BOX} rx={3} />
           <rect className="fill" width={Math.max(WIDE * share(n), 2)} height={BOX} rx={3} style={{ "--strength": `${FAINT + (100 - FAINT) * share(n)}%` } as CSSProperties} />
@@ -511,18 +530,22 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
             <rect className="fill back" x={Math.max(WIDE * share(n), 2) * (1 - n.back / n.value)} width={Math.max(WIDE * share(n), 2) * (n.back / n.value)} height={BOX} rx={3} style={{ "--strength": `${FAINT + (100 - FAINT) * share(n)}%` } as CSSProperties} />
           )}
           {n.kind !== "source" && <rect className="over" width={Math.max(WIDE * share(n), 2)} height={BOX} rx={3} fill={`url(#${hatch})`} />}
+          {n.kind !== "project" && <rect className="mark" x={-6} width={3} height={BOX} rx={1} />}
         </g>
       )),
-    [graph, layout, light, active, selected, focus, hatch, labeled, inBoxes, pairing, first, connected],
+    [graph, layout, light, active, selected, focus, hatch, labeled, inBoxes, pairing, first, connected, chosen],
   );
   return (
     <div className={"include-map" + (part ? " part" : "") + (full ? " full" : "")}>
       {selected && fixed ? (
         <Selected m={m} target={selected} light={fixed} edges={graph.edges} single={single} focus={focus} onClose={() => select(null)} />
       ) : (
-        <div className="im-bar">
-          <Legend single={single} pairs={focus !== undefined} />
-        </div>
+        <SelectionBar name="all files">
+          {!single && <Fact value={count.units} label={count.units === 1 ? "unit" : "units"} />}
+          <Fact value={count.project} label={count.project === 1 ? "project header" : "project headers"} />
+          <Fact value={count.external} label={count.external === 1 ? "header from outside" : "headers from outside"} />
+          <Fact value={graph.edges.length} label={graph.edges.length === 1 ? "include" : "includes"} title="Includes between the files on the map" />
+        </SelectionBar>
       )}
       <div
         ref={outer}
@@ -549,14 +572,6 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
               </pattern>
             </defs>
             <g transform={`scale(${v.k})`}>
-              {layout.columns.map((list, c) => {
-                const kind = list[0]?.kind;
-                return kind && layout.columns[c - 1]?.[0]?.kind !== kind ? (
-                  <text key={c} className="im-head" x={x(c)} y={12}>
-                    {KINDS[kind]}
-                  </text>
-                ) : null;
-              })}
               {boxes}
               {places}
             </g>
@@ -567,7 +582,9 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
           <IconButton icon="out" onClick={() => zoom(1 / 1.5)} label="Zoom out" />
           <IconButton icon="all" onClick={() => setView(fit())} label="All of the map" />
           <IconButton icon={full ? "back" : "full"} onClick={() => setFull(!full)} label={full ? "Back into the page (Esc)" : "As large as the window"} />
+          <IconButton icon="legend" onClick={() => setLegend(!legend)} label={legend ? "Hide the legend" : "Show the legend"} pressed={legend} />
         </div>
+        {legend && <Legend single={single} pairs={focus !== undefined} />}
         {pointer.at && (
           <Tooltip at={pointer.at} width={room} title={pointer.at.of.title}>
             <div>{pointer.at.of.text}</div>
@@ -588,11 +605,34 @@ const ICONS = {
   // Out to the corners, and back in.
   full: "M9.5 2H14v4.5M14 2L9 7M6.5 14H2V9.5M2 14l5-5",
   back: "M9 2.5V7h4.5M9 7l5-5M7 13.5V9H2.5M7 9l-5 5",
+  // Swatches and what they are.
+  legend: "M2 4h2.5M7 4h7M2 8h2.5M7 8h7M2 12h2.5M7 12h7",
 };
 
-function IconButton({ icon, onClick, label }: { icon: keyof typeof ICONS; onClick: () => void; label: string }) {
+/** Whether the legend is open, as the viewer left it (open at first). */
+function useLegendOpen(): [boolean, (open: boolean) => void] {
+  const KEY = "gnumonic.map-legend";
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStorage.getItem(KEY) !== "closed";
+    } catch {
+      return true;
+    }
+  });
+  const set = (open: boolean) => {
+    setOpen(open);
+    try {
+      localStorage.setItem(KEY, open ? "open" : "closed");
+    } catch {
+      // Kept for this page only.
+    }
+  };
+  return [open, set];
+}
+
+function IconButton({ icon, onClick, label, pressed }: { icon: keyof typeof ICONS; onClick: () => void; label: string; pressed?: boolean }) {
   return (
-    <button onClick={onClick} title={label} aria-label={label}>
+    <button onClick={onClick} title={label} aria-label={label} aria-pressed={pressed} className={pressed ? "on" : undefined}>
       <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
         <path d={ICONS[icon]} />
       </svg>
@@ -600,22 +640,21 @@ function IconButton({ icon, onClick, label }: { icon: keyof typeof ICONS; onClic
   );
 }
 
-/** What the map shows, by what it is drawn with: the files' boxes, their fill, the includes' lines. */
+/** What the map shows, by what it is drawn with: the boxes' fill, the includes' lines; what a file is, its column tells. */
 function Legend({ single, pairs }: { single: boolean; pairs: boolean }) {
   const all = single ? "" : ", in all units";
   return (
     <div className="im-legend">
-      <div className="im-legend-row">
+      <span className="im-legend-set">
         <span className="im-legend-group">Files</span>
-        <span title="A unit's source: its compiler run">
-          <i className="im-swatch source" /> unit
+        <span title="A unit's source: its compiler run; in the column on the left">
+          <i className="im-mark source" /> unit
         </span>
-        <span title="A header of the project">
-          <i className="im-swatch project" /> project header
+        <span title="A header from outside of the project, named as the project includes it; in the column on the right">
+          <i className="im-mark external" /> &lt;from outside&gt;
         </span>
-        <span title="A header from outside of the project, as the project includes it">
-          <i className="im-swatch external" /> from outside
-        </span>
+      </span>
+      <span className="im-legend-set">
         <span className="im-legend-group">Time</span>
         <span title={"The front end's: of a header, reading it and all it includes, their functions' bodies and what they declare" + all + ", partly estimated from samples; of a unit, its compiler run but the optimization phases"}>
           <i className="im-swatch front" /> front end
@@ -626,8 +665,8 @@ function Legend({ single, pairs }: { single: boolean; pairs: boolean }) {
         <span title="A header's time is that of the files it includes too, which other headers include as well: the times of boxes overlap, and do not add up">
           <i className="im-swatch overlap" /> overlapping
         </span>
-      </div>
-      <div className="im-legend-row">
+      </span>
+      <span className="im-legend-set">
         <span className="im-legend-group">Includes</span>
         <span title={single ? "The include read the file" : "The include read the file in some unit"}>
           <i className="im-sample" /> read
@@ -645,7 +684,7 @@ function Legend({ single, pairs }: { single: boolean; pairs: boolean }) {
             </span>
           </>
         )}
-      </div>
+      </span>
     </div>
   );
 }

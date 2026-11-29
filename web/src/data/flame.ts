@@ -40,6 +40,8 @@ export interface FlameNode {
   listOf?: string;
   /** Its children are in an order of their own, like the phases; else they are shown by time. */
   inOrder?: boolean;
+  /** The parts its bar is drawn in, from the left (a run's phases), adding up to its value. */
+  parts?: PhasePart[];
   /** The value overlaps that of others outside this tree: the bar is hatched. */
   overlaps?: boolean;
   /** Filled by layout: offset from the root's start, width, depth. */
@@ -47,6 +49,28 @@ export interface FlameNode {
   w: number;
   depth: number;
   parent?: FlameNode;
+}
+
+/** A part of a run's wall time: the front end, optimization and code generation, or the other phases. */
+export interface PhasePart {
+  value: number;
+  tone: "front" | "back" | "other";
+}
+
+/** A unit's wall time by phase, in the order GCC runs them: the front end, optimization, and the rest. */
+export function phaseParts(m: Model, u: number): PhasePart[] {
+  const P = m.view.phases;
+  let front = 0;
+  let back = 0;
+  P.forEach((p, i) => {
+    if (p.optimization) back += m.phase(i, u);
+    else if (p.name === "frontend") front += m.phase(i, u);
+  });
+  return [
+    { value: front, tone: "front" },
+    { value: back, tone: "back" },
+    { value: Math.max(0, m.wall(u) - front - back), tone: "other" },
+  ];
 }
 
 function node(label: string, kind: FlameKind, value: number, ref?: number | string, children: FlameNode[] = []): FlameNode {
@@ -838,9 +862,14 @@ function layout(root: FlameNode): FlameNode {
  */
 export function runsTree(m: Model): FlameNode {
   const U = m.view.units;
-  const run = (u: number) => node(m.unitName(u), "unit", m.wall(u), u);
+  const run = (u: number) => {
+    const n = node(m.unitName(u), "unit", m.wall(u), u);
+    n.parts = phaseParts(m, u);
+    return n;
+  };
   const together = (label: string, kind: FlameKind, children: FlameNode[], title: string) => {
     const n = node(label, kind, children.reduce((a, c) => a + c.value, 0), undefined, children.sort(byValue));
+    n.parts = (["front", "back", "other"] as const).map((tone, i) => ({ tone, value: children.reduce((a, c) => a + (c.parts?.[i].value ?? 0), 0) }));
     n.summed = true;
     n.title = title;
     return n;

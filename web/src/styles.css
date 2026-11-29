@@ -9,13 +9,15 @@
   --line-2: #eff1f3;
   --accent: #2b65c9;
   --accent-soft: #dfe9f8;
-  --bar: #4a80d6;
+  /* A compiler run (a unit): its bar in time, and its files in the include map. */
+  --bar: #6fa47e;
   --bar-off: #dde1e7;
   --error: #c8372d;
   --ph-front: #4a80d6;
   --ph-opt: #e48b33;
   /* Where one is, on a map: the page's file. */
   --here: #f5c518;
+  --pin: #d1242f;
   --ph-other: #b8bec6;
   --fl-h0: #9cc0ee; --fl-h1: #b3cff3; --fl-h2: #86b1e8;
   --fl-c0: #f2b277; --fl-c1: #f5c597; --fl-c2: #eea25e;
@@ -24,7 +26,8 @@
   --fl-p0: #b7a6e3; --fl-p1: #c9bcea; --fl-p2: #a693dc;
   --fl-omit: #dfe2e6;
   --fl-gc: #d4d8dd;
-  --im-source: #8b939c; --im-project: #3d4752; --im-external: #b8437a; --path: #a88100; --path-other: #0d9488;
+  --im-ground-l: 0.935; --im-external: #b8437a; --im-mark-l: 0.06;
+  --path: #a88100; --path-other: #5a6f9c;
   --code-keyword: #9b30c6; --code-type: #9a6700; --code-primitive: #0e7c86; --code-function: #2463c7; --code-namespace: #9a6700; --code-property: var(--fg); --code-variable: var(--fg); --code-operator: #0e7c86; --code-string: #2f7d32; --code-escape: #0e7c86; --code-number: #b5530a; --code-comment: #7d858f; --code-preprocessor: #c0267a;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -40,12 +43,13 @@
     --line-2: #22272d;
     --accent: #7aabf2;
     --accent-soft: #1f2d42;
-    --bar: #5b92e6;
+    --bar: #79ad88;
     --bar-off: #2a3038;
     --error: #ef6b62;
     --ph-front: #5b92e6;
     --ph-opt: #e6994d;
     --here: #f2c94c;
+    --pin: #ff6b6b;
     --ph-other: #6b737c;
     --fl-h0: #3d6aa8; --fl-h1: #345d95; --fl-h2: #4876b6;
     --fl-c0: #a8682d; --fl-c1: #96592a; --fl-c2: #b57536;
@@ -54,7 +58,8 @@
     --fl-p0: #6c5ba6; --fl-p1: #5e4f94; --fl-p2: #7a68b6;
     --fl-omit: #2c3238;
     --fl-gc: #353c44;
-    --im-source: #7b848e; --im-project: #c4cad1; --im-external: #e07aa6; --path: #cfa83f; --path-other: #2dd4bf;
+    --im-ground-l: 0.285; --im-external: #e07aa6; --im-mark-l: 0.1;
+    --path: #cfa83f; --path-other: #8fa3cf;
     --code-keyword: #c678dd; --code-type: #e5c07b; --code-primitive: #56b6c2; --code-function: #61afef; --code-namespace: #e5c07b; --code-property: var(--fg); --code-variable: var(--fg); --code-operator: #56b6c2; --code-string: #98c379; --code-escape: #56b6c2; --code-number: #d19a66; --code-comment: #7f8893; --code-preprocessor: #f472b6;
     color-scheme: dark;
   }
@@ -121,7 +126,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .timeline .grid { stroke: var(--line-2); }
 .timeline .axis { font-size: 10px; fill: var(--muted); }
 .bar { fill: var(--bar); cursor: pointer; }
-.bar:hover { fill: var(--accent); stroke: var(--fg); stroke-width: 1; }
+.bar:hover { stroke: var(--fg); stroke-width: 1; }
 .bar.off { fill: var(--bar-off); }
 .bar.other, .bar.other:hover { fill: var(--bar-off); opacity: 0.55; cursor: default; }
 .bar.error { fill: var(--error); }
@@ -153,6 +158,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 /* What a bar measures, as in the trees. */
 .tone-unit, .tone-front { --fill: var(--ph-front); }
 .tone-back { --fill: var(--ph-opt); }
+.tone-other { --fill: var(--ph-other); }
 .tone-pass { --fill: var(--fl-p2); }
 .tone-timer { --fill: color-mix(in srgb, var(--muted) 80%, var(--ph-other)); }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -236,7 +242,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .head-value { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .page > .section:first-child { margin-top: 8px; }
 .fl-unit { --fill: var(--bar); }
-.bar.sel { fill: var(--accent); stroke: var(--accent); stroke-width: 3px; }
+.bar.sel { stroke: var(--fg); stroke-width: 2px; }
 .bar.hov { stroke: var(--fg); stroke-width: 2px; }
 .fl-p0 { --fill: var(--fl-p0); }
 .fl-p1 { --fill: var(--fl-p1); }
@@ -247,6 +253,8 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 /* A list of items under kinds of work: a heading over them, its bar an outline. */
 .bt-row.list .bt-label { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
 .bt-row.list .bt-label::after { content: " · by time"; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.bt-bar.parted { display: flex; overflow: hidden; background: none; }
+.bt-bar.parted > span { height: 100%; background: var(--fill); }
 .bt-row.list .bt-bar { background: transparent; box-shadow: inset 0 0 0 1.5px var(--fill); }
 .fl-gc { --fill: var(--fl-gc); }
 .fl-gc text { fill: var(--muted); }
@@ -265,24 +273,27 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .im-zoom button { display: grid; place-items: center; width: 26px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 3px; background: var(--bg); color: var(--fg); cursor: pointer; }
 .im-zoom svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .im-zoom button:hover { border-color: var(--fg); }
+.im-zoom button.on { background: var(--bg-2); border-color: var(--muted); }
 .im-hint { margin: 6px 0 0; font-size: 12px; }
 .im-place { fill: var(--fg); pointer-events: none; paint-order: stroke; stroke: var(--bg); stroke-linejoin: round; }
 .im-place.major { font-weight: 700; }
 .im-place.middle { font-weight: 600; }
 .im-place.dim { fill: var(--muted); opacity: 0.5; }
-.im-head { font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; fill: var(--muted); }
 .im-node { cursor: pointer; transition: opacity 0.12s; }
 .im-node .ground { fill: var(--bg); }
-.im-node, .im-swatch { --kind: var(--im-project); }
-.im-node.source, .im-swatch.source { --kind: var(--im-source); }
-.im-node.external, .im-swatch.external { --kind: var(--im-external); }
 /*
  * Its fill by phase as everywhere: the front end, then optimization. The kind of file by its ground, not an outline,
  * which zoomed out would be all one sees. Hatched (headers'): the time overlaps other boxes', as in the lists.
  */
-.im-node .box { fill: color-mix(in oklab, var(--kind) var(--tint, 0%), var(--bg-2)); stroke: none; }
-.im-node.source { --tint: 22%; }
-.im-node.external { --tint: 16%; }
+/* The ground of a file's box, whatever it is (its column tells): of the page's hue, so that it looks gray beside it. */
+.im-node { --ground: oklch(from var(--bg-2) var(--im-ground-l) c h); }
+.im-node .box { fill: var(--ground); stroke: none; }
+/* Beside a box, at its left, what it is: a unit, or a file from outside; project headers have none. */
+/* Brighter than the colors they are of, to be seen beside the boxes. */
+.im-node .mark, .im-mark { --lit: oklch(from var(--mark) calc(l + var(--im-mark-l)) calc(c * 1.2) h); fill: var(--lit); background: var(--lit); }
+.im-node.source, .im-mark.source { --mark: var(--bar); }
+.im-node.external, .im-mark.external { --mark: var(--im-external); }
+.im-mark { display: inline-block; width: 3px; height: 11px; border-radius: 1px; margin: 0 4px 0 3px; }
 .im-node .fill { fill: color-mix(in oklab, var(--ph-front) var(--strength), var(--bg)); pointer-events: none; }
 .im-node .fill.back { fill: color-mix(in oklab, var(--ph-opt) var(--strength), var(--bg)); }
 .im-node .over { pointer-events: none; }
@@ -290,6 +301,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 /* The lines of a selection are seen through what is not in it. */
 .im-node.dim .ground, .im-node.dim .fill, .im-node.dim .over { fill: none; }
 .im-node.dim .box { fill: none; stroke: var(--line); pointer-events: all; }
+.im-node.dim .mark { fill: color-mix(in oklab, var(--mark) 30%, var(--bg)); }
 .im-node.named .box { stroke: color-mix(in oklab, var(--fg) 70%, var(--bg)); stroke-width: 1.4; vector-effect: non-scaling-stroke; }
 .im-node:hover .box { stroke: var(--fg); }
 /* While a second file is chosen (shift), those not connected to the first. */
@@ -297,7 +309,11 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .im-node.inert:hover .box { stroke: none; }
 .im-node.focus .box { stroke: var(--here); stroke-width: 2.5; vector-effect: non-scaling-stroke; }
 .im-node .here { fill: color-mix(in oklab, var(--here) 30%, transparent); stroke: var(--here); stroke-width: 1.5; vector-effect: non-scaling-stroke; pointer-events: none; }
+.im-node.chosen.chosen .box { stroke: var(--pin); stroke-width: 2.5; vector-effect: non-scaling-stroke; }
+.im-node .pin { fill: color-mix(in oklab, var(--pin) 30%, transparent); stroke: var(--pin); stroke-width: 1.5; vector-effect: non-scaling-stroke; pointer-events: none; }
 .im-place.here { fill: var(--here); stroke: #000; }
+/* A file selected: as a pin on a map. */
+.im-place.chosen { fill: var(--pin); font-weight: 700; }
 .im-node.sel .box { stroke: var(--fg); stroke-width: 2.5; }
 .im-bar { position: sticky; top: 48px; z-index: 2; box-sizing: border-box; min-height: 66px; margin: 4px 0 14px; padding: 9px 14px; display: flex; flex-direction: column; justify-content: center; gap: 5px; background: var(--bg-2); border-radius: 4px; font-size: 13px; }
 .include-map.full { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; box-sizing: border-box; padding: 10px 16px 6px; background: var(--bg); }
@@ -319,16 +335,15 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .im-fact.other b { color: var(--path-other); }
 /* Apart from the whole the others are of. */
 .im-fact.aside b { color: var(--muted); }
-.im-legend { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 12px; }
-.im-legend-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
-.im-legend-row > span { display: inline-flex; align-items: center; gap: 6px; }
-.im-legend-group { font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; min-width: 52px; }
-.im-legend-group:not(:first-child) { margin-left: 10px; }
+.im-legend { position: absolute; right: 8px; top: 38px; z-index: 1; display: grid; grid-auto-flow: column; gap: 14px; padding: 6px 9px; border-radius: 3px; background: color-mix(in srgb, var(--bg-2) 72%, transparent); color: var(--muted); font-size: 10.5px; cursor: default; }
+/* A group: its name, then its items one under another. */
+.im-legend-set { display: flex; flex-direction: column; gap: 2px; white-space: nowrap; }
+.im-legend-set > span { display: inline-flex; align-items: center; gap: 5px; }
+.im-legend .im-swatch { width: 13px; height: 8px; }
+.im-legend .im-sample { width: 14px; }
+.im-legend-group { font-size: 9px; letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 1px; }
 .im-swatch { width: 18px; height: 10px; border-radius: 2px; background: var(--bg-2); }
 /* The kinds by their grounds; overlapping, hatched. */
-.im-swatch.source { background: color-mix(in oklab, var(--im-source) 22%, var(--bg-2)); }
-.im-swatch.project { background: var(--bg-2); box-shadow: inset 0 0 0 1px var(--line); }
-.im-swatch.external { background: color-mix(in oklab, var(--im-external) 16%, var(--bg-2)); }
 .im-swatch.overlap { background: repeating-linear-gradient(45deg, color-mix(in oklab, var(--bg) 35%, transparent) 0 1.5px, transparent 1.5px 4px), var(--ph-front); }
 .im-swatch.front { background: var(--ph-front); border: 0; }
 .im-swatch.back { background: var(--ph-opt); border: 0; }

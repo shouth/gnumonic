@@ -8,6 +8,7 @@ import { timeOfFn, type FnEntry, type HeaderEntry, type Model, type TemplateEntr
 import { abbreviate, bytes, dur, functionParts, headerTime, partlyEstimated, pathParts, pct, plural } from "../format";
 import { href } from "../route";
 import { Table } from "../components/Table";
+import { phaseParts } from "../data/flame";
 import { CppName, Name, PageHead } from "../components/ui";
 
 export function UnitName({ m, u }: { m: Model; u: number }) {
@@ -24,6 +25,7 @@ export function UnitName({ m, u }: { m: Model; u: number }) {
 
 export function UnitsPage({ m }: { m: Model }) {
   const U = m.view.units;
+  const phases = useMemo(() => new Map(m.units.map((u) => [u, phaseParts(m, u)])), [m]);
   return (
     <div className="page">
       <PageHead title="Units" />
@@ -37,7 +39,13 @@ export function UnitsPage({ m }: { m: Model }) {
         search={(u) => m.unitName(u)}
         columns={[
           { id: "name", label: "Unit", value: (u) => m.unitName(u), render: (u) => <UnitName m={m} u={u} /> },
-          { id: "wall", label: "Wall", num: true, bar: true, title: "From the start to the end of the compiler run", value: (u) => m.wall(u), render: (u) => dur(m.wall(u)) },
+          {
+            id: "wall", label: "Wall", num: true, bar: true,
+            title: "From the start to the end of the compiler run: the front end (blue), optimization and code generation (orange), and the other phases (gray)",
+            value: (u) => m.wall(u),
+            parts: (u) => phases.get(u)!,
+            render: (u) => dur(m.wall(u)),
+          },
           { id: "share", label: "Of the build", num: true, title: "The build's wall time divided among the compilers running at each instant", value: (u) => U.share_ns[u], render: (u) => pct(U.share_ns[u], m.view.build.wall_ns) },
           { id: "rss", label: "Peak memory", num: true, title: "Peak RSS", value: (u) => U.peak_rss_bytes[u], render: (u) => bytes(U.peak_rss_bytes[u]) },
         ]}

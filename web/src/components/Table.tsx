@@ -9,7 +9,7 @@ import { query, setQuery } from "../route";
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 /** What is measured: units and the front end, optimization, passes, or GCC's own timers. */
-export type Tone = "unit" | "front" | "back" | "pass" | "timer";
+export type Tone = "unit" | "front" | "back" | "other" | "pass" | "timer";
 
 export interface Column<T> {
   id: string;

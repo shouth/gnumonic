@@ -241,7 +241,9 @@ export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
                 {n.gloss && <span className={"bt-gloss" + (n.glossIsCode ? " mono code" : "")}>{n.gloss}</span>}
               </span>
               <span className="bt-bars">
-                <span className={"bt-bar" + (n.overlaps ? " hatched" : "")} style={{ width: `calc((100% - ${reserve}px) * ${share(n.value)})` }} />
+                <span className={"bt-bar" + (n.overlaps ? " hatched" : "") + (n.parts ? " parted" : "")} style={{ width: `calc((100% - ${reserve}px) * ${share(n.value)})` }}>
+                  {n.parts?.map((q) => <span key={q.tone} className={"tone-" + q.tone} style={{ width: `${(100 * q.value) / Math.max(n.value, 1)}%` }} />)}
+                </span>
                 <span className="bt-value">
                   {timeOfNode(n)}
                   {n.summed ? (
