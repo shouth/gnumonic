@@ -63,7 +63,8 @@ pub fn write(
             compressed
         })
     };
-    let parts: Vec<Result<(String, Vec<u8>)>> = parts.into_iter().chain(made.into_iter().map(Ok)).collect();
+    let parts: Vec<Result<(String, Vec<u8>)>> =
+        parts.into_iter().chain(made.into_iter().map(Ok)).collect();
     crate::progress::stage("writing", 0);
     let (before, after) = PAGE
         .split_once(PLACEHOLDER)
@@ -71,7 +72,8 @@ pub fn write(
     match form {
         Form::Standalone => {
             let tmp = path.with_extension("html.tmp");
-            let file = fs::File::create(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
+            let file = fs::File::create(&tmp)
+                .with_context(|| format!("cannot create {}", tmp.display()))?;
             let mut out = BufWriter::new(file);
             out.write_all(before.as_bytes())?;
             for part in parts {
@@ -89,12 +91,16 @@ pub fn write(
         }
         Form::Directory => {
             let id = report_id();
-            let name = path.file_name().context("the report needs a directory name")?.to_string_lossy();
+            let name = path
+                .file_name()
+                .context("the report needs a directory name")?
+                .to_string_lossy();
             let tmp = path.with_file_name(format!(".{name}.tmp-{}", std::process::id()));
             if tmp.exists() {
                 fs::remove_dir_all(&tmp)?;
             }
-            fs::create_dir_all(tmp.join(DATA)).with_context(|| format!("cannot create {}", tmp.display()))?;
+            fs::create_dir_all(tmp.join(DATA))
+                .with_context(|| format!("cannot create {}", tmp.display()))?;
             let data_dir = tmp.join(DATA);
             let sizes = in_parallel(&parts, |part| -> Result<u64> {
                 let (name, data) = part.as_ref().map_err(|e| anyhow::anyhow!("{e:#}"))?;
@@ -123,7 +129,10 @@ fn replace(path: &Path, tmp: &Path) -> Result<()> {
         let page = fs::read_to_string(path.join(INDEX)).unwrap_or_default();
         if !path.is_dir() || !page.contains(MARK) {
             fs::remove_dir_all(tmp)?;
-            bail!("{} is there and is not a gnumonic report; not replacing it", path.display());
+            bail!(
+                "{} is there and is not a gnumonic report; not replacing it",
+                path.display()
+            );
         }
         let old = tmp.with_extension("old");
         fs::rename(path, &old)?;
@@ -137,7 +146,9 @@ fn replace(path: &Path, tmp: &Path) -> Result<()> {
 
 /// What tells this report's parts from those of another written at the same path.
 fn report_id() -> String {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
     format!("{:x}-{:x}", now.as_nanos(), std::process::id())
 }
 
@@ -148,7 +159,10 @@ fn encode(data: &[u8]) -> String {
 fn compress((name, part): &Part) -> Result<(String, Vec<u8>)> {
     // JSON is written a few bytes at a time; the encoder is fast on large
     // pieces only.
-    let mut out = BufWriter::with_capacity(1 << 16, flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default()));
+    let mut out = BufWriter::with_capacity(
+        1 << 16,
+        flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default()),
+    );
     part.write(&mut out)?;
     let encoder = out.into_inner().map_err(|e| e.into_error())?;
     Ok((name.clone(), encoder.finish()?))
@@ -177,7 +191,11 @@ mod tests {
         replace(&report, &written(".a", &format!("{MARK} content=\"a\">"))).unwrap();
         // Another report takes its place.
         replace(&report, &written(".b", &format!("{MARK} content=\"b\">"))).unwrap();
-        assert!(fs::read_to_string(report.join(INDEX)).unwrap().contains("\"b\""));
+        assert!(
+            fs::read_to_string(report.join(INDEX))
+                .unwrap()
+                .contains("\"b\"")
+        );
         assert!(!dir.join(".a").exists() && !dir.join(".b").exists());
         // What is not a report stays.
         let other = dir.join("other");

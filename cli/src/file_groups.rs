@@ -49,21 +49,30 @@ pub fn analyze(records: &[Invocation], project: &Project) -> FileGroups {
             .collect();
         // The unit's source, which nothing includes, and what it includes.
         let source = r.unit.main_input.iter();
-        for file in source.map(String::as_str).chain(inc.files.iter().map(|f| f.path.as_str())) {
+        for file in source
+            .map(String::as_str)
+            .chain(inc.files.iter().map(|f| f.path.as_str()))
+        {
             let path = normalize(&cwd.join(file));
             // The deepest searched directory that has it.
             let found = dirs
                 .iter()
                 .filter(|(dir, _)| path.starts_with(dir))
                 .max_by_key(|(dir, _)| dir.components().count());
-            let under = found.map_or_else(String::new, |(dir, _)| project.display("/", &dir.display().to_string()));
+            let under = found.map_or_else(String::new, |(dir, _)| {
+                project.display("/", &dir.display().to_string())
+            });
             let group = match found {
                 Some((_, true)) => Group::System,
                 Some((_, false)) => Group::Dir(under.clone()),
                 None => Group::Beside,
             };
             let shown = project.display(&r.process.cwd, file);
-            *counts.entry(shown).or_default().entry((group, under)).or_default() += 1;
+            *counts
+                .entry(shown)
+                .or_default()
+                .entry((group, under))
+                .or_default() += 1;
         }
     }
     let mut groups: Vec<Group> = counts
@@ -77,11 +86,19 @@ pub fn analyze(records: &[Invocation], project: &Project) -> FileGroups {
         Group::Beside => (1, String::new()),
         Group::System => (2, String::new()),
     });
-    let index: HashMap<&Group, u32> = groups.iter().enumerate().map(|(i, g)| (g, i as u32)).collect();
+    let index: HashMap<&Group, u32> = groups
+        .iter()
+        .enumerate()
+        .map(|(i, g)| (g, i as u32))
+        .collect();
     let of_file = counts
         .iter()
         .map(|(file, c)| {
-            let most = c.iter().max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0))).unwrap().0;
+            let most = c
+                .iter()
+                .max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))
+                .unwrap()
+                .0;
             (file.clone(), (index[&most.0], most.1.clone()))
         })
         .collect();

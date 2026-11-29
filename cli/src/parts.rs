@@ -18,10 +18,13 @@ const WAITING: usize = 64;
 
 type Made = Arc<Mutex<Result<Vec<(String, Vec<u8>)>>>>;
 
+/// Where parts go to be compressed, as long as they may.
+type ToCompress = Mutex<Option<SyncSender<(String, Vec<u8>)>>>;
+
 /// Parts made so far: their names and gzip-compressed JSON, or what went
 /// wrong making one.
 pub struct Parts {
-    to_compress: Mutex<Option<SyncSender<(String, Vec<u8>)>>>,
+    to_compress: ToCompress,
     workers: Mutex<Vec<JoinHandle<()>>>,
     made: Made,
 }
@@ -43,7 +46,9 @@ impl Default for Parts {
                         let mut made = made.lock().unwrap();
                         match (made.as_mut(), data) {
                             (Ok(list), Ok(data)) => list.push((name, data)),
-                            (Ok(_), Err(e)) => *made = Err(e.context(format!("cannot write the part {name}"))),
+                            (Ok(_), Err(e)) => {
+                                *made = Err(e.context(format!("cannot write the part {name}")))
+                            }
                             (Err(_), _) => {}
                         }
                         crate::progress::tick();
@@ -100,7 +105,10 @@ impl Drop for Parts {
 /// Gzip of JSON.
 fn gzip(json: &[u8]) -> Result<Vec<u8>> {
     use std::io::Write;
-    let mut encoder = flate2::write::GzEncoder::new(Vec::with_capacity(json.len() / 4), flate2::Compression::default());
+    let mut encoder = flate2::write::GzEncoder::new(
+        Vec::with_capacity(json.len() / 4),
+        flate2::Compression::default(),
+    );
     encoder.write_all(json)?;
     Ok(encoder.finish()?)
 }

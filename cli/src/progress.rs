@@ -72,7 +72,9 @@ pub fn tick() {
         return;
     }
     let done = DONE.fetch_add(1, Ordering::Relaxed) + 1;
-    let Ok(mut state) = STATE.try_lock() else { return };
+    let Ok(mut state) = STATE.try_lock() else {
+        return;
+    };
     let Some(s) = state.as_mut() else { return };
     if s.terminal && (s.shown.elapsed().as_millis() >= 100 || done == s.total) {
         s.shown = Instant::now();
@@ -98,6 +100,11 @@ fn line(s: &State, done: usize) {
         0 => String::new(),
         total => format!(" {done}/{total}"),
     };
-    eprint!("\r\x1b[2Kgnumonic: {}: {}{count} ({:.0} s)", s.what, s.stage, s.started.elapsed().as_secs_f64());
+    eprint!(
+        "\r\x1b[2Kgnumonic: {}: {}{count} ({:.0} s)",
+        s.what,
+        s.stage,
+        s.started.elapsed().as_secs_f64()
+    );
     let _ = std::io::stderr().flush();
 }

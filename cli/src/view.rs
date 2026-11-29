@@ -16,8 +16,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;
 
-use crate::copies::{Copies, State};
 use crate::body_tree::{self, Bodies, BodyLimits, BodyTrees};
+use crate::copies::{Copies, State};
 use crate::functions::Functions;
 use crate::headers::HeaderTotal;
 use crate::include_graph::{ProjectGraph, ProjectGraphColumns};
@@ -531,7 +531,11 @@ fn project_files(
     let functions = &summary.functions;
     let mut files = BTreeSet::new();
     for r in records {
-        let included = r.includes.iter().flat_map(|inc| &inc.files).map(|f| f.path.as_str());
+        let included = r
+            .includes
+            .iter()
+            .flat_map(|inc| &inc.files)
+            .map(|f| f.path.as_str());
         for path in included.chain(r.unit.main_input.as_deref()) {
             if !path.is_empty() && !crate::paths::is_pseudo_file(path) {
                 files.insert(project.display(&r.process.cwd, path));
@@ -556,13 +560,17 @@ fn project_files(
     }
     // What the records tell of their lines.
     let mut bodies: HashMap<&str, BTreeSet<(i64, i64)>> = HashMap::new();
-    let mut includes: HashMap<String, BTreeMap<(i64, Sid), (Vec<u32>, Vec<u32>)>> = HashMap::new();
+    // By (line, file it names): the units that read it there, and those where it read nothing.
+    type Reads = BTreeMap<(i64, Sid), (Vec<u32>, Vec<u32>)>;
+    let mut includes: HashMap<String, Reads> = HashMap::new();
     let mut requested: HashMap<&str, RequestedLines> = HashMap::new();
     for (unit, r) in records.iter().enumerate() {
         let of = &by_file[unit];
         let functions_of = r.functions.iter().zip(&functions.rows[unit]).enumerate();
         for (i, (f, row)) in functions_of {
-            let (Some(Some(file)), Some(Some(line)), Some(key)) = (of.placed.get(i), of.placed_line.get(i), row.key) else {
+            let (Some(Some(file)), Some(Some(line)), Some(key)) =
+                (of.placed.get(i), of.placed_line.get(i), row.key)
+            else {
                 continue;
             };
             if !read.contains_key(file.as_str()) {
@@ -581,7 +589,10 @@ fn project_files(
             };
             let file = functions.files[file as usize].as_str();
             if body.end_line >= f.line && read.contains_key(file) {
-                bodies.entry(file).or_default().insert((f.line, body.end_line));
+                bodies
+                    .entry(file)
+                    .or_default()
+                    .insert((f.line, body.end_line));
             }
         }
         for edge in crate::include_graph::edges(r) {
@@ -589,9 +600,19 @@ fn project_files(
             if !read.contains_key(&from) {
                 continue;
             }
-            let to = edge.to.map_or(-1, |to| strings.id(&project.display("", &to.to_string_lossy())));
-            let units = includes.entry(from).or_default().entry((edge.line, to)).or_default();
-            let units = if edge.read { &mut units.0 } else { &mut units.1 };
+            let to = edge.to.map_or(-1, |to| {
+                strings.id(&project.display("", &to.to_string_lossy()))
+            });
+            let units = includes
+                .entry(from)
+                .or_default()
+                .entry((edge.line, to))
+                .or_default();
+            let units = if edge.read {
+                &mut units.0
+            } else {
+                &mut units.1
+            };
             if units.last() != Some(&(unit as u32)) {
                 units.push(unit as u32);
             }
@@ -600,7 +621,11 @@ fn project_files(
     let mut parts = Vec::with_capacity(read.len());
     for (file, (path, row)) in read {
         let mut part = SourcePart {
-            bodies: bodies.remove(file.as_str()).unwrap_or_default().into_iter().collect(),
+            bodies: bodies
+                .remove(file.as_str())
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
             requested: requested.remove(file.as_str()).unwrap_or_default(),
             ..SourcePart::default()
         };
@@ -652,12 +677,7 @@ pub fn facts(session: &Session, summary: &Summary, limits: &Limits) -> Facts {
     let optimized = optimized_functions(records, functions, &by_file, &mut strings);
     let unoptimized = unoptimized_functions(records, functions, &optimized, &mut strings);
     Facts {
-        functions: function_facts(
-            &optimized,
-            &unoptimized,
-            functions,
-            &strings.table,
-        ),
+        functions: function_facts(&optimized, &unoptimized, functions, &strings.table),
         templates: template_facts(requests.template_facts(limits), functions),
         headers: header_facts(&summary.headers, &header_fronts),
     }
@@ -665,7 +685,12 @@ pub fn facts(session: &Session, summary: &Summary, limits: &Limits) -> Facts {
 
 /// The view of a report; `with_sources` whether it has what is in the files
 /// of the project.
-pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits, with_sources: bool) -> View<'a> {
+pub fn build<'a>(
+    session: &Session,
+    summary: &'a Summary,
+    limits: &Limits,
+    with_sources: bool,
+) -> View<'a> {
     let records = session.records.as_slice();
     let mut strings = Strings::default();
     let functions = &summary.functions;
@@ -674,7 +699,14 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits, with_
     // The largest parts are put as soon as they are made.
     let made = crate::parts::Parts::default();
     let (body_tree, unit_bodies) = body_trees(records, functions, limits, &mut strings);
-    let passes = passes(records, functions, limits, &mut strings, &unit_bodies, &made);
+    let passes = passes(
+        records,
+        functions,
+        limits,
+        &mut strings,
+        &unit_bodies,
+        &made,
+    );
     drop(unit_bodies);
     crate::progress::stage("templates", 0);
     let requests = requests::analyze(records, functions, &summary.project);
@@ -760,8 +792,14 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits, with_
         sources: SourceColumns::default(),
         limits: limits.resolved(),
     };
-    let (source_columns, source_texts) =
-        project_files(records, summary, &by_file, &session.copies, with_sources, &mut strings);
+    let (source_columns, source_texts) = project_files(
+        records,
+        summary,
+        &by_file,
+        &session.copies,
+        with_sources,
+        &mut strings,
+    );
     main.sources = source_columns;
     let optimized = optimized_functions(records, functions, &by_file, &mut strings);
     let unoptimized = unoptimized_functions(records, functions, &optimized, &mut strings);
@@ -771,18 +809,12 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits, with_
         .chain(&unoptimized.key)
         .copied()
         .collect();
-    let (function_requests, requested) =
-        {
-            crate::progress::stage("functions", 0);
-            requests.function_requests(function_requests, &keys, limits, &mut sources, &mut strings)
-        };
+    let (function_requests, requested) = {
+        crate::progress::stage("functions", 0);
+        requests.function_requests(function_requests, &keys, limits, &mut sources, &mut strings)
+    };
     let facts = Facts {
-        functions: function_facts(
-            &optimized,
-            &unoptimized,
-            functions,
-            &strings.table,
-        ),
+        functions: function_facts(&optimized, &unoptimized, functions, &strings.table),
         templates: template_facts(requests.template_facts(limits), functions),
         headers: header_facts(&summary.headers, &header_fronts),
     };

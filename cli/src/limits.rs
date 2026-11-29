@@ -200,8 +200,17 @@ mod tests {
         assert_eq!(parse(&["all"]).unwrap().get("function-passes"), Limit::All);
         // What a report directory keeps: all, but where told otherwise.
         let dir = parse(&["templates=5"]).unwrap().otherwise(Limit::All);
-        assert_eq!((dir.get("templates"), dir.get("function-passes")), (Limit::Count(5), Limit::All));
-        assert_eq!(parse(&["7"]).unwrap().otherwise(Limit::All).get("templates"), Limit::Count(7));
+        assert_eq!(
+            (dir.get("templates"), dir.get("function-passes")),
+            (Limit::Count(5), Limit::All)
+        );
+        assert_eq!(
+            parse(&["7"])
+                .unwrap()
+                .otherwise(Limit::All)
+                .get("templates"),
+            Limit::Count(7)
+        );
         // A list's own limit comes before the overall one, in any order.
         let l = parse(&["function-passes=all", "3"]).unwrap();
         assert_eq!(l.get("function-passes"), Limit::All);

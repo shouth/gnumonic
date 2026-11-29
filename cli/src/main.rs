@@ -208,7 +208,16 @@ fn main() -> ExitCode {
             out,
             no_sources,
             limit,
-        }) => report_command(&of, top, brief, configure_checks, html.then_some(standalone), no_sources, out, &limit),
+        }) => report_command(
+            &of,
+            top,
+            brief,
+            configure_checks,
+            html.then_some(standalone),
+            no_sources,
+            out,
+            &limit,
+        ),
         None if cli.build.is_empty() => {
             use clap::CommandFactory;
             Cli::command().print_help().ok();
@@ -244,6 +253,7 @@ fn sources_command(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn report_command(
     of: &OfArgs,
     top: usize,

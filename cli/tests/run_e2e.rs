@@ -173,7 +173,10 @@ fn check_html(dir: &Path, summary: &[u8]) {
     assert!(page.join("index.html").is_file() && page.join("data/main.js").is_file());
     // The sources, as the session kept them: each a part of its own.
     for n in 0..3 {
-        assert!(page.join(format!("data/source-{n}.js")).is_file(), "source-{n}");
+        assert!(
+            page.join(format!("data/source-{n}.js")).is_file(),
+            "source-{n}"
+        );
     }
     let summary_file = dir.join("summary.json");
     fs::write(&summary_file, summary).unwrap();
@@ -463,7 +466,14 @@ fn check_scope(dir: &Path) {
     let text = fs::read_to_string(dir.join("r.txt")).unwrap();
     assert!(text.contains(": 2 of 3 compiler runs with GCC "), "{text}");
 
-    let (ok, path, _) = gnumonic(&["report", "a.cc", "--html", "--standalone", "--out", "a.html"]);
+    let (ok, path, _) = gnumonic(&[
+        "report",
+        "a.cc",
+        "--html",
+        "--standalone",
+        "--out",
+        "a.html",
+    ]);
     assert!(ok && path == "a.html\n");
     let page = run(Command::new("node")
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/scripts/render.mjs"))

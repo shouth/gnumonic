@@ -292,11 +292,12 @@ pub fn analyze(records: &[Invocation], project: &Project) -> Functions {
 
     let mut code_totals: Vec<CodeTotal> = (0..keys.table.len() as u32)
         .map(|k| {
-            code.get(&k).map_or_else(CodeTotal::default, |(total, units, inlined)| CodeTotal {
-                units: units.len() as u32,
-                inlined_units: inlined.len() as u32,
-                ..*total
-            })
+            code.get(&k)
+                .map_or_else(CodeTotal::default, |(total, units, inlined)| CodeTotal {
+                    units: units.len() as u32,
+                    inlined_units: inlined.len() as u32,
+                    ..*total
+                })
         })
         .collect();
     for (&(into, _), &(_, insns, _)) in &inlinings {

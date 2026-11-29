@@ -275,7 +275,10 @@ fn keep_sources(session_dir: &Path, cwd: &Path, reads: &[crate::copies::Read]) {
             let plural = |n: usize| if n == 1 { "" } else { "s" };
             let changed = match kept.changed {
                 0 => String::new(),
-                n => format!("; {n} changed during the build and {} not", if n == 1 { "is" } else { "are" }),
+                n => format!(
+                    "; {n} changed during the build and {} not",
+                    if n == 1 { "is" } else { "are" }
+                ),
             };
             note(&format!(
                 "{} file{} of the project kept ({}){changed}",

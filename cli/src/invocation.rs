@@ -459,7 +459,10 @@ pub struct Ragged<T> {
 
 impl<T> Default for Ragged<T> {
     fn default() -> Self {
-        Ragged { items: Vec::new(), ends: Vec::new() }
+        Ragged {
+            items: Vec::new(),
+            ends: Vec::new(),
+        }
     }
 }
 
@@ -718,11 +721,14 @@ impl FunctionTable {
             declared_inline: f.flags & 4 != 0,
             everywhere: f.flags & 8 != 0,
             identity: self.identities[i],
-            code: self.code[i].map_or_else(Code::default, |(insns, inlined_copies, inlined_insns)| Code {
-                insns,
-                inlined_copies,
-                inlined_insns,
-            }),
+            code: self.code[i].map_or_else(
+                Code::default,
+                |(insns, inlined_copies, inlined_insns)| Code {
+                    insns,
+                    inlined_copies,
+                    inlined_insns,
+                },
+            ),
             inlined: &self.inlined[i],
         })
     }
@@ -1110,18 +1116,23 @@ mod tests {
 
     #[test]
     fn rows_are_read_as_one_list() {
-        let rows: Ragged<(usize, u64)> = serde_json::from_str("[[[0, 5], [2, 7]], [], [[1, 9]]]").unwrap();
+        let rows: Ragged<(usize, u64)> =
+            serde_json::from_str("[[[0, 5], [2, 7]], [], [[1, 9]]]").unwrap();
         assert_eq!(rows.len(), 3);
         assert_eq!(&rows[0], &[(0, 5), (2, 7)]);
         assert!(rows[1].is_empty());
         assert_eq!(&rows[2], &[(1, 9)]);
         let made: Ragged<u32> = vec![vec![1, 2], vec![], vec![3]].into_iter().collect();
-        assert_eq!((&made[0], &made[1], &made[2]), (&[1, 2][..], &[][..], &[3][..]));
+        assert_eq!(
+            (&made[0], &made[1], &made[2]),
+            (&[1, 2][..], &[][..], &[3][..])
+        );
     }
 
     #[test]
     fn names_alike_are_one_copy() {
-        let names: Vec<Name> = serde_json::from_str(r#"["std::vector<int>", "f", "std::vector<int>"]"#).unwrap();
+        let names: Vec<Name> =
+            serde_json::from_str(r#"["std::vector<int>", "f", "std::vector<int>"]"#).unwrap();
         assert_eq!(names[0], "std::vector<int>");
         assert!(std::ptr::eq(names[0].as_str(), names[2].as_str()));
         assert!(std::ptr::eq(names[1].as_str(), Name::of("f").as_str()));

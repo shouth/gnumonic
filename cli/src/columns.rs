@@ -79,8 +79,9 @@ impl<T: Integer> serde::Serialize for Deltas<'_, T> {
         let mut before = 0i128;
         for &value in self.0 {
             let value = value.wide();
-            let step = i64::try_from(value - before)
-                .map_err(|_| serde::ser::Error::custom("a delta-coded column's step does not fit in an i64"))?;
+            let step = i64::try_from(value - before).map_err(|_| {
+                serde::ser::Error::custom("a delta-coded column's step does not fit in an i64")
+            })?;
             seq.serialize_element(&step)?;
             before = value;
         }
@@ -124,11 +125,19 @@ mod tests {
             #[serde(serialize_with = "super::delta")]
             ns: Vec<u64>,
         }
-        let big = Big { ns: vec![0, u64::from(u32::MAX) * 1000, 1] };
+        let big = Big {
+            ns: vec![0, u64::from(u32::MAX) * 1000, 1],
+        };
         let json = serde_json::to_value(&big).unwrap();
         let steps: Vec<i64> = serde_json::from_value(json["ns"]["$delta"].clone()).unwrap();
         let mut sum = 0i64;
-        let back: Vec<u64> = steps.iter().map(|d| { sum += d; sum as u64 }).collect();
+        let back: Vec<u64> = steps
+            .iter()
+            .map(|d| {
+                sum += d;
+                sum as u64
+            })
+            .collect();
         assert_eq!(back, big.ns);
     }
 }

@@ -164,7 +164,10 @@ fn health(session: &Session, project: &Project) -> Health {
             h.pass_mismatch_units += 1;
         }
         h.own_ns += r.own_by_phase().iter().map(|&(_, ns)| ns).sum::<u64>();
-        let read = r.includes.iter().flat_map(|inc| inc.files.iter().map(|f| f.path.as_str()));
+        let read = r
+            .includes
+            .iter()
+            .flat_map(|inc| inc.files.iter().map(|f| f.path.as_str()));
         for path in read.chain(r.unit.main_input.as_deref()) {
             files.insert(project.display(&r.process.cwd, path));
         }
@@ -476,7 +479,10 @@ pub fn summarize(session: &Session) -> Summary {
             }
             let mut list: Vec<Compiler> = runs
                 .into_iter()
-                .map(|(version, runs)| Compiler { version: version.to_owned(), runs })
+                .map(|(version, runs)| Compiler {
+                    version: version.to_owned(),
+                    runs,
+                })
                 .collect();
             list.sort_by(|a, b| b.runs.cmp(&a.runs).then(a.version.cmp(&b.version)));
             list

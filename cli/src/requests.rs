@@ -23,10 +23,10 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 
+use crate::copies::Copies;
 use crate::functions::{Functions, Row as FunctionRow, group_key};
 use crate::invocation::{self, BodyKind, Invocation, Phase, RequestKind};
 use crate::limits::{Limit, Limits};
-use crate::copies::Copies;
 use crate::paths::Project;
 use crate::records::in_parallel;
 use crate::strings::{Sid, Strings};
@@ -664,7 +664,9 @@ pub struct UnitFiles {
 /// requested first and so depend on what was requested before.
 fn of_file_itself(path: &[Here]) -> Option<u32> {
     match path.first() {
-        Some(&Here::File(file)) if !path.iter().any(|h| matches!(h, Here::Instance(_))) => Some(file),
+        Some(&Here::File(file)) if !path.iter().any(|h| matches!(h, Here::Instance(_))) => {
+            Some(file)
+        }
         _ => None,
     }
 }
@@ -776,7 +778,11 @@ pub struct Sources<'a> {
 }
 
 impl<'a> Sources<'a> {
-    pub fn new(root: &std::path::Path, copies: &'a Copies, since: Option<std::time::SystemTime>) -> Self {
+    pub fn new(
+        root: &std::path::Path,
+        copies: &'a Copies,
+        since: Option<std::time::SystemTime>,
+    ) -> Self {
         Sources {
             root: root.to_owned(),
             copies,
@@ -1027,12 +1033,17 @@ pub fn analyze<'a>(
     let mut bodies: HashMap<u32, Vec<(i64, i64, u32)>> = HashMap::new();
     for (r, rows) in records.iter().zip(&functions.rows) {
         for (f, row) in r.functions.iter().zip(rows) {
-            let (Some(body), Some(file)) = (f.body, row.file) else { continue };
+            let (Some(body), Some(file)) = (f.body, row.file) else {
+                continue;
+            };
             if body.kind == BodyKind::Instance || body.end_line < f.line {
                 continue;
             }
             let file = files.number(&functions.files[file as usize]);
-            bodies.entry(file).or_default().push((f.line, body.end_line, row.name));
+            bodies
+                .entry(file)
+                .or_default()
+                .push((f.line, body.end_line, row.name));
         }
     }
     for list in bodies.values_mut() {
@@ -1433,7 +1444,12 @@ impl Analysis<'_> {
 
         let of_template = self.instances_of(&position);
         let several = self.several_ns();
-        let file_ids: HashMap<&str, u32> = self.files.iter().enumerate().map(|(i, f)| (f.as_str(), i as u32)).collect();
+        let file_ids: HashMap<&str, u32> = self
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.as_str(), i as u32))
+            .collect();
         // Some at a time, each put as a part as soon as it is made: all of
         // their trees at once are gigabytes in a large build.
         let mut rows = Vec::new();
@@ -1549,6 +1565,7 @@ impl Analysis<'_> {
     /// Each unit's front end but for preprocessing, by files, given to `emit`
     /// as soon as it is made (none for those without requests, in C say); and
     /// what files, headers and functions have of it.
+    #[allow(clippy::too_many_arguments)]
     pub fn unit_front_ends(
         &self,
         records: &[Invocation],
@@ -1647,7 +1664,15 @@ impl Analysis<'_> {
                 // The line the instances it is among are under.
                 let before = path.iter().take_while(|h| !matches!(h, Here::Instance(_)));
                 if path.iter().any(|h| matches!(h, Here::Instance(_))) {
-                    placed_line[i] = before.filter_map(|h| if let Here::Line(l) = h { Some(*l) } else { None }).last();
+                    placed_line[i] = before
+                        .filter_map(|h| {
+                            if let Here::Line(l) = h {
+                                Some(*l)
+                            } else {
+                                None
+                            }
+                        })
+                        .last();
                 }
                 if let Some(file) = of_file_itself(&path) {
                     *back_of.entry(file).or_default() += f.passes_ns;
@@ -1715,7 +1740,11 @@ impl Analysis<'_> {
                 back_ns,
             }));
             // One copy of each path for all its functions.
-            let paths: Vec<invocation::Name> = files.table.iter().map(|p| invocation::Name::of(p)).collect();
+            let paths: Vec<invocation::Name> = files
+                .table
+                .iter()
+                .map(|p| invocation::Name::of(p))
+                .collect();
             let of_files = UnitFiles {
                 files: of_files,
                 placed: placed
@@ -1754,7 +1783,16 @@ impl Analysis<'_> {
         // In batches, so that what units' trees need is not all kept at once.
         for batch in numbered.chunks(BATCH) {
             let trees = in_parallel(batch, tree_of);
-            for (n, rest, files, [(part, rows), (back, back_rows)], within, of_files, of_functions) in trees {
+            for (
+                n,
+                rest,
+                files,
+                [(part, rows), (back, back_rows)],
+                within,
+                of_files,
+                of_functions,
+            ) in trees
+            {
                 let unit = &self.units[n];
                 by_file[unit.record] = of_files;
                 all_rest += rest;
@@ -1817,11 +1855,17 @@ impl Analysis<'_> {
                 continue;
             }
             let units = Units::one(record as u32);
-            for (f, row) in records[record].functions.iter().zip(&functions.rows[record]) {
+            for (f, row) in records[record]
+                .functions
+                .iter()
+                .zip(&functions.rows[record])
+            {
                 if f.passes_ns == 0 {
                     continue;
                 }
-                let file = row.file.map_or("?", |f| functions.files[f as usize].as_str());
+                let file = row
+                    .file
+                    .map_or("?", |f| functions.files[f as usize].as_str());
                 let path = [
                     Here::File(all_files.number(file)),
                     Here::Function(row.name, row.key.map_or(-1, Sid::from)),
@@ -1849,7 +1893,12 @@ impl Analysis<'_> {
                 continue;
             }
             let name = strings.id(path);
-            let of = |p: &Part<Here>| p.children.get(&Here::File(f)).unwrap_or(&empty).rows(limit, limit, false);
+            let of = |p: &Part<Here>| {
+                p.children
+                    .get(&Here::File(f))
+                    .unwrap_or(&empty)
+                    .rows(limit, limit, false)
+            };
             let tree = Tree {
                 rest_ns: 0,
                 rows: of(&all),
@@ -1964,8 +2013,17 @@ impl Analysis<'_> {
             });
         }
         // Where each is requested from.
-        let file_ids: HashMap<&str, u32> = self.files.iter().enumerate().map(|(i, f)| (f.as_str(), i as u32)).collect();
-        let mut origins: Vec<_> = self.origins.iter().filter(|(key, _)| keys.contains(&Sid::from(**key))).collect();
+        let file_ids: HashMap<&str, u32> = self
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.as_str(), i as u32))
+            .collect();
+        let mut origins: Vec<_> = self
+            .origins
+            .iter()
+            .filter(|(key, _)| keys.contains(&Sid::from(**key)))
+            .collect();
         origins.sort_unstable_by_key(|(key, _)| **key);
         for (&key, places) in origins {
             let key = Sid::from(key);
@@ -1978,7 +2036,12 @@ impl Analysis<'_> {
                 rows.text.push(text);
                 rows.function.push(function);
                 let units: Vec<u32> = units.iter().collect();
-                rows.ns.push(units.iter().map(|&u| self.time_in.get(&(key as u32, u)).copied().unwrap_or(0)).collect());
+                rows.ns.push(
+                    units
+                        .iter()
+                        .map(|&u| self.time_in.get(&(key as u32, u)).copied().unwrap_or(0))
+                        .collect(),
+                );
                 rows.units.push(units);
             }
             let chunk = &mut chunks[key as usize % FUNCTION_CHUNKS];
@@ -1991,13 +2054,21 @@ impl Analysis<'_> {
     /// A place as a page tells it, of the strings: "file:line" (or -1 where
     /// GCC tells no file), what is written there and the function around it
     /// (or -1).
-    fn place_told(&self, place: u32, file_ids: &HashMap<&str, u32>, sources: &mut Sources<'_>, strings: &mut Strings) -> (i64, i64, i64) {
+    fn place_told(
+        &self,
+        place: u32,
+        file_ids: &HashMap<&str, u32>,
+        sources: &mut Sources<'_>,
+        strings: &mut Strings,
+    ) -> (i64, i64, i64) {
         let place = &self.places[place as usize];
-        let (file, line) = place.rsplit_once(':').map_or((place.as_str(), 0), |(f, l)| (f, l.parse().unwrap_or(0)));
+        let (file, line) = place
+            .rsplit_once(':')
+            .map_or((place.as_str(), 0), |(f, l)| (f, l.parse().unwrap_or(0)));
         if file == "?" {
             return (-1, -1, -1);
         }
-        let text = sources.line(file, line).map_or(-1, |t| i64::from(strings.id(&t)));
+        let text = sources.line(file, line).map_or(-1, |t| strings.id(&t));
         let around = file_ids
             .get(file)
             .and_then(|f| self.bodies.get(f))
@@ -2006,29 +2077,45 @@ impl Analysis<'_> {
                     .filter(|&&(first, last, _)| first <= line && line <= last)
                     .min_by_key(|&&(first, last, _)| last - first)
             });
-        let function = around.map_or(-1, |&(_, _, name)| i64::from(strings.id(&self.instance_names.functions[name as usize])));
-        (i64::from(strings.id(place)), text, function)
+        let function = around.map_or(-1, |&(_, _, name)| {
+            strings.id(&self.instance_names.functions[name as usize])
+        });
+        (strings.id(place), text, function)
     }
 
     /// Where a template's instances that are functions are requested from
     /// first, by place: what the units it is the place of take for them, and
     /// for each of them. The most first, as far as PLACES.
-    fn template_origins(&self, list: &[u32], file_ids: &HashMap<&str, u32>, sources: &mut Sources<'_>, strings: &mut Strings) -> TemplateOrigins {
+    fn template_origins(
+        &self,
+        list: &[u32],
+        file_ids: &HashMap<&str, u32>,
+        sources: &mut Sources<'_>,
+        strings: &mut Strings,
+    ) -> TemplateOrigins {
         // By place: the units, and by function the units with the time in each.
         type ByUnit = Vec<(u32, u64)>;
+        // A place: its units, its functions with their time and its units', and its time.
+        type Place = (u32, Units, Vec<(u32, u64, ByUnit)>, u64);
         let mut by_place: HashMap<u32, (Units, HashMap<u32, ByUnit>)> = HashMap::new();
         for &i in list {
             for &key in &self.instances[i as usize].keys {
-                let Some(places) = self.origins.get(&key) else { continue };
+                let Some(places) = self.origins.get(&key) else {
+                    continue;
+                };
                 for (&place, units) in places {
                     let (all, fns) = by_place.entry(place).or_default();
                     all.add(units);
                     let of = fns.entry(key).or_default();
-                    of.extend(units.iter().map(|u| (u, self.time_in.get(&(key, u)).copied().unwrap_or(0))));
+                    of.extend(
+                        units
+                            .iter()
+                            .map(|u| (u, self.time_in.get(&(key, u)).copied().unwrap_or(0))),
+                    );
                 }
             }
         }
-        let mut places: Vec<(u32, Units, Vec<(u32, u64, ByUnit)>, u64)> = by_place
+        let mut places: Vec<Place> = by_place
             .into_iter()
             .map(|(place, (units, fns))| {
                 let mut fns: Vec<(u32, u64, ByUnit)> = fns
@@ -2044,9 +2131,11 @@ impl Analysis<'_> {
             })
             .collect();
         places.sort_by_key(|p| (std::cmp::Reverse(p.3), p.0));
-        let mut c = TemplateOrigins::default();
-        c.others = places.len().saturating_sub(PLACES) as u32;
-        c.others_ns = places.iter().skip(PLACES).map(|p| p.3).sum();
+        let mut c = TemplateOrigins {
+            others: places.len().saturating_sub(PLACES) as u32,
+            others_ns: places.iter().skip(PLACES).map(|p| p.3).sum(),
+            ..Default::default()
+        };
         for (place, units, fns, ns) in places.into_iter().take(PLACES) {
             let (place, text, function) = self.place_told(place, file_ids, sources, strings);
             c.place.push(place);
@@ -2054,10 +2143,19 @@ impl Analysis<'_> {
             c.function.push(function);
             c.ns.push(ns);
             c.units.push(units.count());
-            c.functions.push(fns.iter().map(|f| Sid::from(f.0)).collect());
+            c.functions
+                .push(fns.iter().map(|f| Sid::from(f.0)).collect());
             c.function_ns.push(fns.iter().map(|f| f.1).collect());
-            c.function_units.push(fns.iter().map(|f| f.2.iter().map(|b| b.0).collect()).collect());
-            c.function_unit_ns.push(fns.iter().map(|f| f.2.iter().map(|b| b.1).collect()).collect());
+            c.function_units.push(
+                fns.iter()
+                    .map(|f| f.2.iter().map(|b| b.0).collect())
+                    .collect(),
+            );
+            c.function_unit_ns.push(
+                fns.iter()
+                    .map(|f| f.2.iter().map(|b| b.1).collect())
+                    .collect(),
+            );
         }
         c
     }
@@ -2172,9 +2270,12 @@ impl Analysis<'_> {
                 let (what, name, key, line) = match row.item {
                     Some(Here::File(file)) => (FILE, strings.id(&files[file as usize]), -1, 0),
                     Some(Here::Body) => (BODY, -1, -1, 0),
-                    Some(Here::Function(name, key)) => {
-                        (FUNCTION, strings.id(&functions.names[name as usize]), key, 0)
-                    }
+                    Some(Here::Function(name, key)) => (
+                        FUNCTION,
+                        strings.id(&functions.names[name as usize]),
+                        key,
+                        0,
+                    ),
                     Some(Here::Declarations) => (DECLARATIONS, -1, -1, 0),
                     Some(Here::Within(Some(f))) => match within[f as usize] {
                         (name, SEVERAL, line, _) => (
@@ -2183,9 +2284,12 @@ impl Analysis<'_> {
                             -1,
                             line,
                         ),
-                        (name, key, line, _) => {
-                            (WITHIN, strings.id(&functions.names[name as usize]), key, line)
-                        }
+                        (name, key, line, _) => (
+                            WITHIN,
+                            strings.id(&functions.names[name as usize]),
+                            key,
+                            line,
+                        ),
                     },
                     Some(Here::Within(None)) => (WITHIN, -1, -1, 0),
                     Some(Here::Line(line)) => (LINE, -1, -1, line),
@@ -2774,7 +2878,7 @@ mod tests {
             let limits = Limits::parse(&[limit.to_owned()]).unwrap();
             let mut strings = Strings::default();
             let mut details = Vec::new();
-        let c = a.columns(
+            let c = a.columns(
                 &limits,
                 &mut Sources::new(std::path::Path::new("/nowhere"), &Copies::default(), None),
                 &mut strings,
@@ -2809,7 +2913,7 @@ mod tests {
         let mut strings = Strings::default();
         let a = analysis(&records);
         let mut details = Vec::new();
-    let c = a.columns(
+        let c = a.columns(
             &Limits::default(),
             &mut Sources::new(std::path::Path::new("/nowhere"), &Copies::default(), None),
             &mut strings,
@@ -2851,8 +2955,19 @@ mod tests {
         // Where each is requested from first, and in which units.
         assert_eq!(a.origins.len(), 3);
         let places: Vec<&HashMap<u32, Units>> = a.origins.values().collect();
-        assert!(places.iter().all(|p| p.len() == 1 && p.keys().all(|&at| a.places[at as usize] == "main.cc:3")));
-        assert_eq!(places.iter().flat_map(|p| p.values()).map(Units::count).sum::<u32>(), 2 + 1 + 1);
+        assert!(
+            places
+                .iter()
+                .all(|p| p.len() == 1 && p.keys().all(|&at| a.places[at as usize] == "main.cc:3"))
+        );
+        assert_eq!(
+            places
+                .iter()
+                .flat_map(|p| p.values())
+                .map(Units::count)
+                .sum::<u32>(),
+            2 + 1 + 1
+        );
     }
 
     #[test]
@@ -2869,7 +2984,7 @@ mod tests {
         let records = [record(1), other];
         let mut strings = Strings::default();
         let mut details = Vec::new();
-    let c = analysis(&records).columns(
+        let c = analysis(&records).columns(
             &Limits::default(),
             &mut Sources::new(std::path::Path::new("/nowhere"), &Copies::default(), None),
             &mut strings,

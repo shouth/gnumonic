@@ -245,7 +245,6 @@ pub struct PassOmitted {
     pub ns: Vec<u64>,
 }
 
-
 /// The functions with the most time in each node, of those seen so far.
 pub struct Largest {
     limit: Limit,

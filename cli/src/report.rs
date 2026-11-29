@@ -413,7 +413,14 @@ fn headers_section(out: &mut String, facts: &Facts, top: usize) {
         .collect();
     table(
         out,
-        &["header", "time", "front end", "optimization", "units", "size"],
+        &[
+            "header",
+            "time",
+            "front end",
+            "optimization",
+            "units",
+            "size",
+        ],
         &[false, true, true, true, true, true],
         &rows,
     );
@@ -538,7 +545,11 @@ fn notes(out: &mut String, summary: &Summary) {
             "\n{} function bod{} could not be timed (their start or end was not seen){}",
             h.untimed_bodies,
             if h.untimed_bodies == 1 { "y" } else { "ies" },
-            if h.untimed_ns > 0 { format!("; {} of time is in no body", duration(h.untimed_ns)) } else { String::new() }
+            if h.untimed_ns > 0 {
+                format!("; {} of time is in no body", duration(h.untimed_ns))
+            } else {
+                String::new()
+            }
         );
     }
     if h.pass_mismatch_units > 0 {
@@ -567,7 +578,11 @@ fn notes(out: &mut String, summary: &Summary) {
             h.changed_files.len(),
             plural(h.changed_files.len()),
             shown.join(", "),
-            if more > 0 { format!(" and {more} more") } else { String::new() }
+            if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            }
         );
     }
     if !summary.unreadable_records.is_empty() {
