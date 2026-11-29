@@ -752,8 +752,8 @@ fn check_requests(f: &Fixture, tag: &str) {
                     (RequestKind::Place, _) => {
                         format!("{}:{}", req.files[item.file as usize], item.line)
                     }
-                    (_, Ok(row)) => r.functions.list[row].name.clone(),
-                    _ => item.name.clone(),
+                    (_, Ok(row)) => r.functions.list[row].name.to_string(),
+                    _ => item.name.to_string(),
                 });
                 at = req.nodes[n].0;
             }

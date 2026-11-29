@@ -49,7 +49,7 @@ pub fn analyze(records: &[Invocation], project: &Project) -> FileGroups {
             .collect();
         // The unit's source, which nothing includes, and what it includes.
         let source = r.unit.main_input.iter();
-        for file in source.chain(inc.files.iter().map(|f| &f.path)) {
+        for file in source.map(String::as_str).chain(inc.files.iter().map(|f| f.path.as_str())) {
             let path = normalize(&cwd.join(file));
             // The deepest searched directory that has it.
             let found = dirs

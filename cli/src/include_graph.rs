@@ -111,8 +111,8 @@ pub fn edges(r: &Invocation) -> Vec<Edge> {
         out.push(Edge {
             from,
             to,
-            directive: directive.clone(),
-            name: name.clone(),
+            directive: directive.to_string(),
+            name: name.to_string(),
             angle: *angle != 0,
             line: *line,
             read: *target >= 0,

@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use crate::functions::{Functions, Row as FunctionRow, group_key};
-use crate::invocation::{BodyKind, Invocation, Phase, RequestKind};
+use crate::invocation::{self, BodyKind, Invocation, Phase, RequestKind};
 use crate::limits::{Limit, Limits};
 use crate::copies::Copies;
 use crate::paths::Project;
@@ -654,7 +654,7 @@ pub struct FileFrontEnd {
 #[derive(Debug, Clone, Default)]
 pub struct UnitFiles {
     pub files: Vec<FileFrontEnd>,
-    pub placed: Vec<Option<String>>,
+    pub placed: Vec<Option<invocation::Name>>,
     /// Of an instance, the line of that file that requests it first.
     pub placed_line: Vec<Option<i64>>,
 }
@@ -1714,11 +1714,13 @@ impl Analysis<'_> {
                 samples: 0,
                 back_ns,
             }));
+            // One copy of each path for all its functions.
+            let paths: Vec<invocation::Name> = files.table.iter().map(|p| invocation::Name::of(p)).collect();
             let of_files = UnitFiles {
                 files: of_files,
                 placed: placed
                     .iter()
-                    .map(|f| f.map(|f| files.table[f as usize].clone()))
+                    .map(|f| f.map(|f| paths[f as usize].clone()))
                     .collect(),
                 placed_line,
             };

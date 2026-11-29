@@ -224,18 +224,18 @@ pub struct PassStat {
 /// A function as the plugin writes it: [name, assembler name, file index or
 /// -1, line, passes_ns, flags (1 comdat, 2 public, 4 declared inline)].
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(from = "(String, Option<String>, i64, i64, u64, u8)")]
+#[serde(from = "(Name, Option<Name>, i64, i64, u64, u8)")]
 pub struct FunctionRow {
-    pub name: String,
-    pub asm_name: Option<String>,
+    pub name: Name,
+    pub asm_name: Option<Name>,
     pub file: i64,
     pub line: i64,
     pub passes_ns: u64,
     pub flags: u8,
 }
 
-impl From<(String, Option<String>, i64, i64, u64, u8)> for FunctionRow {
-    fn from(row: (String, Option<String>, i64, i64, u64, u8)) -> Self {
+impl From<(Name, Option<Name>, i64, i64, u64, u8)> for FunctionRow {
+    fn from(row: (Name, Option<Name>, i64, i64, u64, u8)) -> Self {
         let (name, asm_name, file, line, passes_ns, flags) = row;
         FunctionRow {
             name,
@@ -310,7 +310,7 @@ pub struct FunctionTable {
     pub files: Vec<String>,
     /// Parallel to `list`, like `bodies`: (index into the record's passes, self ns) for
     /// every pass run on the function.
-    pub passes: Vec<Vec<(usize, u64)>>,
+    pub passes: Ragged<(usize, u64)>,
     /// The front end's time in the function's body.
     pub bodies: Vec<Option<BodyRow>>,
     /// How the function's body came to be processed (a node of the record's
@@ -328,7 +328,219 @@ pub struct FunctionTable {
     /// Of its instructions, those of each function inlined into it (the
     /// outermost one an instruction is of): (its index in `list`, copies,
     /// instructions).
-    pub inlined: Vec<Vec<(usize, u64, u64)>>,
+    pub inlined: Ragged<(usize, u64, u64)>,
+}
+
+/// A string that many records have alike, like a function's or a template's
+/// name: as records are read, those that are the same share one copy, as
+/// the records of a session are all held while a report is written. It is a
+/// `str` where one is wanted.
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Name(std::sync::Arc<str>);
+
+impl Name {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The one copy of `s` there is, or a new one.
+    pub fn of(s: &str) -> Self {
+        use std::collections::HashSet;
+        use std::hash::{BuildHasher, RandomState};
+        use std::sync::{Arc, LazyLock, Mutex};
+        // In parts, each behind a lock of its own, as records are read in parallel.
+        const PARTS: usize = 64;
+        static HASHER: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+        static PARTS_OF: LazyLock<Vec<Mutex<HashSet<Arc<str>>>>> =
+            LazyLock::new(|| (0..PARTS).map(|_| Mutex::default()).collect());
+        let part = &PARTS_OF[HASHER.hash_one(s) as usize % PARTS];
+        let mut names = part.lock().unwrap();
+        if let Some(name) = names.get(s) {
+            return Name(Arc::clone(name));
+        }
+        let name: Arc<str> = Arc::from(s);
+        names.insert(Arc::clone(&name));
+        Name(name)
+    }
+}
+
+impl std::ops::Deref for Name {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Default for Name {
+    fn default() -> Self {
+        Name::of("")
+    }
+}
+
+impl AsRef<Path> for Name {
+    fn as_ref(&self) -> &Path {
+        Path::new(&*self.0)
+    }
+}
+
+impl PartialEq<str> for Name {
+    fn eq(&self, other: &str) -> bool {
+        &*self.0 == other
+    }
+}
+
+impl PartialEq<&str> for Name {
+    fn eq(&self, other: &&str) -> bool {
+        &*self.0 == *other
+    }
+}
+
+impl AsRef<str> for Name {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<str> for Name {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&*self.0, f)
+    }
+}
+
+impl std::fmt::Display for Name {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl From<&str> for Name {
+    fn from(s: &str) -> Self {
+        Name::of(s)
+    }
+}
+
+impl From<String> for Name {
+    fn from(s: String) -> Self {
+        Name::of(&s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Name {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Of;
+        impl serde::de::Visitor<'_> for Of {
+            type Value = Name;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a string")
+            }
+            fn visit_str<E: serde::de::Error>(self, s: &str) -> Result<Name, E> {
+                Ok(Name::of(s))
+            }
+        }
+        d.deserialize_str(Of)
+    }
+}
+
+/// Rows of items, as a list of lists is written, held as one: all the items
+/// in one vector and where each row ends, so that a record's millions of
+/// short rows (passes on each function) are not as many allocations. Row `i`
+/// is `ragged[i]`.
+#[derive(Debug, Clone)]
+pub struct Ragged<T> {
+    items: Vec<T>,
+    ends: Vec<u32>,
+}
+
+impl<T> Default for Ragged<T> {
+    fn default() -> Self {
+        Ragged { items: Vec::new(), ends: Vec::new() }
+    }
+}
+
+impl<T> Ragged<T> {
+    pub fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ends.is_empty()
+    }
+}
+
+impl<T> std::ops::Index<usize> for Ragged<T> {
+    type Output = [T];
+    fn index(&self, row: usize) -> &[T] {
+        let start = match row {
+            0 => 0,
+            _ => self.ends[row - 1] as usize,
+        };
+        &self.items[start..self.ends[row] as usize]
+    }
+}
+
+impl<T> FromIterator<Vec<T>> for Ragged<T> {
+    fn from_iter<I: IntoIterator<Item = Vec<T>>>(rows: I) -> Self {
+        let mut ragged = Ragged::default();
+        for row in rows {
+            ragged.items.extend(row);
+            ragged.ends.push(ragged.items.len() as u32);
+        }
+        ragged
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Ragged<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::{DeserializeSeed, SeqAccess, Visitor};
+        use std::marker::PhantomData;
+
+        /// Each row's items go straight into the one vector.
+        struct Row<'a, T>(&'a mut Vec<T>);
+        impl<'de, T: Deserialize<'de>> DeserializeSeed<'de> for Row<'_, T> {
+            type Value = ();
+            fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+                d.deserialize_seq(self)
+            }
+        }
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Row<'_, T> {
+            type Value = ();
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a list")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+                while let Some(item) = seq.next_element()? {
+                    self.0.push(item);
+                }
+                Ok(())
+            }
+        }
+
+        struct Rows<T>(PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for Rows<T> {
+            type Value = Ragged<T>;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a list of lists")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Ragged<T>, A::Error> {
+                let mut ragged = Ragged::default();
+                while seq.next_element_seed(Row(&mut ragged.items))?.is_some() {
+                    let end = u32::try_from(ragged.items.len())
+                        .map_err(|_| serde::de::Error::custom("more than 2^32 items in rows"))?;
+                    ragged.ends.push(end);
+                }
+                ragged.items.shrink_to_fit();
+                ragged.ends.shrink_to_fit();
+                Ok(ragged)
+            }
+        }
+        d.deserialize_seq(Rows(PhantomData))
+    }
 }
 
 /// How templates came to be processed, as GCC tells it in errors ("required
@@ -343,7 +555,7 @@ pub struct Requests {
     /// processed), parents first.
     pub nodes: Vec<(i64, usize, u64, u64, u64, u64)>,
     /// Templates of classes: (name, file, line).
-    pub class_templates: Vec<(String, String, i64)>,
+    pub class_templates: Vec<(Name, Name, i64)>,
     /// All classes GCC instantiated in the unit, also those that no sample and
     /// no chain tells of: (class template, what the class is told by in all
     /// units, made from its template and arguments).
@@ -362,21 +574,21 @@ pub struct Requests {
 /// row, file index or -1, line, the arguments of a template that is matched, the
 /// identity of a class or 0].
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(from = "(u8, i64, String, i64, i64, String, u64)")]
+#[serde(from = "(u8, i64, Name, i64, i64, Name, u64)")]
 pub struct RequestItem {
     pub kind: RequestKind,
     pub function: i64,
-    pub name: String,
+    pub name: Name,
     pub file: i64,
     pub line: i64,
     /// As far as they are known; "?" for one that is not.
-    pub arguments: String,
+    pub arguments: Name,
     /// Of a class that is a template's instance: as in Requests::classes.
     pub identity: u64,
 }
 
-impl From<(u8, i64, String, i64, i64, String, u64)> for RequestItem {
-    fn from(row: (u8, i64, String, i64, i64, String, u64)) -> Self {
+impl From<(u8, i64, Name, i64, i64, Name, u64)> for RequestItem {
+    fn from(row: (u8, i64, Name, i64, i64, Name, u64)) -> Self {
         let (kind, function, name, file, line, arguments, identity) = row;
         RequestItem {
             kind: RequestKind::from_code(kind),
@@ -536,7 +748,7 @@ pub struct Includes {
 /// (includer node or -1 for the main file, directive ("include",
 /// "include_next" or "import"), name as written, 1 for <...>, line, node
 /// entered or -1 when it read nothing).
-pub type IncludeDirective = (i64, String, String, u8, i64, i64);
+pub type IncludeDirective = (i64, Name, Name, u8, i64, i64);
 
 /// The plugin's own time. It is in no pass's, function body's or include's
 /// time, but in the phases'. Only what it does itself, not its side effects.
@@ -550,12 +762,12 @@ pub struct Own {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct IncludedFile {
-    pub path: String,
+    pub path: Name,
     pub bytes: Option<u64>,
     /// Where the preprocessor found it: the directory searched ("" of the
     /// main file), and whether that is a system directory.
     #[serde(default)]
-    pub found_in: Option<String>,
+    pub found_in: Option<Name>,
     #[serde(default)]
     pub system: bool,
 }
@@ -628,7 +840,8 @@ impl Invocation {
             Some(other) => bail!("unsupported schema {other:?} (expected {SCHEMA:?})"),
             None => bail!("not a gnumonic invocation record"),
         }
-        let record: Invocation = serde_json::from_slice(data)?;
+        let mut record: Invocation = serde_json::from_slice(data)?;
+        record.shrink();
         let f = &record.functions;
         let parallel = [
             f.passes.len(),
@@ -661,6 +874,32 @@ impl Invocation {
             bail!("requests that refer to nothing");
         }
         Ok(record)
+    }
+
+    /// Its large lists no larger than what they hold: a list read grows by
+    /// doubling, and up to half of it is left empty. A session's records are
+    /// all held while a report is written.
+    fn shrink(&mut self) {
+        let f = &mut self.functions;
+        f.list.shrink_to_fit();
+        f.bodies.shrink_to_fit();
+        f.requests.shrink_to_fit();
+        f.identities.shrink_to_fit();
+        f.code.shrink_to_fit();
+        self.passes.shrink_to_fit();
+        if let Some(r) = &mut self.requests {
+            r.items.shrink_to_fit();
+            r.nodes.shrink_to_fit();
+            r.classes.shrink_to_fit();
+            r.class_templates.shrink_to_fit();
+            r.instances.shrink_to_fit();
+        }
+        if let Some(i) = &mut self.includes {
+            i.files.shrink_to_fit();
+            i.nodes.shrink_to_fit();
+            i.directives.shrink_to_fit();
+            i.directive_files.shrink_to_fit();
+        }
     }
 
     /// Read a record as the plugin writes it.
@@ -868,6 +1107,25 @@ pub(crate) fn test_record(fields: serde_json::Value) -> Invocation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rows_are_read_as_one_list() {
+        let rows: Ragged<(usize, u64)> = serde_json::from_str("[[[0, 5], [2, 7]], [], [[1, 9]]]").unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(&rows[0], &[(0, 5), (2, 7)]);
+        assert!(rows[1].is_empty());
+        assert_eq!(&rows[2], &[(1, 9)]);
+        let made: Ragged<u32> = vec![vec![1, 2], vec![], vec![3]].into_iter().collect();
+        assert_eq!((&made[0], &made[1], &made[2]), (&[1, 2][..], &[][..], &[3][..]));
+    }
+
+    #[test]
+    fn names_alike_are_one_copy() {
+        let names: Vec<Name> = serde_json::from_str(r#"["std::vector<int>", "f", "std::vector<int>"]"#).unwrap();
+        assert_eq!(names[0], "std::vector<int>");
+        assert!(std::ptr::eq(names[0].as_str(), names[2].as_str()));
+        assert!(std::ptr::eq(names[1].as_str(), Name::of("f").as_str()));
+    }
 
     const TEXT_REPORT: &str = "
 Time variable                                   usr           sys          wall           GGC

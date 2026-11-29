@@ -407,9 +407,9 @@ struct PassViews {
     /// Each unit's passes on the tree: self time and runs of each node.
     unit_passes: UnitPasses,
     /// For each pass node, the functions with the most time in it over all
-    /// units, kept by the pass-functions limit: a part of its own.
+    /// units, kept by the pass-functions limit: a part of its own each.
     #[serde(skip)]
-    pass_functions: PassFunctions,
+    pass_functions: Vec<PassFunctions>,
 }
 
 /// Included files, with what is below each along all #include directives.
@@ -565,7 +565,7 @@ fn project_files(
             let (Some(Some(file)), Some(Some(line)), Some(key)) = (of.placed.get(i), of.placed_line.get(i), row.key) else {
                 continue;
             };
-            if !read.contains_key(file) {
+            if !read.contains_key(file.as_str()) {
                 continue;
             }
             let lines = requested.entry(file.as_str()).or_default();
@@ -830,8 +830,7 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits, with_
         }
     }
     main.string_parts = string_parts(&strings.table).len();
-    let nodes = main.passes.pass_tree.parent.len();
-    let pass_functions = std::mem::take(&mut main.passes.pass_functions).by_node(nodes);
+    let pass_functions = std::mem::take(&mut main.passes.pass_functions);
     let header_trees = functions.front_ends.take_files();
     let front_end = std::mem::take(&mut functions.front_ends.all);
     View {
@@ -1208,7 +1207,7 @@ fn passes(
     });
     let mut all = Largest::new(tree, function_limit);
     parts.into_iter().for_each(|part| all.merge(part));
-    c.pass_functions = all.finish();
+    c.pass_functions = all.finish_by_node();
     c
 }
 

@@ -245,27 +245,6 @@ pub struct PassOmitted {
     pub ns: Vec<u64>,
 }
 
-impl PassFunctions {
-    /// The same in one part per node of a tree of `nodes`, for each pass's
-    /// page to read its own.
-    pub fn by_node(self, nodes: usize) -> Vec<PassFunctions> {
-        let mut out: Vec<PassFunctions> = (0..nodes).map(|_| PassFunctions::default()).collect();
-        for ((node, key), ns) in self.node.into_iter().zip(self.key).zip(self.ns) {
-            let part = &mut out[node as usize];
-            part.node.push(node);
-            part.key.push(key);
-            part.ns.push(ns);
-        }
-        let o = self.omitted;
-        for ((node, count), ns) in o.node.into_iter().zip(o.count).zip(o.ns) {
-            let part = &mut out[node as usize].omitted;
-            part.node.push(node);
-            part.count.push(count);
-            part.ns.push(ns);
-        }
-        out
-    }
-}
 
 /// The functions with the most time in each node, of those seen so far.
 pub struct Largest {
@@ -316,8 +295,34 @@ impl Largest {
 
     pub fn finish(self) -> PassFunctions {
         let mut out = PassFunctions::default();
-        for (n, mut node) in self.nodes.into_iter().enumerate() {
-            node.trim(self.limit);
+        for (n, node) in self.nodes.into_iter().enumerate() {
+            node.finish_into(n, self.limit, &mut out);
+        }
+        out
+    }
+
+    /// The same, as one part per node, for each pass's page to read its own:
+    /// each made as its node is let go, so that they are never held twice.
+    pub fn finish_by_node(self) -> Vec<PassFunctions> {
+        let limit = self.limit;
+        self.nodes
+            .into_iter()
+            .enumerate()
+            .map(|(n, node)| {
+                let mut out = PassFunctions::default();
+                node.finish_into(n, limit, &mut out);
+                out
+            })
+            .collect()
+    }
+}
+
+impl LargestIn {
+    /// Its rows, the largest first, and what the limit leaves out.
+    fn finish_into(mut self, n: usize, limit: Limit, out: &mut PassFunctions) {
+        {
+            let node = &mut self;
+            node.trim(limit);
             for &(key, ns) in &node.functions {
                 out.node.push(n as i64);
                 out.key.push(key);
@@ -331,7 +336,6 @@ impl Largest {
                 out.omitted.ns.push(node.ns - kept);
             }
         }
-        out
     }
 }
 

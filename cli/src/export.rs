@@ -276,8 +276,8 @@ fn requests(out: &Path, records: &[Invocation]) -> Result<()> {
                 i.to_string(),
                 item.kind.name().to_owned(),
                 function.map(|f| f.to_string()).unwrap_or_default(),
-                name,
-                item.arguments.clone(),
+                name.to_string(),
+                item.arguments.to_string(),
                 file.cloned().unwrap_or_default(),
                 item.line.to_string(),
                 if item.identity == 0 {
@@ -292,8 +292,8 @@ fn requests(out: &Path, records: &[Invocation]) -> Result<()> {
             let (name, file, line) = q.class_templates.get(template).cloned().unwrap_or_default();
             classes.row(&[
                 u.to_string(),
-                name,
-                file,
+                name.to_string(),
+                file.to_string(),
                 line.to_string(),
                 identity.to_string(),
             ])?;
@@ -321,7 +321,7 @@ fn includes(out: &Path, records: &[Invocation]) -> Result<()> {
             includes.row(&[
                 u.to_string(),
                 n.to_string(),
-                f.map(|f| f.path.clone()).unwrap_or_default(),
+                f.map(|f| f.path.to_string()).unwrap_or_default(),
                 if parent < 0 {
                     String::new()
                 } else {
