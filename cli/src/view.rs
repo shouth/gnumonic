@@ -29,7 +29,7 @@ use crate::scope;
 use crate::strings::{Sid, Strings};
 use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/29";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/30";
 
 /// The parts of the view.
 pub struct View<'a> {
@@ -40,10 +40,12 @@ pub struct View<'a> {
     templates: Vec<TemplateDetails>,
     /// What functions request, in parts by their numbers.
     function_requests: Vec<requests::FunctionRequestChunk>,
-    /// Of all units, the functions with the most time in each pass; read
-    /// when a pass's page shows them.
-    pass_functions: PassFunctions,
-    /// The front end of each header with a page; read when it shows it.
+    /// Of all units, the functions with the most time in each pass, by pass
+    /// node; read when a pass's page shows them.
+    pass_functions: Vec<PassFunctions>,
+    /// The front end of all units, read when the overview shows it, and of
+    /// each header with a page, read when it shows it.
+    front_end: requests::UnitFrontEnd,
     header_trees: requests::HeaderTrees,
     /// What a text report lists of the same.
     pub facts: Facts,
@@ -120,7 +122,10 @@ impl View<'_> {
         for (c, chunk) in self.function_requests.iter().enumerate() {
             parts.push((format!("requests-{c}"), Box::new(chunk)));
         }
-        parts.push(("pass-functions".to_owned(), Box::new(&self.pass_functions)));
+        for (n, functions) in self.pass_functions.iter().enumerate() {
+            parts.push((format!("pass-functions-{n}"), Box::new(functions)));
+        }
+        parts.push(("front-end".to_owned(), Box::new(&self.front_end)));
         parts.push(("header-trees".to_owned(), Box::new(&self.header_trees)));
         parts
     }
@@ -184,7 +189,8 @@ struct FunctionPart {
     /// Those declared inline, also by being defined in a class or constexpr.
     inline_functions: Vec<Sid>,
     /// The front end of all units, and of each header with a page, as that
-    /// of a unit is.
+    /// of a unit is: parts of their own.
+    #[serde(skip)]
     front_ends: requests::FrontEnds,
     /// Of each function: what it requests first, in all.
     requested: requests::RequestedTotals,
@@ -644,11 +650,14 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         requested,
     };
     main.string_parts = string_parts(&strings.table).len();
-    let pass_functions = std::mem::take(&mut main.passes.pass_functions);
+    let nodes = main.passes.pass_tree.parent.len();
+    let pass_functions = std::mem::take(&mut main.passes.pass_functions).by_node(nodes);
     let header_trees = functions.front_ends.take_files();
+    let front_end = std::mem::take(&mut functions.front_ends.all);
     View {
         main,
         pass_functions,
+        front_end,
         header_trees,
         functions,
         strings: strings.table,

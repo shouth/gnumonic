@@ -4,6 +4,8 @@
 // compile time with what it went to.
 
 import type { Model } from "../data/model";
+import type { OnDemand } from "../data/types";
+import { useParts } from "../components/hooks";
 import { bytes, dur, pct, plural } from "../format";
 import { UnitBars } from "../components/UnitBars";
 import { Fact, Section } from "../components/ui";
@@ -14,9 +16,14 @@ import { IncludeMap } from "../components/IncludeMap";
 import { Timevars } from "../components/Timevars";
 import { useMemo } from "react";
 
+/** What the tree of compile time needs that is a part of its own: the front end of all units. */
+const TREE_PARTS: (keyof OnDemand)[] = ["front-end"];
+
 export function Overview({ m }: { m: Model }) {
   const b = m.view.build;
-  const tree = useMemo(() => buildTree(m), [m]);
+  // The rest of the page does not wait for it.
+  const treeReady = useParts(m, TREE_PARTS);
+  const tree = useMemo(() => (treeReady ? buildTree(m) : null), [m, treeReady]);
   const graph = useMemo(() => {
     return buildIncludeMap(m);
   }, [m]);
@@ -60,7 +67,7 @@ export function Overview({ m }: { m: Model }) {
         title="Compile time"
         aside={<span className="head-value" title="Wall time of all compiler runs, summed">{dur(b.compiler_wall_ns)}</span>}
       >
-        <TimeTree
+        {tree ? <TimeTree
           m={m}
           root={tree}
           facts={
@@ -69,7 +76,7 @@ export function Overview({ m }: { m: Model }) {
               {write > 0 && <Fact value={dur(write)} label="writing records" title="What gnumonic took to write its records after the compiler runs; not part of the tree" />}
             </>
           }
-        />
+        /> : <div className="splash loading muted">Loading…</div>}
       </Section>
 
       {graph && (

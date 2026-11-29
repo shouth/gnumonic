@@ -43,6 +43,21 @@ export function Tooltip({ at, width, title, children }: { at: { x: number; y: nu
   );
 }
 
+/** Whether parts only some pages show are read; reads them, and shows again when they are. */
+export function useParts(m: Model, parts: (keyof OnDemand)[]): boolean {
+  const [, setRead] = useState(0);
+  const ready = m.hasDetails([], undefined, undefined, parts);
+  useEffect(() => {
+    if (ready) return;
+    let shown = true;
+    void m.readDetails([], undefined, undefined, parts).then(() => shown && setRead((n) => n + 1));
+    return () => {
+      shown = false;
+    };
+  }, [m, parts, ready]);
+  return ready;
+}
+
 /** What shows the details of some units and a template, once they are read. */
 export function WithDetails({ m, units, template, fn, parts, children }: { m: Model; units: number[]; template: TemplateEntry | undefined; fn?: number; parts?: (keyof OnDemand)[]; children: () => ReactNode }) {
   const [, setRead] = useState(0);

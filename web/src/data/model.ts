@@ -554,7 +554,7 @@ export function buildModel(
       const all = lazy(() => bodyNodes(view.body_tree.all));
       return (unit: number | null) => (unit === null ? all() : details.of(unit).bodies());
     })(),
-    frontEndOf: (unit) => (unit === null ? view.front_ends.all : details.of(unit).frontEnd),
+    frontEndOf: (unit) => (unit === null ? onDemand.of("front-end") : details.of(unit).frontEnd),
     frontEndOfFile: (() => {
       const index = lazy(() => {
         const F = onDemand.of("header-trees");
@@ -615,8 +615,13 @@ export function buildModel(
       return runs;
     }),
     passFunctionsOf: (() => {
-      const all = lazy(() => indexPassFunctions(onDemand.of("pass-functions")));
-      return (unit: number | null, node: number) => (unit === null ? all() : details.of(unit).functions()).get(node);
+      const all = new Map<number, Map<number, PassFunctions>>();
+      const ofAll = (node: number) => at(all, node, () => indexPassFunctions(onDemand.of(`pass-functions-${node}`)));
+      return (unit: number | null, node: number) => {
+        // A pass not in the tree has none (its page tells it is not found).
+        if (node >= view.pass_tree.parent.length) return undefined;
+        return (unit === null ? ofAll(node) : details.of(unit).functions()).get(node);
+      };
     })(),
     hasDetails: (units, template, fn, parts = []) => details.has(units) && ofTemplates.has(template) && ofFunctions.has(fn) && onDemand.has(parts),
     readDetails: async (units, template, fn, parts = []) =>

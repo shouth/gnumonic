@@ -600,12 +600,11 @@ fn together_from_outside(part: &mut Part<Here>, files: &[String], project: &Proj
     }
 }
 
-/// The front end of all units, and of each file that has a page; those of
-/// the files are a part of their own (see `HeaderTrees`).
-#[derive(Debug, Default, Serialize)]
+/// The front end of all units, and of each file that has a page; each is a
+/// part of its own, read when a page shows it.
+#[derive(Debug, Default)]
 pub struct FrontEnds {
-    all: UnitFrontEnd,
-    #[serde(skip)]
+    pub all: UnitFrontEnd,
     of_files: HeaderTrees,
 }
 

@@ -239,6 +239,28 @@ pub struct PassOmitted {
     pub ns: Vec<u64>,
 }
 
+impl PassFunctions {
+    /// The same in one part per node of a tree of `nodes`, for each pass's
+    /// page to read its own.
+    pub fn by_node(self, nodes: usize) -> Vec<PassFunctions> {
+        let mut out: Vec<PassFunctions> = (0..nodes).map(|_| PassFunctions::default()).collect();
+        for ((node, key), ns) in self.node.into_iter().zip(self.key).zip(self.ns) {
+            let part = &mut out[node as usize];
+            part.node.push(node);
+            part.key.push(key);
+            part.ns.push(ns);
+        }
+        let o = self.omitted;
+        for ((node, count), ns) in o.node.into_iter().zip(o.count).zip(o.ns) {
+            let part = &mut out[node as usize].omitted;
+            part.node.push(node);
+            part.count.push(count);
+            part.ns.push(ns);
+        }
+        out
+    }
+}
+
 /// The functions with the most time in each node, of those seen so far.
 pub struct Largest {
     limit: Limit,

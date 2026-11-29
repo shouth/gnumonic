@@ -45,7 +45,7 @@ export function Report({ m }: { m: Model }) {
   }, [scope, command]);
   const status = !b.exit ? "did not finish" : "code" in b.exit ? (b.exit.code === 0 ? "succeeded" : `failed (exit ${b.exit.code})`) : `killed (signal ${b.exit.signal})`;
   const units = useMemo(() => detailsOf(m, page), [m, page]);
-  const parts = useMemo(() => partsOf(page), [page]);
+  const parts = useMemo(() => partsOf(m, page), [m, page]);
   const ok = !!b.exit && "code" in b.exit && b.exit.code === 0;
 
   return (
@@ -123,8 +123,8 @@ export function detailsOf(m: Model, page: Page): number[] {
 /** The template whose details a page shows. */
 /** The function whose page it is: what it requests is read for it. */
 /** The parts only some pages show that a page does. */
-export function partsOf(page: Page): (keyof OnDemand)[] {
-  if (page.page === "pass" && page.unit === null) return ["pass-functions"];
+export function partsOf(m: Model, page: Page): (keyof OnDemand)[] {
+  if (page.page === "pass" && page.unit === null) return page.node < m.view.pass_tree.parent.length ? [`pass-functions-${page.node}`] : [];
   if (page.page === "header") return ["header-trees"];
   return [];
 }

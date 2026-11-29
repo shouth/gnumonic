@@ -134,9 +134,11 @@ try {
   const m = buildModel(view, loadUnit, loadTemplate, loadRequests, loadOnDemand);
   const { detailsOf, templateOf, functionOf, partsOf } = await server.ssrLoadModule("/src/App.tsx");
   const { parse } = await server.ssrLoadModule("/src/route.ts");
+  // What the overview reads as it shows: rendered here as when it is read.
+  await m.readDetails([], undefined, undefined, ["front-end"]);
   const render = async (hash, found = true) => {
     globalThis.location = { hash };
-    await m.readDetails(detailsOf(m, parse(hash)), templateOf(m, parse(hash)), functionOf(parse(hash)), partsOf(parse(hash)));
+    await m.readDetails(detailsOf(m, parse(hash)), templateOf(m, parse(hash)), functionOf(parse(hash)), partsOf(m, parse(hash)));
     pages++;
     try {
       const out = renderToString(createElement(Report, { m }));
@@ -156,7 +158,7 @@ try {
     await render(`#/passes/${n}/units/0`);
   }
   for (const page of ["units", "functions", "templates", "headers", "passes"]) await render(`#/${page}/999999999`, false);
-  await m.readDetails(m.units, undefined, undefined, ["pass-functions", "header-trees"]);
+  await m.readDetails(m.units, undefined, undefined, ["front-end", "header-trees"]);
   await checkTrees(server, m, (what) => {
     failures++;
     console.log("WRONG", what);
