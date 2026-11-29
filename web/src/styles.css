@@ -34,6 +34,8 @@
 }
 
 * { box-sizing: border-box; }
+/* The scrollbar's room is kept, so that pages do not move sideways as they grow longer or shorter than the window. */
+html { scrollbar-gutter: stable; }
 body { margin: 0; background: var(--bg); color: var(--fg); font-size: 14px; line-height: 1.5; }
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
