@@ -71,7 +71,7 @@ interface Include {
 }
 
 /** What the front end's tree tells of a file: what its lines request, its functions' bodies, what it declares. */
-function fromTree(f: UnitFrontEnd | null, file: Sid) {
+function fromTree(m: Model, f: UnitFrontEnd | null, file: Sid) {
   const lines = new Map<number, LineRequests>();
   const bodies = new Map<number, Body>();
   let declarations = 0;
@@ -86,7 +86,7 @@ function fromTree(f: UnitFrontEnd | null, file: Sid) {
     if (what === 11 && T.name[i] >= 0) {
       const start = T.line[i];
       const b = bodies.get(start) ?? { start, end: start, names: [], key: -1, front: 0, back: 0, inTree: true };
-      b.names.push(f.strings[T.name[i]]);
+      b.names.push(m.str(T.name[i]));
       if (T.key[i] >= 0) b.key = T.key[i];
       b.front += bodyNs(i);
       bodies.set(start, b);
@@ -107,8 +107,8 @@ function fromTree(f: UnitFrontEnd | null, file: Sid) {
           }
           if (T.what[c] !== 0) continue;
           const below = children[c].filter((d) => T.what[d] === 0 || T.what[d] === 2);
-          const id = T.key[c] >= 0 ? `k${T.key[c]}` : `n${f.strings[T.name[c]]}`;
-          const x = r.instances.get(id) ?? { name: f.strings[T.name[c]], key: T.key[c], front: 0, estimated: 0, samples: 0, back: 0, measured: false };
+          const id = T.key[c] >= 0 ? `k${T.key[c]}` : `n${m.str(T.name[c])}`;
+          const x = r.instances.get(id) ?? { name: m.str(T.name[c]), key: T.key[c], front: 0, estimated: 0, samples: 0, back: 0, measured: false };
           x.front += T.ns[c] - below.reduce((a, d) => a + T.ns[d], 0);
           x.estimated += T.estimated_ns[c] - below.reduce((a, d) => a + T.estimated_ns[d], 0);
           x.samples += T.samples[c] - below.reduce((a, d) => a + T.samples[d], 0);
@@ -268,7 +268,7 @@ export function SourcePage({ m, row, unit }: { m: Model; row: number; unit: numb
   const data = useMemo(() => {
     if (file === undefined || kept !== "") return null;
     const part = m.sourceOf(row);
-    const { lines, bodies, declarations } = fromTree(m.frontEndOf(unit), file);
+    const { lines, bodies, declarations } = fromTree(m, m.frontEndOf(unit), file);
     optimization(m, file, unit, bodies);
     requestedFunctions(m, part, unit, lines);
     const ends = new Map<number, number>();

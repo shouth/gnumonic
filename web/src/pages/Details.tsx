@@ -222,7 +222,7 @@ function Origins({ m, of }: { m: Model; of: FunctionOrigins }) {
   const ns = new Map(of.rows.units.flatMap((us, i) => us.map((u, j) => [u, of.rows.ns[i][j]] as const)));
   const of_ = (u: number) => ns.get(u) ?? 0;
   const O = of.rows;
-  const S = of.strings;
+  const S = m.view.strings;
   const rows: OriginRow[] = O.place.map((p, i) => {
     const place = p >= 0 ? S[p] : "";
     return {
@@ -335,7 +335,7 @@ interface TemplateOriginRow {
  */
 function TemplateOrigins({ m, d }: { m: Model; d: TemplateDetails }) {
   const O = d.origins;
-  const S = d.strings;
+  const S = m.view.strings;
   const rows: TemplateOriginRow[] = O.place.map((p, i) => {
     const place = p >= 0 ? S[p] : "";
     return {

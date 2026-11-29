@@ -68,7 +68,6 @@ export interface FunctionRequestChunk {
   /** Where functions are requested from first, in each unit. */
   origin_key: number[];
   origins: OriginRows[];
-  strings: string[];
 }
 
 /**
@@ -157,8 +156,6 @@ export interface UnitFrontEnd {
   tree: RequestRows;
   /** Optimizing the functions, each where `tree` has its body, as `tree` is (no 5 or 10); 13 is optimizing the function above. */
   back: RequestRows;
-  /** The names of instances. */
-  strings: string[];
 }
 
 /** For each pass node, the functions with the most time in it (inclusive). */
@@ -436,8 +433,6 @@ export interface TemplateDetails {
    * with that time each, and each one's units with what each takes. The most first; others left out.
    */
   origins: { place: number[]; text: number[]; function: number[]; ns: number[]; units: number[]; functions: number[][]; function_ns: number[][]; function_units: number[][][]; function_unit_ns: number[][][]; others: number; others_ns: number };
-  /** What names in the trees are in. */
-  strings: string[];
 }
 
 /** Nodes of a tree, parents before their children. */

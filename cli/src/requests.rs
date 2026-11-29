@@ -179,14 +179,14 @@ pub struct TreeColumns {
     parent: Vec<i64>,
     /// INSTANCE (or a template), PLACE, LEFT_OUT or MATCHES.
     what: Vec<u8>,
-    /// The name in the details' strings; of what is left out, how many it is.
+    /// The name in the report's strings; of what is left out, how many it is.
     #[serde(serialize_with = "crate::columns::delta")]
     name: Vec<Sid>,
     /// Of a function that some unit optimizes: its number, -1 without one.
     key: Vec<Sid>,
     /// Of a line, or of a function a line is in: the line, else 0.
     line: Vec<i64>,
-    /// Of a line: what is written there (an index into the details' strings),
+    /// Of a line: what is written there (an index into the report's strings),
     /// else -1.
     text: Vec<Sid>,
     /// The front end's time, with what is below; the part of it that is
@@ -276,7 +276,6 @@ pub struct TemplateDetails {
     units: UnitTimes,
     /// Where its instances that are functions are requested from first.
     origins: TemplateOrigins,
-    strings: Vec<String>,
 }
 
 /// Where a template's instances that are functions are requested from first
@@ -349,12 +348,11 @@ pub struct UnitFrontEnd {
     /// above), FUNCTION (one whose lines are not known), LINE,
     /// INSTANCE, LEFT_OUT, UNDIVIDED (what samples do not tell of), OUTSIDE
     /// (the files from outside of the project, below it); the names of
-    /// functions and instances are of `strings`.
+    /// functions and instances are of the report's strings.
     tree: TreeColumns,
     /// Optimizing the functions, each where `tree` has its body, as `tree` is
     /// (but DECLARATIONS and UNDIVIDED); BODY is optimizing the function above.
     back: TreeColumns,
-    strings: Vec<String>,
 }
 
 const FILE: u8 = 4;
@@ -510,7 +508,7 @@ impl FunctionsRequests {
 /// requests each first in most units, and its text.
 #[derive(Debug, Default, Serialize)]
 pub struct FunctionRequests {
-    /// Names are of the chunk's strings; no rows when what it requests is
+    /// Names are of the report's strings; no rows when what it requests is
     /// less than SMALL_REQUESTS.
     tree: TreeColumns,
     /// Of what its lines request: from how many other lines (in other units).
@@ -527,12 +525,11 @@ pub struct FunctionRequestChunk {
     /// Where functions are requested from first, in each unit.
     origin_key: Vec<Sid>,
     origins: Vec<OriginRows>,
-    strings: Vec<String>,
 }
 
 /// Where in a unit's source what requests a function first starts (as GCC's
 /// "required from here" tells), by place: the units that have it so. The
-/// place is "file:line" of the chunk's strings, or -1 where GCC tells no file;
+/// place is "file:line" of the report's strings, or -1 where GCC tells no file;
 /// with what is written there and the function around it, or -1. Most units
 /// first. Only units that do something for it: process its body or optimize it.
 #[derive(Debug, Default, Serialize)]
@@ -1426,13 +1423,12 @@ impl Analysis<'_> {
                 down.mark(path.iter(), &unit.unit);
                 by_unit.entry(unit.record as u32).or_default();
             }
-            // Its instances' tree is made here too, in parallel: names go
-            // into the template's own strings, first those of this tree.
+            // Its trees' rows are made here, in parallel; their names are
+            // told where the template is put, in order, so that the report's
+            // strings are numbered the same every time.
             let down = down.rows(instance_limit, limit, true);
             let up = up.rows(limit, limit, false);
-            let mut local = Strings::default();
-            let down = self.instance_tree(down, &mut local);
-            (down, up, by_unit, local)
+            (down, up, by_unit)
         };
 
         let of_template = self.instances_of(&position);
@@ -1447,7 +1443,7 @@ impl Analysis<'_> {
                 rows = in_parallel(&indexes[at..end], rows_of);
                 rows.reverse();
             }
-            let (down, up, mut by_unit, mut local) = rows.pop().expect("a batch has a row for each template");
+            let (down, up, mut by_unit) = rows.pop().expect("a batch has a row for each template");
             let total = &totals[t as usize];
             c.name.push(strings.id(&self.names[t as usize]));
             for (column, ns) in c.front.iter_mut().zip(total.front) {
@@ -1479,14 +1475,14 @@ impl Analysis<'_> {
 
             // Of functions every way is known.
             let functions = kind == Some(0);
-            let up = self.template_tree(up, functions, sources, &mut local);
-            let origins = self.template_origins(list, &file_ids, sources, &mut local);
+            let down = self.instance_tree(down, strings);
+            let up = self.template_tree(up, functions, sources, strings);
+            let origins = self.template_origins(list, &file_ids, sources, strings);
             let details = TemplateDetails {
                 down,
                 up,
                 units,
                 origins,
-                strings: local.table,
             };
             emit(at, details);
         }
@@ -1895,13 +1891,13 @@ impl Analysis<'_> {
         keys: &std::collections::HashSet<Sid>,
         limits: &Limits,
         sources: &mut Sources<'_>,
+        strings: &mut Strings,
     ) -> (Vec<FunctionRequestChunk>, RequestedTotals) {
         let limit = limits.get("front-end");
         let mut chunks: Vec<FunctionRequestChunk> = (0..FUNCTION_CHUNKS)
             .map(|_| FunctionRequestChunk::default())
             .collect();
         let mut totals = RequestedTotals::default();
-        let mut names: Vec<Strings> = (0..FUNCTION_CHUNKS).map(|_| Strings::default()).collect();
         let mut list: Vec<_> =
             of.0.into_iter()
                 .filter(|(key, _)| keys.contains(key))
@@ -1916,7 +1912,6 @@ impl Analysis<'_> {
                 totals.samples.push(samples);
             }
             let ns = requested.map_or(0, |r| r.0);
-            let local = &mut names[key as usize % FUNCTION_CHUNKS];
             let mut c = TreeColumns::default();
             let mut other_lines = Vec::new();
             let tree = requests.tree.pruned(FUNCTION_REQUESTS_DEPTH);
@@ -1931,7 +1926,7 @@ impl Analysis<'_> {
                         let instance = &self.instances[i as usize];
                         (
                             INSTANCE,
-                            local.id(self.instance_names.of(instance.key.name)),
+                            strings.id(self.instance_names.of(instance.key.name)),
                             instance.key(),
                         )
                     }
@@ -1952,7 +1947,7 @@ impl Analysis<'_> {
                     if let Some((&line, _)) = most {
                         *c.line.last_mut().unwrap() = line;
                         let text = requests.file.as_deref().and_then(|f| sources.line(f, line));
-                        *c.text.last_mut().unwrap() = text.map_or(-1, |t| local.id(&t));
+                        *c.text.last_mut().unwrap() = text.map_or(-1, |t| strings.id(&t));
                     }
                     others = lines.len() as u32 - 1;
                 }
@@ -1972,12 +1967,11 @@ impl Analysis<'_> {
         origins.sort_unstable_by_key(|(key, _)| **key);
         for (&key, places) in origins {
             let key = Sid::from(key);
-            let local = &mut names[key as usize % FUNCTION_CHUNKS];
             let mut list: Vec<(&u32, &Units)> = places.iter().collect();
             list.sort_by_key(|(place, units)| (std::cmp::Reverse(units.count()), **place));
             let mut rows = OriginRows::default();
             for (&place, units) in list {
-                let (place, text, function) = self.place_told(place, &file_ids, sources, local);
+                let (place, text, function) = self.place_told(place, &file_ids, sources, strings);
                 rows.place.push(place);
                 rows.text.push(text);
                 rows.function.push(function);
@@ -1988,9 +1982,6 @@ impl Analysis<'_> {
             let chunk = &mut chunks[key as usize % FUNCTION_CHUNKS];
             chunk.origin_key.push(key);
             chunk.origins.push(rows);
-        }
-        for (chunk, names) in chunks.iter_mut().zip(names) {
-            chunk.strings = names.table;
         }
         (chunks, totals)
     }
@@ -2171,7 +2162,6 @@ impl Analysis<'_> {
             within,
             units,
         } = tree;
-        let mut local = Strings::default();
         let mut columns = |rows: Vec<Row<Here>>| {
             let mut c = TreeColumns::default();
             // The file each row is of.
@@ -2181,25 +2171,25 @@ impl Analysis<'_> {
                     Some(Here::File(file)) => (FILE, strings.id(&files[file as usize]), -1, 0),
                     Some(Here::Body) => (BODY, -1, -1, 0),
                     Some(Here::Function(name, key)) => {
-                        (FUNCTION, local.id(&functions.names[name as usize]), key, 0)
+                        (FUNCTION, strings.id(&functions.names[name as usize]), key, 0)
                     }
                     Some(Here::Declarations) => (DECLARATIONS, -1, -1, 0),
                     Some(Here::Within(Some(f))) => match within[f as usize] {
                         (name, SEVERAL, line, _) => (
                             WITHIN,
-                            local.id(&functions.group_names[name as usize]),
+                            strings.id(&functions.group_names[name as usize]),
                             -1,
                             line,
                         ),
                         (name, key, line, _) => {
-                            (WITHIN, local.id(&functions.names[name as usize]), key, line)
+                            (WITHIN, strings.id(&functions.names[name as usize]), key, line)
                         }
                     },
                     Some(Here::Within(None)) => (WITHIN, -1, -1, 0),
                     Some(Here::Line(line)) => (LINE, -1, -1, line),
                     Some(Here::Instance(i)) => {
                         let instance = &self.instances[i as usize];
-                        let name = local.id(self.instance_names.of(instance.key.name));
+                        let name = strings.id(self.instance_names.of(instance.key.name));
                         (INSTANCE, name, instance.key(), 0)
                     }
                     Some(Here::Undivided) => (UNDIVIDED, -1, -1, 0),
@@ -2220,7 +2210,7 @@ impl Analysis<'_> {
                 let text = match (row.item, file) {
                     (Some(Here::Line(line)), Some(file)) => sources
                         .line(&files[file as usize], line)
-                        .map(|t| local.id(&t)),
+                        .map(|t| strings.id(&t)),
                     _ => None,
                 };
                 c.push(&row, what, name, key, units.then_some(row.units));
@@ -2235,7 +2225,6 @@ impl Analysis<'_> {
             rest_ns,
             tree,
             back,
-            strings: local.table,
         }
     }
 
@@ -2390,13 +2379,13 @@ impl Analysis<'_> {
         several
     }
 
-    fn instance_tree(&self, rows: Vec<Row<Step>>, local: &mut Strings) -> TreeColumns {
+    fn instance_tree(&self, rows: Vec<Row<Step>>, strings: &mut Strings) -> TreeColumns {
         let mut c = TreeColumns::default();
         for row in rows {
             let (what, name, key, units) = match row.item {
                 Some(Step::Instance(i)) => {
                     let instance = &self.instances[i as usize];
-                    let name = local.id(self.instance_names.of(instance.key.name));
+                    let name = strings.id(self.instance_names.of(instance.key.name));
                     // Of functions every way is known, of others only whether
                     // they are there at all.
                     let units = match (instance.key.kind, row.parent) {
@@ -2423,13 +2412,13 @@ impl Analysis<'_> {
         rows: Vec<Row<Item>>,
         functions: bool,
         sources: &mut Sources<'_>,
-        local: &mut Strings,
+        strings: &mut Strings,
     ) -> TreeColumns {
         let mut c = TreeColumns::default();
         for row in rows {
             let (what, name) = match row.item {
-                Some(Item::Template(n)) => (INSTANCE, local.id(&self.names[n as usize])),
-                Some(Item::Place(n)) => (PLACE, local.id(&self.places[n as usize])),
+                Some(Item::Template(n)) => (INSTANCE, strings.id(&self.names[n as usize])),
+                Some(Item::Place(n)) => (PLACE, strings.id(&self.places[n as usize])),
                 None => unnamed(&row),
             };
             c.push(&row, what, name, -1, functions.then_some(row.units));
@@ -2438,7 +2427,7 @@ impl Analysis<'_> {
                 let text = self.places[n as usize]
                     .rsplit_once(':')
                     .and_then(|(path, line)| sources.line(path, line.parse().ok()?));
-                *c.text.last_mut().unwrap() = text.map_or(-1, |t| local.id(&t));
+                *c.text.last_mut().unwrap() = text.map_or(-1, |t| strings.id(&t));
             }
         }
         c
@@ -2753,11 +2742,11 @@ mod tests {
     }
 
     /// The names of a tree's rows with their parents'.
-    fn told(tree: &TreeColumns, details: &TemplateDetails) -> Vec<(i64, String)> {
+    fn told(tree: &TreeColumns, strings: &Strings) -> Vec<(i64, String)> {
         let name = |i: usize| match tree.what[i] {
             MATCHES => "matches".to_owned(),
             LEFT_OUT => format!("{} others", tree.name[i]),
-            _ => details.strings[tree.name[i] as usize].clone(),
+            _ => strings.table[tree.name[i] as usize].clone(),
         };
         (1..tree.what.len())
             .map(|i| (tree.parent[i], name(i)))
@@ -2830,7 +2819,7 @@ mod tests {
             (2, 0, 0)
         );
         assert_eq!(
-            told(&helper.down, helper),
+            told(&helper.down, &strings),
             [
                 (0, "helper<char>".to_owned()),
                 (0, "helper<int>".to_owned())
@@ -2838,7 +2827,7 @@ mod tests {
         );
         assert!(helper.down.key[1..].iter().all(|&k| k >= 0));
         assert_eq!(
-            told(&helper.up, helper),
+            told(&helper.up, &strings),
             [
                 (0, "Box<...>".to_owned()),
                 (1, "outer<...>".to_owned()),
@@ -2849,10 +2838,10 @@ mod tests {
         let (row, outer) = of(&c, &details, &strings, "outer<...>");
         let front: u64 = c.front.iter().map(|f| f[row]).sum();
         assert_eq!((c.instances[row], c.several_ns[row]), (1, front));
-        assert_eq!(told(&outer.down, outer)[0], (0, "outer<int>".to_owned()));
+        assert_eq!(told(&outer.down, &strings)[0], (0, "outer<int>".to_owned()));
         let (row, boxes) = of(&c, &details, &strings, "Box<...>");
         assert_eq!(c.kind[row], 1);
-        let boxes = told(&boxes.down, boxes);
+        let boxes = told(&boxes.down, &strings);
         assert!(boxes.contains(&(0, "Box<int>".to_owned())));
         assert!(boxes.contains(&(0, "matches".to_owned())));
         assert!(boxes.iter().any(|(_, n)| n == "Box<...> with <int, ?>"));
@@ -2886,7 +2875,7 @@ mod tests {
         );
         let (_, outer) = of(&c, &details, &strings, "outer<...>");
         // Down to what it requests, and up to where it starts.
-        assert_eq!(told(&outer.down, outer)[0].1, "outer<int>");
+        assert_eq!(told(&outer.down, &strings)[0].1, "outer<int>");
         assert_eq!(outer.down.units[1], 2);
         assert_eq!(outer.up.units[1], 2);
         // A class's are known where it is told as an instance only.
@@ -2927,7 +2916,7 @@ mod tests {
             .map(|i| {
                 let name = match t.what[i] {
                     FILE => strings.table[t.name[i] as usize].clone(),
-                    INSTANCE | FUNCTION => front.strings[t.name[i] as usize].clone(),
+                    INSTANCE | FUNCTION => strings.table[t.name[i] as usize].clone(),
                     _ => t.name[i].to_string(),
                 };
                 (t.parent[i], t.what[i], name)

@@ -500,14 +500,14 @@ function filesOf(m: Model, f: UnitFrontEnd, unit: number | null, back = false): 
       n = node("outside of functions", "part", value);
       n.title = "In no function's body: what lines in class definitions, default arguments or at namespace scope request, and functions with no lines known (like implicit members)";
     } else if (what === 11) {
-      n = node(f.strings[t.name[i]], fn, value, t.key[i] >= 0 ? t.key[i] : undefined);
+      n = node(m.str(t.name[i]), fn, value, t.key[i] >= 0 ? t.key[i] : undefined);
       n.gloss = `line ${t.line[i]}`;
       n.title = back
         ? "Optimizing it, the functions in it (lambdas), and the instances its lines request first"
         : "Its body, the functions in it (lambdas), and what its lines request: instances of templates, and what they need";
     } else if (what === 6) {
       n = node(`line ${t.line[i]}`, "place", value);
-      if (t.text[i] >= 0) n.gloss = f.strings[t.text[i]];
+      if (t.text[i] >= 0) n.gloss = m.str(t.text[i]);
       n.glossIsCode = true;
       const what = back ? "Optimizing what this line requests first" : "What this line requests";
       n.title = t.text[i] >= 0 ? what : `${what} (the file changed since the build, or cannot be read)`;
@@ -517,7 +517,7 @@ function filesOf(m: Model, f: UnitFrontEnd, unit: number | null, back = false): 
       n = node("not divided", "rest", value);
       n.title = "What is left of the front end without preprocessing and function bodies; no samples tell what it is";
     } else {
-      n = node(f.strings[t.name[i]], fn, value, t.key[i] >= 0 ? t.key[i] : undefined);
+      n = node(m.str(t.name[i]), fn, value, t.key[i] >= 0 ? t.key[i] : undefined);
       if (back && what === 9) n.title = "Optimizing a function whose lines are not known";
     }
     // An estimate when most of it is.
@@ -801,7 +801,7 @@ export function requestTree(m: Model, details: TemplateDetails, way: "up" | "dow
   const nodes: FlameNode[] = [];
   rows.parent.forEach((parent, i) => {
     const what = rows.what[i];
-    const label = i === 0 ? name : what === 2 ? plural(rows.name[i], "other") : what === 3 ? "matching" : details.strings[rows.name[i]];
+    const label = i === 0 ? name : what === 2 ? plural(rows.name[i], "other") : what === 3 ? "matching" : m.str(rows.name[i]);
     const first = way === "down" && parent === 0 && i > 0 && what === 0;
     const n = first ? instanceNode(name, label, rows.ns[i], undefined) : node(label, "request", rows.ns[i]);
     n.kind = i === 0 ? "root" : what === 1 ? "place" : what === 2 ? "omitted" : what === 3 ? "part" : "request";
@@ -813,7 +813,7 @@ export function requestTree(m: Model, details: TemplateDetails, way: "up" | "dow
     n.samples = rows.samples[i];
     if (what === 1) {
       n.title = rows.text[i] >= 0 ? "Where in the source it starts, and what is written there" : "Where in the source it starts (what is written there is not known: the file changed since the build, or cannot be read)";
-      if (rows.text[i] >= 0) n.gloss = details.strings[rows.text[i]];
+      if (rows.text[i] >= 0) n.gloss = m.str(rows.text[i]);
       n.glossIsCode = true;
     }
     n.listOf = what === 1 ? "places" : "instances";

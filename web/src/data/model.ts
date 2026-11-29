@@ -426,7 +426,7 @@ function templateDetails(load: (row: number) => Promise<TemplateDetails>) {
 const FUNCTION_CHUNKS = 32;
 
 /** What functions request, as the parts are read. */
-function functionRequests(load: (chunk: number) => Promise<FunctionRequestChunk>) {
+function functionRequests(load: (chunk: number) => Promise<FunctionRequestChunk>, strings: string[]) {
   const read = new Map<number, Map<number, FunctionRequested>>();
   const origins = new Map<number, Map<number, FunctionOrigins>>();
   const reading = new Map<number, Promise<void>>();
@@ -438,8 +438,8 @@ function functionRequests(load: (chunk: number) => Promise<FunctionRequestChunk>
       const c = chunk(key);
       await at(reading, c, async () => {
         const part = await load(c);
-        read.set(c, new Map(part.key.map((k, i) => [k, { all: part.requests[i], strings: part.strings }])));
-        origins.set(c, new Map(part.origin_key.map((k, i) => [k, { rows: part.origins[i], strings: part.strings }])));
+        read.set(c, new Map(part.key.map((k, i) => [k, { all: part.requests[i], strings }])));
+        origins.set(c, new Map(part.origin_key.map((k, i) => [k, { rows: part.origins[i], strings }])));
       });
     },
     of: (key: number) => {
@@ -465,7 +465,7 @@ export function buildModel(
 ): Model {
   const details = unitDetails(loadUnit, view.pass_tree.parent);
   const onDemand = onDemandParts(loadOnDemand);
-  const ofFunctions = functionRequests(loadRequests);
+  const ofFunctions = functionRequests(loadRequests, view.strings);
   const ofTemplates = templateDetails(loadTemplate);
   const S = view.strings;
   const U = view.units;

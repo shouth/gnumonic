@@ -30,7 +30,7 @@ use crate::scope;
 use crate::strings::{Sid, Strings};
 use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/37";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/38";
 
 /// The parts of the view.
 pub struct View<'a> {
@@ -774,7 +774,7 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits, with_
     let (function_requests, requested) =
         {
             crate::progress::stage("functions", 0);
-            requests.function_requests(function_requests, &keys, limits, &mut sources)
+            requests.function_requests(function_requests, &keys, limits, &mut sources, &mut strings)
         };
     let facts = Facts {
         functions: function_facts(

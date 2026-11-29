@@ -4,6 +4,7 @@
 // checks that what the trees of time are made of adds up.
 // Usage: node scripts/render.mjs report.html
 
+import { writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createElement } from "react";
@@ -154,6 +155,8 @@ try {
     pages++;
     try {
       const out = renderToString(createElement(Report, { m }));
+      // GNUMONIC_RENDER_DUMP=<dir>: each page's HTML, by the order rendered, to compare reports.
+      if (process.env.GNUMONIC_RENDER_DUMP) writeFileSync(`${process.env.GNUMONIC_RENDER_DUMP}/${String(pages).padStart(5, "0")}.html`, `<!-- ${hash} -->\n${out}`);
       if (out.includes("Not found") === found) throw new Error(found ? "not found" : "expected not to be found");
     } catch (e) {
       failures++;
