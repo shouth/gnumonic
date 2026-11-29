@@ -173,10 +173,14 @@ impl Merged {
 /// Rows of a tree, parents first.
 #[derive(Debug, Default, Serialize)]
 pub struct TreeColumns {
+    /// Delta-coded (crate::columns), as `name`: in a tree written parents
+    /// first, both change little from row to row.
+    #[serde(serialize_with = "crate::columns::delta")]
     parent: Vec<i64>,
     /// INSTANCE (or a template), PLACE, LEFT_OUT or MATCHES.
     what: Vec<u8>,
     /// The name in the details' strings; of what is left out, how many it is.
+    #[serde(serialize_with = "crate::columns::delta")]
     name: Vec<Sid>,
     /// Of a function that some unit optimizes: its number, -1 without one.
     key: Vec<Sid>,

@@ -328,6 +328,31 @@ function indexPassFunctions(t: PassFunctionRows): Map<number, PassFunctions> {
   return index;
 }
 
+/**
+ * Functions by pass node, made from the passes of each function where those
+ * are all there: each function's time in a node with the nodes under it, the
+ * largest first.
+ */
+function passFunctionsOf(t: FunctionPasses, parent: number[]): PassFunctionRows {
+  const inclusive = new Map<number, Map<number, number>>();
+  t.key.forEach((key, i) => {
+    for (let n = t.node[i]; n >= 0; n = parent[n]) {
+      const of = at(inclusive, n, () => new Map<number, number>());
+      of.set(key, (of.get(key) ?? 0) + t.self_ns[i]);
+    }
+  });
+  const out: PassFunctionRows = { node: [], key: [], ns: [], omitted: { node: [], count: [], ns: [] } };
+  for (const n of [...inclusive.keys()].sort((a, b) => a - b)) {
+    const rows = [...inclusive.get(n)!].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+    for (const [key, ns] of rows) {
+      out.node.push(n);
+      out.key.push(key);
+      out.ns.push(ns);
+    }
+  }
+  return out;
+}
+
 /** The parts that only some pages show, as they are read. */
 function onDemandParts(load: <K extends keyof OnDemand>(name: K) => Promise<OnDemand[K]>) {
   const read = new Map<keyof OnDemand, unknown>();
@@ -343,10 +368,10 @@ function onDemandParts(load: <K extends keyof OnDemand>(name: K) => Promise<OnDe
 }
 
 /** The details of units, as they are read. */
-function unitDetails(load: (unit: number) => Promise<UnitDetails>) {
+function unitDetails(load: (unit: number) => Promise<UnitDetails>, passParent: number[]) {
   const index = (d: UnitDetails) => ({
     passes: lazy(() => indexFunctionPasses(d.function_passes)),
-    functions: lazy(() => indexPassFunctions(d.pass_functions)),
+    functions: lazy(() => indexPassFunctions(d.pass_functions ?? passFunctionsOf(d.function_passes, passParent))),
     bodies: lazy(() => bodyNodes(d.body_tree)),
     frontEnd: d.front_end,
   });
@@ -438,7 +463,7 @@ export function buildModel(
   loadRequests: (chunk: number) => Promise<FunctionRequestChunk>,
   loadOnDemand: <K extends keyof OnDemand>(name: K) => Promise<OnDemand[K]>,
 ): Model {
-  const details = unitDetails(loadUnit);
+  const details = unitDetails(loadUnit, view.pass_tree.parent);
   const onDemand = onDemandParts(loadOnDemand);
   const ofFunctions = functionRequests(loadRequests);
   const ofTemplates = templateDetails(loadTemplate);

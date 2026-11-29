@@ -7,6 +7,8 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
+// The parts' coded columns, decoded as the page does (cli/src/columns.rs).
+import { decodeColumns } from "../src/data/columns.ts";
 
 /** A part's data (gzip, base64) by its name, and the names of all. */
 export function reportParts(path) {
@@ -35,7 +37,7 @@ export function readReport(path) {
   const part = (name) => {
     const data = parts.get(name);
     if (data === undefined) throw new Error(`the report has no data (${name})`);
-    return JSON.parse(gunzipSync(Buffer.from(data, "base64")).toString("utf8"));
+    return decodeColumns(JSON.parse(gunzipSync(Buffer.from(data, "base64")).toString("utf8")));
   };
   const main = part("main");
   const strings = [...Array(main.string_parts).keys()].flatMap((i) => part(`strings-${i}`));

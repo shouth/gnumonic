@@ -30,7 +30,7 @@ use crate::scope;
 use crate::strings::{Sid, Strings};
 use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/34";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/37";
 
 /// The parts of the view.
 pub struct View<'a> {
@@ -201,9 +201,12 @@ struct UnitDetails<'a> {
     /// unit-functions limit keeps, at every level by the function-passes limit.
     function_passes: FunctionPasses,
     /// For each pass node, the functions with the most time in it, kept by the
-    /// pass-functions limit.
-    pass_functions: PassFunctions,
-    /// The front end's time in function bodies, from kinds down.
+    /// pass-functions limit; none where `function_passes` has all of them,
+    /// which the page makes it from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pass_functions: Option<PassFunctions>,
+    /// The front end's time in function bodies, from kinds down; empty for a
+    /// unit whose front end is told by files, which has them there.
     body_tree: &'a body_tree::Rows,
 }
 
@@ -1086,6 +1089,8 @@ fn body_trees(
         -1
     };
     for (r, rows) in records.iter().zip(&functions.rows) {
+        // A unit with requests has its front end by files, its bodies among them.
+        let told_by_files = r.requests.is_some();
         // In C++ everything is preprocessed before anything is parsed, so the
         // time in headers and in bodies adds up. In C they alternate: a body
         // in a header is part of the time in that header, so only those in
@@ -1100,7 +1105,10 @@ fn body_trees(
             let (group, name) = (groups + Sid::from(row.group), names + Sid::from(row.name));
             bodies.add(&f, group, name);
         }
-        units.push(body_tree::of_unit(&bodies, &limits, &mut sid));
+        units.push(match told_by_files {
+            true => body_tree::Rows::default(),
+            false => body_tree::of_unit(&bodies, &limits, &mut sid),
+        });
         build.merge(&bodies);
     }
     (body_tree::of_all(&build, &limits, &mut sid), units)
@@ -1120,6 +1128,9 @@ fn passes(
     let pass_limit = limits.get("function-passes");
     let function_limit = limits.get("pass-functions");
     let unit_limit = limits.get("unit-functions");
+    // Where a unit's passes on functions are all there, the page makes its
+    // functions by pass from them.
+    let whole = pass_limit == Limit::All && unit_limit == Limit::All;
     let mut c = PassViews::default();
     let mut nodes = Vec::with_capacity(records.len());
     for (unit, r) in records.iter().enumerate() {
@@ -1166,7 +1177,7 @@ fn passes(
         }
         let details = UnitDetails {
             function_passes: passes,
-            pass_functions: functions.finish(),
+            pass_functions: (!whole).then(|| functions.finish()),
             body_tree: &bodies[unit as usize],
         };
         made.put(format!("unit-{unit}"), &details);

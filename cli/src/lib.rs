@@ -6,6 +6,7 @@
 pub mod body_tree;
 pub mod cache;
 pub mod checks;
+pub mod columns;
 pub mod compiler;
 pub mod copies;
 pub mod dirs;

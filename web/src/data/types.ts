@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The embedded view data (gnumonic.view/32), as built by cli/src/view.rs.
+// The embedded view data, as built by cli/src/view.rs (its schema: load.ts).
 // Columns are parallel arrays; strings are indices into `strings` (-1: none).
+// Some columns are coded in the data to make it smaller (cli/src/columns.rs);
+// these types are of the data as read, the columns decoded (columns.ts).
 
 export type Sid = number;
 
@@ -129,8 +131,8 @@ export interface SourcePart {
 export interface UnitDetails {
   /** Pass times of functions, of as many functions and passes as the report keeps. */
   function_passes: FunctionPasses;
-  /** For each pass node, the functions with the most time in it (inclusive). */
-  pass_functions: PassFunctionRows;
+  /** For each pass node, the functions with the most time in it (inclusive); none where `function_passes` has all of them, to be made from it. */
+  pass_functions?: PassFunctionRows;
   /** The front end's time in function bodies, from kinds down. */
   body_tree: BodyRows;
   /** What its front end does outside of function bodies, in C++ units with samples. */

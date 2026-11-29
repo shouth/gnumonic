@@ -128,6 +128,8 @@ impl<'a> Times<'a> {
 /// passes of a function that the limit keeps, at every level of nesting.
 #[derive(Serialize, Default)]
 pub struct FunctionPasses {
+    /// Delta-coded (crate::columns): a function's rows are together.
+    #[serde(serialize_with = "crate::columns::delta")]
     pub key: Vec<Sid>,
     pub node: Vec<i64>,
     pub self_ns: Vec<u64>,
@@ -227,7 +229,11 @@ impl UnitPasses {
 #[derive(Serialize, Default)]
 pub struct PassFunctions {
     pub node: Vec<i64>,
+    /// Delta-coded (crate::columns), as `ns`: the rows of a node are by time,
+    /// the largest first, so that `ns` only goes down.
+    #[serde(serialize_with = "crate::columns::delta")]
     pub key: Vec<Sid>,
+    #[serde(serialize_with = "crate::columns::delta")]
     pub ns: Vec<u64>,
     pub omitted: PassOmitted,
 }

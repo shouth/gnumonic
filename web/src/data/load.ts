@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { decodeColumns } from "./columns";
 import type { FunctionPart, Main, OnDemand, TemplateDetails, UnitDetails, UnitFrontEnd, View, FunctionRequestChunk } from "./types";
 
-const SCHEMA = "gnumonic.view/34";
+const SCHEMA = "gnumonic.view/37";
 
 /** What not every browser has; it takes a small part of the time. */
 const { fromBase64 } = Uint8Array as { fromBase64?: (text: string) => Uint8Array<ArrayBuffer> };
@@ -64,7 +65,8 @@ function source(name: string): Promise<string> {
 /** Reads a part of the view data. */
 async function part<T>(name: string): Promise<T> {
   const stream = new Blob([decode(await source(name))]).stream().pipeThrough(new DecompressionStream("gzip"));
-  return JSON.parse(await new Response(stream).text()) as T;
+  // Its columns as types.ts has them: some are coded in the data (columns.ts).
+  return decodeColumns(JSON.parse(await new Response(stream).text()) as T);
 }
 
 async function readView(): Promise<View> {
