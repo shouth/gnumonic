@@ -552,7 +552,8 @@ fn notes(out: &mut String, summary: &Summary) {
     if h.own_ns * 10 > b.compiler_wall_ns {
         let _ = writeln!(
             out,
-            "\ngnumonic itself took {} of the compiler runs ({}): not in the times told",
+            "\ngnumonic's callbacks took {} of the compiler runs ({}), more than usual: that is apart from \
+             the times told, but measuring slows GCC down more than its callbacks take, and that is in them",
             duration(h.own_ns),
             percent(h.own_ns, b.compiler_wall_ns)
         );

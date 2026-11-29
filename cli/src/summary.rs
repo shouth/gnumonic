@@ -138,7 +138,9 @@ pub struct Health {
     /// Units where a pass was left open: gnumonic's marks of passes did not
     /// match GCC's.
     pub pass_mismatch_units: usize,
-    /// gnumonic's own time in the compiler runs.
+    /// gnumonic's own time in its callbacks in the compiler runs: measuring
+    /// slows GCC down more than that (GCC's timers, sampling, being called
+    /// after every pass), which is in the times told.
     pub own_ns: u64,
     /// Files of the project the compilers read that changed after the build
     /// started: what is written on their lines is not shown.

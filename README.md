@@ -61,7 +61,10 @@ its lines request; the include map shows what comes in with each header. Lists c
 be filtered by where the preprocessor found the files their rows are of (the
 directories the build searches, down to directories and files in them); the search,
 order and filter are kept in the page's URL. Long C++ names are laid out on hover.
-It needs a browser with `DecompressionStream` (any current one) and loads nothing
+Measuring makes compiles a tenth or so slower (GCC's own timers, which gnumonic
+turns on, sampling the front end every millisecond, and GCC calling gnumonic after
+every pass); the time in gnumonic's callbacks is told apart, the rest is in the
+times told. It needs a browser with `DecompressionStream` (any current one) and loads nothing
 from the network. The session keeps every measurement, and a report directory all
 of it; a standalone report (and the text report) keeps as much as `--limit` allows
 (`--limit 20` keeps up to 20 items per parent in every list, `--limit all`

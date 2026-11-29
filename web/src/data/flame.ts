@@ -80,7 +80,9 @@ function apart(m: Model, unit: number | null, phases: number[]): FlameNode[] {
   const gc = node("garbage collection", "gc", inPhases(m, m.view.units.gc_phases, unit, phases));
   gc.title = "GCC's garbage collection while in this phase; it belongs to no pass, function or header";
   const own = node("gnumonic", "gc", inPhases(m, m.view.units.own_phases, unit, phases));
-  own.title = "gnumonic's own work while measuring; it is in no other block. What it slows down otherwise is not known";
+  own.title =
+    "gnumonic's work in its callbacks while measuring; it is in no other block. Measuring slows GCC down more than this, " +
+    "a tenth or so of a compile in all (GCC's timers it turns on, sampling, GCC calling it after every pass), which is in the other blocks";
   return [gc, own].filter((n) => n.value > 0);
 }
 

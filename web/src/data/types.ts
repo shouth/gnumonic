@@ -225,7 +225,7 @@ export interface Build {
     untimed_ns: number;
     /** Units where the marks of passes did not match GCC's passes. */
     pass_mismatch_units: number;
-    /** gnumonic's own time in the compiler runs. */
+    /** gnumonic's own time in its callbacks in the compiler runs (measuring slows GCC down more than that). */
     own_ns: number;
     /** Files of the project that changed after the build started. */
     changed_files: string[];

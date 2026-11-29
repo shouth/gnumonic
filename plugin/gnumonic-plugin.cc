@@ -39,6 +39,7 @@
 // Standard headers must come before the GCC headers, which poison or redefine
 // several libc identifiers.
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cinttypes>
 #include <csignal>
@@ -329,10 +330,12 @@ enum class Hook
   FileChange,
   DirectiveFiles,
   Samples,
-  Code
+  Code,
+  // Taking a sample, in the signal handler.
+  Sampling
 };
 const char *const kHooks[] = { "pass_start", "pass_end", "body_start", "body_end", "parse_start", "include",
-  "file_change", "directive_files", "samples", "code" };
+  "file_change", "directive_files", "samples", "code", "sampling" };
 constexpr std::size_t kHookCount = sizeof kHooks / sizeof *kHooks;
 
 struct HookStat
@@ -381,12 +384,15 @@ public:
     if (own_depth++ == 0) {
       own_start = now_ns();
     }
+    // The signal handler adds its own time only outside of this.
+    std::atomic_signal_fence(std::memory_order_seq_cst);
   }
   OwnTime(const OwnTime &) = delete;
   OwnTime &operator=(const OwnTime &) = delete;
   ~OwnTime()
   {
-    if (--own_depth > 0) {
+    if (own_depth > 1) {
+      --own_depth;
       return;
     }
     std::uint64_t ns = now_ns() - own_start - own_gc_ns;
@@ -396,6 +402,9 @@ public:
     stat.ns += ns;
     own_phase_ns[current_phase()] += ns;
     own_ns += ns;
+    // Only now may the signal handler add to the same.
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+    own_depth = 0;
   }
   // When the plugin started to work.
   std::uint64_t started() const { return own_start; }
@@ -926,6 +935,9 @@ void on_sample(int, siginfo_t *, void *)
   sample_cpu = cpu;
   // The plugin's own work and garbage collections are known exactly.
   if (own_depth == 0 && !gc_start) {
+    // What taking it takes is the plugin's own too; the frames of passes and
+    // bodies leave it out by own_ns, as that of the plugin's callbacks.
+    std::uint64_t started = now_ns();
     std::size_t n = sample_count;
     std::size_t first = sample_word_count;
     std::size_t at = first;
@@ -947,6 +959,12 @@ void on_sample(int, siginfo_t *, void *)
     } else {
       samples_lost_ns += ns;
     }
+    std::uint64_t took = now_ns() - started;
+    HookStat &stat = hook_stats[static_cast<std::size_t>(Hook::Sampling)];
+    ++stat.count;
+    stat.ns += took;
+    own_phase_ns[current_phase()] += took;
+    own_ns += took;
   }
   errno = saved_errno;
 }

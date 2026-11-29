@@ -130,7 +130,11 @@ function healthNotes(b: Build): string[] {
   if (h.untimed_bodies > 0)
     out.push(`${plural(h.untimed_bodies, "function body")} could not be timed (their start or end was not seen)${h.untimed_ns > 0 ? `; ${dur(h.untimed_ns)} of time is in no body` : ""}.`);
   if (h.pass_mismatch_units > 0) out.push(`In ${plural(h.pass_mismatch_units, "unit")} gnumonic's marks of passes did not match GCC's: some pass times may be off.`);
-  if (h.own_ns * 10 > b.compiler_wall_ns) out.push(`gnumonic itself took ${dur(h.own_ns)} (${pct(h.own_ns, b.compiler_wall_ns)}) of the compiler runs: not in the times told.`);
+  if (h.own_ns * 10 > b.compiler_wall_ns)
+    out.push(
+      `gnumonic's callbacks took ${dur(h.own_ns)} (${pct(h.own_ns, b.compiler_wall_ns)}) of the compiler runs, more than usual: that is apart from the times told, ` +
+        "but measuring slows GCC down more than its callbacks take, and that is in them.",
+    );
   if (h.changed_files.length > 0) {
     const more = h.changed_files.length - 3;
     out.push(`${plural(h.changed_files.length, "file")} of the project changed after the build started (${h.changed_files.slice(0, 3).join(", ")}${more > 0 ? ` and ${more} more` : ""}): what is written on their lines is not shown.`);
