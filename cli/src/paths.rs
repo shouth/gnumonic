@@ -33,6 +33,13 @@ pub fn common_dir<'a>(dirs: impl Iterator<Item = &'a Path>) -> Option<PathBuf> {
     Some(dirs.fold(first, common)).filter(|dir| dir.components().count() > 1)
 }
 
+/// The directory of a build's sources, which a project is below; None when
+/// they share no directory that tells something.
+pub fn sources_root<'a>(sources: impl Iterator<Item = &'a Path>) -> Option<PathBuf> {
+    // A directory in the root tells nothing.
+    common_dir(sources.filter_map(Path::parent)).filter(|dir| dir.components().count() > 2)
+}
+
 /// The source of a compiler run, absolute.
 pub fn source_path(compiler_cwd: &str, main_input: Option<&str>) -> Option<PathBuf> {
     let input = main_input.filter(|s| !s.is_empty())?;

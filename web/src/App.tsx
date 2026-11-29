@@ -12,6 +12,7 @@ import { Overview } from "./pages/Overview";
 import { FunctionsPage, HeadersPage, PassesPage, TemplatesPage, UnitsPage } from "./pages/Lists";
 import { FunctionPage, HeaderPage, TemplatePage, UnitPage } from "./pages/Details";
 import { PassPage } from "./pages/PassPage";
+import { SourcePage } from "./pages/Source";
 
 export function App() {
   const [m, setM] = useState<Model | null>(null);
@@ -55,7 +56,7 @@ export function Report({ m }: { m: Model }) {
           <a className="brand" href={href.overview}>gnumonic</a>
           <nav className="nav">
             {NAV.map((n) => (
-              <a key={n.id} href={n.href} className={n.id === section(page) || n.owns.includes(page.page) ? "active" : ""}>
+              <a key={n.id} href={n.href} className={n.id === section(m, page) || n.owns.includes(page.page) ? "active" : ""}>
                 {n.label}
               </a>
             ))}
@@ -103,9 +104,13 @@ export function Report({ m }: { m: Model }) {
   );
 }
 
-/** The tab a page belongs to: a pass page under the unit it is of, or the overview. */
-function section(page: Page): Page["page"] {
+/** The tab a page belongs to: a pass page under the unit it is of, a file's source with its times, or the overview. */
+function section(m: Model, page: Page): Page["page"] {
   if (page.page === "pass") return page.unit === null ? "passes" : "units";
+  if (page.page === "source") {
+    const file = m.view.sources.file[page.row];
+    return file !== undefined && m.headerMap.has(file) ? "headers" : "units";
+  }
   return page.page;
 }
 
@@ -115,6 +120,7 @@ export function detailsOf(m: Model, page: Page): number[] {
   switch (page.page) {
     case "unit": return page.unit < m.nUnits ? [page.unit] : [];
     case "pass": return page.unit !== null && page.unit < m.nUnits ? [page.unit] : [];
+    case "source": return page.unit !== null && page.unit < m.nUnits ? [page.unit] : [];
     case "function": return of(m.fnMap.get(page.key)?.units.keys());
     default: return [];
   }
@@ -126,6 +132,10 @@ export function detailsOf(m: Model, page: Page): number[] {
 export function partsOf(m: Model, page: Page): (keyof OnDemand)[] {
   if (page.page === "pass" && page.unit === null) return page.node < m.view.pass_tree.parent.length ? [`pass-functions-${page.node}`] : [];
   if (page.page === "header") return ["header-trees"];
+  if (page.page === "source") {
+    if (m.view.sources.kept[page.row] !== "" || page.unit !== null && page.unit >= m.nUnits) return [];
+    return page.unit === null ? ["front-end", `source-${page.row}`] : [`source-${page.row}`];
+  }
   return [];
 }
 
@@ -150,5 +160,6 @@ function Body({ m, page }: { m: Model; page: Page }) {
     case "header": return <HeaderPage key={page.file} m={m} file={page.file} />;
     case "passes": return <PassesPage m={m} />;
     case "pass": return <PassPage key={`${page.node}:${page.unit}`} m={m} node={page.node} unit={page.unit} />;
+    case "source": return <SourcePage key={`${page.row}:${page.unit}`} m={m} row={page.row} unit={page.unit} />;
   }
 }

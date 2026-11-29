@@ -17,7 +17,9 @@ export type Page =
   | { page: "template"; name: number }
   | { page: "header"; file: number }
   /** A pass instance (pass tree node), over all units or in one. */
-  | { page: "pass"; node: number; unit: number | null };
+  | { page: "pass"; node: number; unit: number | null }
+  /** A file of the project (a row of `sources`), as read by all units or by one. */
+  | { page: "source"; row: number; unit: number | null };
 
 /** A row of something in a URL: a whole number, not below 0. */
 function index(text: string): number | null {
@@ -45,6 +47,11 @@ export function parse(hash: string): Page {
         return node === null || unit === null ? { page: "passes" } : { page: "pass", node, unit };
       }
       return parts.length === 2 && ok ? { page: "pass", node: n[0], unit: null } : { page: "passes" };
+    case "sources": {
+      const [row, unit] = [index(parts[1] ?? ""), index(parts[3] ?? "")];
+      if (row === null) return { page: "overview" };
+      return parts.length === 4 && parts[2] === "units" && unit !== null ? { page: "source", row, unit } : { page: "source", row, unit: null };
+    }
     default:
       return { page: "overview" };
   }
@@ -63,6 +70,9 @@ export const href = {
   template: (name: number) => `#/templates/${name}`,
   header: (f: number) => `#/headers/${f}`,
   pass: (node: number, unit: number | null = null) => (unit === null ? `#/passes/${node}` : `#/passes/${node}/units/${unit}`),
+  /** A file of the project, at a line. */
+  source: (row: number, unit: number | null = null, line?: number) =>
+    (unit === null ? `#/sources/${row}` : `#/sources/${row}/units/${unit}`) + (line ? `?line=${line}` : ""),
 };
 
 /**

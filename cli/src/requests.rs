@@ -26,6 +26,7 @@ use serde::Serialize;
 use crate::functions::{Functions, Row as FunctionRow, group_key};
 use crate::invocation::{BodyKind, Invocation, Phase, RequestKind};
 use crate::limits::{Limit, Limits};
+use crate::copies::Copies;
 use crate::paths::Project;
 use crate::records::in_parallel;
 use crate::strings::{Sid, Strings};
@@ -648,6 +649,8 @@ pub struct FileFrontEnd {
 pub struct UnitFiles {
     pub files: Vec<FileFrontEnd>,
     pub placed: Vec<Option<String>>,
+    /// Of an instance, the line of that file that requests it first.
+    pub placed_line: Vec<Option<i64>>,
 }
 
 /// Of the time under a file, what is of the file itself, as including it
@@ -754,35 +757,55 @@ impl Bodies {
     }
 }
 
-/// The lines of source files as they are now, for what a report shows of
-/// them; none of a file that changed since the build started.
-pub struct Sources {
+/// The lines of source files as the build read them, for what a report shows
+/// of them: of the project's, as kept; of others, as they are now, unless
+/// they changed since the build started.
+pub struct Sources<'a> {
     root: std::path::PathBuf,
+    copies: &'a Copies,
     since: Option<std::time::SystemTime>,
     files: HashMap<String, Option<Vec<String>>>,
+    /// Whether anything is told of what is written in files.
+    told: bool,
 }
 
-impl Sources {
-    pub fn new(root: &std::path::Path, since: Option<std::time::SystemTime>) -> Self {
+impl<'a> Sources<'a> {
+    pub fn new(root: &std::path::Path, copies: &'a Copies, since: Option<std::time::SystemTime>) -> Self {
         Sources {
             root: root.to_owned(),
+            copies,
             since,
             files: HashMap::new(),
+            told: true,
         }
+    }
+
+    /// Telling nothing of what is written in files.
+    pub fn untold(mut self) -> Self {
+        self.told = false;
+        self
     }
 
     /// A line, without the space around it and cut to a length.
     fn line(&mut self, path: &str, line: i64) -> Option<String> {
         const LONGEST: usize = 120;
+        if !self.told {
+            return None;
+        }
         let root = &self.root;
-        let since = self.since;
+        let (copies, since) = (self.copies, self.since);
         let lines = self.files.entry(path.to_owned()).or_insert_with(|| {
             let path = root.join(path);
-            let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?;
-            if since.is_none_or(|since| modified > since) {
-                return None;
-            }
-            let text = std::fs::read_to_string(&path).ok()?;
+            let text = match copies.of(&path) {
+                Some(_) => copies.text(&path)?,
+                None => {
+                    let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?;
+                    if since.is_none_or(|since| modified > since) {
+                        return None;
+                    }
+                    std::fs::read_to_string(&path).ok()?
+                }
+            };
             Some(text.lines().map(str::to_owned).collect())
         });
         let index = usize::try_from(line).ok()?.checked_sub(1)?;
@@ -1308,7 +1331,7 @@ impl Analysis<'_> {
     pub fn columns(
         &self,
         limits: &Limits,
-        sources: &mut Sources,
+        sources: &mut Sources<'_>,
         strings: &mut Strings,
         // Each template's details, by its row, as soon as they are made.
         emit: &mut dyn FnMut(usize, TemplateDetails),
@@ -1527,7 +1550,7 @@ impl Analysis<'_> {
         functions: &Functions,
         limits: &Limits,
         files: Files,
-        sources: &mut Sources,
+        sources: &mut Sources<'_>,
         strings: &mut Strings,
         // Each unit's front end, by its record, as soon as it is made.
         emit: &mut dyn FnMut(usize, Option<UnitFrontEnd>),
@@ -1556,6 +1579,7 @@ impl Analysis<'_> {
             let mut itself: HashMap<u32, (u64, u64, u64)> = HashMap::new();
             let mut back_of: HashMap<u32, u64> = HashMap::new();
             let mut placed: Vec<Option<u32>> = vec![None; r.functions.list.len()];
+            let mut placed_line: Vec<Option<i64>> = vec![None; r.functions.list.len()];
             let functions_of = r.functions.iter().zip(rows).zip(&r.functions.requests);
             for (i, ((f, row), &request)) in functions_of.enumerate() {
                 let body = f.body;
@@ -1589,6 +1613,11 @@ impl Analysis<'_> {
                 }
                 if let Some(&Here::File(file)) = path.first() {
                     placed[i] = Some(file);
+                }
+                // The line the instances it is among are under.
+                let before = path.iter().take_while(|h| !matches!(h, Here::Instance(_)));
+                if path.iter().any(|h| matches!(h, Here::Instance(_))) {
+                    placed_line[i] = before.filter_map(|h| if let Here::Line(l) = h { Some(*l) } else { None }).last();
                 }
                 if let Some(file) = of_file_itself(&path) {
                     *back_of.entry(file).or_default() += f.passes_ns;
@@ -1658,6 +1687,7 @@ impl Analysis<'_> {
                     .iter()
                     .map(|f| f.map(|f| files.table[f as usize].clone()))
                     .collect(),
+                placed_line,
             };
             let trees = match make_trees {
                 false => (Part::default(), Vec::new()),
@@ -1795,7 +1825,7 @@ impl Analysis<'_> {
         of: FunctionsRequests,
         keys: &std::collections::HashSet<Sid>,
         limits: &Limits,
-        sources: &mut Sources,
+        sources: &mut Sources<'_>,
     ) -> (Vec<FunctionRequestChunk>, RequestedTotals) {
         let limit = limits.get("front-end");
         let mut chunks: Vec<FunctionRequestChunk> = (0..FUNCTION_CHUNKS)
@@ -1899,7 +1929,7 @@ impl Analysis<'_> {
     /// A place as a page tells it, of the strings: "file:line" (or -1 where
     /// GCC tells no file), what is written there and the function around it
     /// (or -1).
-    fn place_told(&self, place: u32, file_ids: &HashMap<&str, u32>, sources: &mut Sources, strings: &mut Strings) -> (i64, i64, i64) {
+    fn place_told(&self, place: u32, file_ids: &HashMap<&str, u32>, sources: &mut Sources<'_>, strings: &mut Strings) -> (i64, i64, i64) {
         let place = &self.places[place as usize];
         let (file, line) = place.rsplit_once(':').map_or((place.as_str(), 0), |(f, l)| (f, l.parse().unwrap_or(0)));
         if file == "?" {
@@ -1921,7 +1951,7 @@ impl Analysis<'_> {
     /// Where a template's instances that are functions are requested from
     /// first, by place: what the units it is the place of take for them, and
     /// for each of them. The most first, as far as PLACES.
-    fn template_origins(&self, list: &[u32], file_ids: &HashMap<&str, u32>, sources: &mut Sources, strings: &mut Strings) -> TemplateOrigins {
+    fn template_origins(&self, list: &[u32], file_ids: &HashMap<&str, u32>, sources: &mut Sources<'_>, strings: &mut Strings) -> TemplateOrigins {
         // By place: the units, and by function the units with the time in each.
         type ByUnit = Vec<(u32, u64)>;
         let mut by_place: HashMap<u32, (Units, HashMap<u32, ByUnit>)> = HashMap::new();
@@ -2061,7 +2091,7 @@ impl Analysis<'_> {
         &self,
         tree: Tree,
         functions: &Functions,
-        sources: &mut Sources,
+        sources: &mut Sources<'_>,
         strings: &mut Strings,
     ) -> UnitFrontEnd {
         let Tree {
@@ -2316,7 +2346,7 @@ impl Analysis<'_> {
         &self,
         rows: Vec<Row<Item>>,
         functions: bool,
-        sources: &mut Sources,
+        sources: &mut Sources<'_>,
         local: &mut Strings,
     ) -> TreeColumns {
         let mut c = TreeColumns::default();
@@ -2679,7 +2709,7 @@ mod tests {
             let mut details = Vec::new();
         let c = a.columns(
                 &limits,
-                &mut Sources::new(std::path::Path::new("/nowhere"), None),
+                &mut Sources::new(std::path::Path::new("/nowhere"), &Copies::default(), None),
                 &mut strings,
                 &mut |_, d| details.push(d),
             );
@@ -2714,7 +2744,7 @@ mod tests {
         let mut details = Vec::new();
     let c = a.columns(
             &Limits::default(),
-            &mut Sources::new(std::path::Path::new("/nowhere"), None),
+            &mut Sources::new(std::path::Path::new("/nowhere"), &Copies::default(), None),
             &mut strings,
             &mut |_, d| details.push(d),
         );
@@ -2774,7 +2804,7 @@ mod tests {
         let mut details = Vec::new();
     let c = analysis(&records).columns(
             &Limits::default(),
-            &mut Sources::new(std::path::Path::new("/nowhere"), None),
+            &mut Sources::new(std::path::Path::new("/nowhere"), &Copies::default(), None),
             &mut strings,
             &mut |_, d| details.push(d),
         );
@@ -2797,7 +2827,8 @@ mod tests {
         let a = analysis(&records);
         let project = Project::new(std::path::Path::new("/p"), Default::default());
         let functions = functions::analyze(&records, &project);
-        let mut sources = Sources::new(std::path::Path::new("/nowhere"), None);
+        let none = Copies::default();
+        let mut sources = Sources::new(std::path::Path::new("/nowhere"), &none, None);
         let mut fronts = Vec::new();
         a.unit_front_ends(
             &records,
@@ -2872,7 +2903,8 @@ mod tests {
         let a = analysis(&records);
         let project = Project::new(std::path::Path::new("/p"), Default::default());
         let functions = functions::analyze(&records, &project);
-        let mut sources = Sources::new(std::path::Path::new("/nowhere"), None);
+        let none = Copies::default();
+        let mut sources = Sources::new(std::path::Path::new("/nowhere"), &none, None);
         let mut strings = Strings::default();
         let (_, _, of) = a.unit_front_ends(
             &records,
@@ -2921,7 +2953,8 @@ mod tests {
         )
         .unwrap();
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
-        let mut sources = Sources::new(dir.path(), Some(later));
+        let none = Copies::default();
+        let mut sources = Sources::new(dir.path(), &none, Some(later));
         assert_eq!(sources.line("a.cc", 2).as_deref(), Some("return f(1);"));
         assert_eq!(
             sources.line("a.cc", 3).map(|l| l.chars().count()),
@@ -2932,9 +2965,25 @@ mod tests {
         // Changed since: nothing is told of it.
         let earlier = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
         assert_eq!(
-            Sources::new(dir.path(), Some(earlier)).line("a.cc", 2),
+            Sources::new(dir.path(), &none, Some(earlier)).line("a.cc", 2),
             None
         );
+        // Of the project: as kept, whatever the file is now.
+        let session = tempfile::tempdir().unwrap();
+        let reads = [crate::copies::Read::of(
+            serde_json::json!({
+                "process": {"cwd": dir.path()}, "unit": {"main_input": "a.cc"},
+                "time": {"start_ns": u64::MAX}, "includes": null,
+            })
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap()];
+        crate::copies::keep(session.path(), dir.path(), &reads).unwrap();
+        std::fs::write(dir.path().join("a.cc"), "changed\n").unwrap();
+        let copies = Copies::load(session.path()).unwrap();
+        let mut sources = Sources::new(dir.path(), &copies, Some(earlier));
+        assert_eq!(sources.line("a.cc", 2).as_deref(), Some("return f(1);"));
     }
 
     #[test]
@@ -2947,7 +2996,7 @@ mod tests {
         let records = [r];
         let c = analysis(&records).columns(
             &Limits::default(),
-            &mut Sources::new(std::path::Path::new("/nowhere"), None),
+            &mut Sources::new(std::path::Path::new("/nowhere"), &Copies::default(), None),
             &mut Strings::default(),
             &mut |_, _| {},
         );

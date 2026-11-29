@@ -37,7 +37,7 @@ export function UnitPage({ m, u }: { m: Model; u: number }) {
   const self = new Map([[u, wall]]);
   return (
     <div className="page">
-      <PageHead kind="unit" title={m.unitName(u)} mono sub={
+      <PageHead kind="unit" title={m.unitName(u)} mono views={<FileViews m={m} file={U.source[u]} unit={u} shown="times" />} sub={
         <>
           {compiles > 1 && <>One of {compiles} compiles of {m.str(U.source[u])} </>}
           {U.errors[u] && <span className="err">The compiler reported errors.</span>}
@@ -88,11 +88,50 @@ function Inline({ m, keys }: { m: Model; keys: number[] }) {
   );
 }
 
+/** The page of a file of the project's source, at a line; undefined for other files, which have none. */
+export function sourceLink(m: Model, file: number, unit: number | null = null, line?: number): string | undefined {
+  const row = m.sourceRow(file);
+  return row !== undefined ? href.source(row, unit, line) : undefined;
+}
+
+/**
+ * The page of a file's times: of the unit given when the file is its source, else as a header, else of the unit it
+ * is the source of (the list of them, when several are).
+ */
+export function timesLink(m: Model, file: number, unit: number | null = null): string | undefined {
+  if (unit !== null && m.view.units.source[unit] === file) return href.unit(unit);
+  if (m.headerMap.has(file)) return href.header(file);
+  const units = m.unitsOf(file);
+  if (units.length === 1) return href.unit(units[0]);
+  return units.length > 1 ? `${href.units}?q=${encodeURIComponent(m.str(file))}` : undefined;
+}
+
+/** The two pages of a file of the project, its times and its source, one of which is shown; none for other files. */
+export function FileViews({ m, file, unit = null, shown }: { m: Model; file: number; unit?: number | null; shown: "times" | "source" }) {
+  const row = m.sourceRow(file);
+  const times = timesLink(m, file, unit);
+  if (row === undefined || times === undefined) return null;
+  const reads = unit !== null && m.unitsReading(file).includes(unit);
+  const views = [
+    { id: "times", label: "Times", to: times, title: "What compiling it took" },
+    { id: "source", label: "Source", to: href.source(row, reads ? unit : null), title: "What is in it, as the build read it, with what its lines took" },
+  ];
+  return (
+    <nav className="modes page-views" aria-label="Show the file's">
+      {views.map((v) => (
+        <a key={v.id} href={v.to} className={v.id === shown ? "active" : undefined} title={v.title}>{v.label}</a>
+      ))}
+    </nav>
+  );
+}
+
 function DefinedIn({ m, file, line }: { m: Model; file: number; line?: number }) {
   const path = m.str(file);
   if (!path) return <span className="muted">unknown</span>;
   const text = line !== undefined ? `${path}:${line}` : path;
-  return m.headerMap.has(file) ? <a className="mono" href={href.header(file)}>{text}</a> : <span className="mono">{text}</span>;
+  // With a line, its source there; a file alone, the page of its times.
+  const to = line !== undefined ? sourceLink(m, file, null, line) : timesLink(m, file);
+  return to ? <a className="mono name-link" href={to}><Name parts={pathParts(text)} /></a> : <span className="mono">{text}</span>;
 }
 
 export function FunctionPage({ m, k }: { m: Model; k: number }) {
@@ -169,7 +208,6 @@ export function FunctionPage({ m, k }: { m: Model; k: number }) {
 interface OriginRow {
   key: number;
   place: string;
-  header?: number;
   fn?: string;
   text?: string;
   units: number[];
@@ -188,7 +226,7 @@ function Origins({ m, of }: { m: Model; of: FunctionOrigins }) {
   const rows: OriginRow[] = O.place.map((p, i) => {
     const place = p >= 0 ? S[p] : "";
     return {
-      key: i, place, header: p >= 0 ? m.headerOfPlace(place) : undefined,
+      key: i, place,
       fn: O.function[i] >= 0 ? S[O.function[i]] : undefined,
       text: O.text[i] >= 0 ? S[O.text[i]].trim() : undefined,
       units: O.units[i],
@@ -215,7 +253,7 @@ function Origins({ m, of }: { m: Model; of: FunctionOrigins }) {
                   <button className="twisty" aria-label={isOpen ? "Collapse" : "Expand"}>
                     <Icon name="chevron" className={isOpen ? "open" : ""} />
                   </button>
-                  <PlaceLabel r={r} />
+                  <PlaceLabel m={m} r={r} />
                 </span>
                 <span className="bt-bars" title="What the units it is the place of take for it (its body and optimizing it), summed">
                   <span className="bt-bar tone-unit" style={{ width: `calc((100% - 150px) * ${total(r) / most})` }} />
@@ -226,7 +264,11 @@ function Origins({ m, of }: { m: Model; of: FunctionOrigins }) {
                 r.units.map((u) => (
                   <div key={`${r.key}-${u}`} className="bt-row">
                     <span className="bt-name" style={{ paddingLeft: 34 }}>
-                      <a className="bt-label mono name-link" href={href.unit(u)}><Name parts={pathParts(m.unitName(u))} /></a>
+                      {placeIn(m, r.place, u) ? (
+                        <a className="bt-label mono name-link" href={placeIn(m, r.place, u)} title={`${r.place}, as ${m.unitName(u)} read it`}><Name parts={pathParts(m.unitName(u))} /></a>
+                      ) : (
+                        <span className="bt-label mono"><Name parts={pathParts(m.unitName(u))} /></span>
+                      )}
                     </span>
                     <span className="bt-bars" title="What this unit takes for it: its body and optimizing it">
                       <span className="bt-bar tone-unit" style={{ width: `calc((100% - 150px) * ${of_(u) / most})` }} />
@@ -247,15 +289,23 @@ function Origins({ m, of }: { m: Model; of: FunctionOrigins }) {
   );
 }
 
+/** A place as a unit has it: the line in its source as the unit read it; none outside of the project. */
+function placeIn(m: Model, place: string, unit: number): string | undefined {
+  const at = place ? m.sourceAt(place) : undefined;
+  return at && href.source(at.row, unit, at.line);
+}
+
 /** A place in the source: the function around it, its file and line, and what is written there. */
-function PlaceLabel({ r }: { r: { place: string; header?: number; fn?: string; text?: string } }) {
+function PlaceLabel({ m, r }: { m: Model; r: { place: string; fn?: string; text?: string } }) {
+  const source = r.place ? m.sourceAt(r.place) : undefined;
+  const link = source && href.source(source.row, null, source.line);
   return (
     <>
       {r.place ? (
         <span className="bt-label mono">
           {r.fn && <><CppName parts={functionParts(r.fn)} />{" "}</>}
-          {r.header !== undefined ? (
-            <a className="name-link" href={href.header(r.header)} onClick={(e) => e.stopPropagation()}>{r.fn ? r.place.split("/").pop() : r.place}</a>
+          {link !== undefined ? (
+            <a className="name-link" href={link} onClick={(e) => e.stopPropagation()}><Name parts={pathParts(r.fn ? r.place.split("/").pop()! : r.place)} /></a>
           ) : (
             <span className={r.fn ? "muted" : undefined}>{r.fn ? r.place.split("/").pop() : r.place}</span>
           )}
@@ -271,7 +321,6 @@ function PlaceLabel({ r }: { r: { place: string; header?: number; fn?: string; t
 interface TemplateOriginRow {
   key: number;
   place: string;
-  header?: number;
   fn?: string;
   text?: string;
   ns: number;
@@ -290,7 +339,7 @@ function TemplateOrigins({ m, d }: { m: Model; d: TemplateDetails }) {
   const rows: TemplateOriginRow[] = O.place.map((p, i) => {
     const place = p >= 0 ? S[p] : "";
     return {
-      key: i, place, header: p >= 0 ? m.headerOfPlace(place) : undefined,
+      key: i, place,
       fn: O.function[i] >= 0 ? S[O.function[i]] : undefined,
       text: O.text[i] >= 0 ? S[O.text[i]].trim() : undefined,
       ns: O.ns[i], units: O.units[i],
@@ -315,7 +364,7 @@ function TemplateOrigins({ m, d }: { m: Model; d: TemplateDetails }) {
                   <button className="twisty" aria-label={isOpen ? "Collapse" : "Expand"}>
                     <Icon name="chevron" className={isOpen ? "open" : ""} />
                   </button>
-                  <PlaceLabel r={r} />
+                  <PlaceLabel m={m} r={r} />
                 </span>
                 <span className="bt-bars" title="What its instances requested from here take in the units it is the place of (their bodies and optimizing them), summed">
                   <span className="bt-bar tone-unit" style={{ width: `calc((100% - 150px) * ${r.ns / most})` }} />
@@ -348,7 +397,11 @@ function TemplateOrigins({ m, d }: { m: Model; d: TemplateDetails }) {
                         units.map(([u, uns]) => (
                           <div key={`${id}-${u}`} className="bt-row">
                             <span className="bt-name" style={{ paddingLeft: 52 }}>
-                              <a className="bt-label mono name-link" href={href.unit(u)}><Name parts={pathParts(m.unitName(u))} /></a>
+                              {placeIn(m, r.place, u) ? (
+                        <a className="bt-label mono name-link" href={placeIn(m, r.place, u)} title={`${r.place}, as ${m.unitName(u)} read it`}><Name parts={pathParts(m.unitName(u))} /></a>
+                      ) : (
+                        <span className="bt-label mono"><Name parts={pathParts(m.unitName(u))} /></span>
+                      )}
                             </span>
                             <span className="bt-bars" title="What this unit takes for it: its body and optimizing it">
                               <span className="bt-bar tone-unit" style={{ width: `calc((100% - 150px) * ${uns / most})` }} />
@@ -680,7 +733,7 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
   if (!h) return <NotFound />;
   return (
     <div className="page">
-      <PageHead kind="header" title={m.str(file)} mono />
+      <PageHead kind="header" title={m.str(file)} mono views={<FileViews m={m} file={file} shown="times" />} />
       <Section
         title="Front end and optimization"
         aside={<span className="head-value" title="The front end's time for the file, without the files it includes (reading it, its functions' bodies and what it declares), and optimizing the functions defined in it; summed over units; not the instances of templates its lines request, which are where they are requested first">{headerTime(h, "own", true)}</span>}

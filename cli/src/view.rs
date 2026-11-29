@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;
 
+use crate::copies::{Copies, State};
 use crate::body_tree::{self, Bodies, BodyLimits, BodyTrees};
 use crate::functions::Functions;
 use crate::headers::HeaderTotal;
@@ -29,7 +30,7 @@ use crate::scope;
 use crate::strings::{Sid, Strings};
 use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/32";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/33";
 
 /// The parts of the view.
 pub struct View<'a> {
@@ -164,6 +165,8 @@ struct Main<'a> {
     /// Templates, with what they make the front end process.
     templates: RequestColumns,
     timevars: TimevarColumns,
+    /// The files of the project the units read.
+    sources: SourceColumns,
     /// The limits the report was made with, by list (null: all).
     limits: Vec<(&'static str, Limit)>,
 }
@@ -466,6 +469,150 @@ struct IncludeColumns {
     project: Vec<bool>,
 }
 
+/// The files of the project that the units read, and whether what is in them
+/// is in the report: then in the part `source-<row>`.
+#[derive(Serialize, Default)]
+struct SourceColumns {
+    file: Vec<Sid>,
+    /// Why what is in it is not in the report: "changed" while the build read
+    /// it, "not kept" by the session, "left out" of the report; "" when it is.
+    kept: Vec<&'static str>,
+}
+
+/// What a file of the project has in it, as the build read it, and what of
+/// its lines the records tell but its front end's tree.
+#[derive(Serialize, Default)]
+struct SourcePart {
+    text: String,
+    /// The bodies of the functions in it: first and last lines, each once.
+    bodies: Vec<(i64, i64)>,
+    includes: IncludeLines,
+    requested: RequestedLines,
+}
+
+/// The functions that are instances its lines request first, in each unit
+/// (the unit, the line, the function's number in the report), and what each
+/// takes there: the front end in its body, and optimizing it.
+#[derive(Serialize, Default)]
+struct RequestedLines {
+    line: Vec<i64>,
+    unit: Vec<u32>,
+    key: Vec<Sid>,
+    body_ns: Vec<u64>,
+    back_ns: Vec<u64>,
+}
+
+/// The #include directives of a file: the line, the file it names (in the
+/// report's strings; -1 when not known), the units whose compilers read that
+/// file there, and those where it read nothing, the file being read before
+/// (under an include guard or #pragma once).
+#[derive(Serialize, Default)]
+struct IncludeLines {
+    line: Vec<i64>,
+    file: Vec<Sid>,
+    read: Vec<Vec<u32>>,
+    skipped: Vec<Vec<u32>>,
+}
+
+/// The files of the project that the units read; with each that is in the
+/// report, its path to read it by, its row, and what its lines are told of.
+fn project_files(
+    records: &[Invocation],
+    summary: &Summary,
+    by_file: &[requests::UnitFiles],
+    copies: &Copies,
+    with_text: bool,
+    strings: &mut Strings,
+) -> (SourceColumns, Vec<(std::path::PathBuf, usize, SourcePart)>) {
+    let project = &summary.project;
+    let functions = &summary.functions;
+    let mut files = BTreeSet::new();
+    for r in records {
+        let included = r.includes.iter().flat_map(|inc| &inc.files).map(|f| f.path.as_str());
+        for path in included.chain(r.unit.main_input.as_deref()) {
+            if !path.is_empty() && !crate::paths::is_pseudo_file(path) {
+                files.insert(project.display(&r.process.cwd, path));
+            }
+        }
+    }
+    let mut c = SourceColumns::default();
+    let mut read: HashMap<String, (std::path::PathBuf, usize)> = HashMap::new();
+    for file in files.into_iter().filter(|f| project.contains(f)) {
+        let path = project.root().join(&file);
+        let kept = match copies.of(&path) {
+            Some(State::Copy(_)) if with_text => {
+                read.insert(file.clone(), (path, c.file.len()));
+                ""
+            }
+            Some(State::Copy(_)) => "left out",
+            Some(State::Changed) => "changed",
+            Some(State::Unreadable) | None => "not kept",
+        };
+        c.file.push(strings.id(&file));
+        c.kept.push(kept);
+    }
+    // What the records tell of their lines.
+    let mut bodies: HashMap<&str, BTreeSet<(i64, i64)>> = HashMap::new();
+    let mut includes: HashMap<String, BTreeMap<(i64, Sid), (Vec<u32>, Vec<u32>)>> = HashMap::new();
+    let mut requested: HashMap<&str, RequestedLines> = HashMap::new();
+    for (unit, r) in records.iter().enumerate() {
+        let of = &by_file[unit];
+        let functions_of = r.functions.iter().zip(&functions.rows[unit]).enumerate();
+        for (i, (f, row)) in functions_of {
+            let (Some(Some(file)), Some(Some(line)), Some(key)) = (of.placed.get(i), of.placed_line.get(i), row.key) else {
+                continue;
+            };
+            if !read.contains_key(file) {
+                continue;
+            }
+            let lines = requested.entry(file.as_str()).or_default();
+            lines.line.push(*line);
+            lines.unit.push(unit as u32);
+            lines.key.push(key.into());
+            lines.body_ns.push(f.body.map_or(0, |b| b.self_ns));
+            lines.back_ns.push(f.passes_ns);
+        }
+        for (f, row) in r.functions.iter().zip(&functions.rows[unit]) {
+            let (Some(body), Some(file)) = (f.body, row.file) else {
+                continue;
+            };
+            let file = functions.files[file as usize].as_str();
+            if body.end_line >= f.line && read.contains_key(file) {
+                bodies.entry(file).or_default().insert((f.line, body.end_line));
+            }
+        }
+        for edge in crate::include_graph::edges(r) {
+            let from = project.display("", &edge.from.to_string_lossy());
+            if !read.contains_key(&from) {
+                continue;
+            }
+            let to = edge.to.map_or(-1, |to| strings.id(&project.display("", &to.to_string_lossy())));
+            let units = includes.entry(from).or_default().entry((edge.line, to)).or_default();
+            let units = if edge.read { &mut units.0 } else { &mut units.1 };
+            if units.last() != Some(&(unit as u32)) {
+                units.push(unit as u32);
+            }
+        }
+    }
+    let mut parts = Vec::with_capacity(read.len());
+    for (file, (path, row)) in read {
+        let mut part = SourcePart {
+            bodies: bodies.remove(file.as_str()).unwrap_or_default().into_iter().collect(),
+            requested: requested.remove(file.as_str()).unwrap_or_default(),
+            ..SourcePart::default()
+        };
+        for ((line, to), (read, skipped)) in includes.remove(&file).unwrap_or_default() {
+            let lines = &mut part.includes;
+            lines.line.push(line);
+            lines.file.push(to);
+            lines.read.push(read);
+            lines.skipped.push(skipped);
+        }
+        parts.push((path, row, part));
+    }
+    (c, parts)
+}
+
 /// The timevars the reports list.
 #[derive(Serialize, Default)]
 struct TimevarColumns {
@@ -482,7 +629,7 @@ pub fn facts(session: &Session, summary: &Summary, limits: &Limits) -> Facts {
     let records = session.records.as_slice();
     let functions = &summary.functions;
     let requests = requests::analyze(records, functions, &summary.project);
-    let mut sources = requests::Sources::new(summary.project.root(), None);
+    let mut sources = requests::Sources::new(summary.project.root(), &session.copies, None);
     let mut strings = Strings::default();
     let (by_file, _, _) = requests.unit_front_ends(
         records,
@@ -513,7 +660,9 @@ pub fn facts(session: &Session, summary: &Summary, limits: &Limits) -> Facts {
     }
 }
 
-pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> View<'a> {
+/// The view of a report; `with_sources` whether it has what is in the files
+/// of the project.
+pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits, with_sources: bool) -> View<'a> {
     let records = session.records.as_slice();
     let mut strings = Strings::default();
     let functions = &summary.functions;
@@ -528,7 +677,10 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
     let requests = requests::analyze(records, functions, &summary.project);
     // What is written on lines, as long as the files are as the build had them.
     let since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(session.info.started_at);
-    let mut sources = requests::Sources::new(summary.project.root(), Some(since));
+    let mut sources = requests::Sources::new(summary.project.root(), &session.copies, Some(since));
+    if !with_sources {
+        sources = sources.untold();
+    }
     let templates = requests.columns(limits, &mut sources, &mut strings, &mut |row, details| {
         made.put(format!("template-{row}"), &details);
     });
@@ -602,8 +754,12 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         spelled: spelled(records, summary, &mut strings),
         templates,
         timevars: timevars(records, &mut strings),
+        sources: SourceColumns::default(),
         limits: limits.resolved(),
     };
+    let (source_columns, source_texts) =
+        project_files(records, summary, &by_file, &session.copies, with_sources, &mut strings);
+    main.sources = source_columns;
     let optimized = optimized_functions(records, functions, &by_file, &mut strings);
     let unoptimized = unoptimized_functions(records, functions, &optimized, &mut strings);
     let keys: HashSet<Sid> = optimized
@@ -663,6 +819,13 @@ pub fn build<'a>(session: &Session, summary: &'a Summary, limits: &Limits) -> Vi
         front_ends: all_front_ends,
         requested,
     };
+    let texts = in_parallel(&source_texts, |(path, _, _)| session.copies.text(path));
+    for ((_, row, mut part), text) in source_texts.into_iter().zip(texts) {
+        if let Some(text) = text {
+            part.text = text;
+            made.put(format!("source-{row}"), &part);
+        }
+    }
     main.string_parts = string_parts(&strings.table).len();
     let nodes = main.passes.pass_tree.parent.len();
     let pass_functions = std::mem::take(&mut main.passes.pass_functions).by_node(nodes);

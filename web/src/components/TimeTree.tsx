@@ -36,10 +36,10 @@ const frontAndBack = (n: FlameNode) => n.ref === "frontend" || n.ref === "backen
 export function TimeTree({ m, root, unit = null, facts, initiallyOpen = frontAndBack, chart = true }: Props) {
   const tree = useTree(root, initiallyOpen);
   const linkOf = (n: FlameNode) => {
+    if (n.link) return n.link;
     if (typeof n.ref !== "number") return undefined;
     if (n.kind === "header" && m.headerMap.has(n.ref)) return href.header(n.ref);
     if (n.kind === "group") return groupLink(m, n.ref);
-    if (n.kind === "place") return href.header(n.ref);
     if (n.kind === "unit") return href.unit(n.ref);
     if (n.kind === "pass") {
       let u = unit;

@@ -42,8 +42,16 @@ pub enum Form {
 
 /// Writes the report to `path` (a directory or a file, by `form`); returns
 /// its size and the file to open.
-pub fn write(path: &Path, form: Form, session: &Session, summary: &Summary, limits: &Limits) -> Result<(u64, PathBuf)> {
-    let view = view::build(session, summary, limits);
+/// `with_sources`: whether it has what is in the files of the project.
+pub fn write(
+    path: &Path,
+    form: Form,
+    session: &Session,
+    summary: &Summary,
+    limits: &Limits,
+    with_sources: bool,
+) -> Result<(u64, PathBuf)> {
+    let view = view::build(session, summary, limits, with_sources);
     // Those put as they were made, and the rest.
     let made = view.made.finish()?;
     let parts = {

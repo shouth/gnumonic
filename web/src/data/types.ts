@@ -104,6 +104,25 @@ export interface OnDemand {
   [pass: `pass-functions-${number}`]: PassFunctionRows;
   "front-end": UnitFrontEnd;
   "header-trees": { files: Sid[]; trees: UnitFrontEnd[] };
+  /** By row of `sources`. */
+  [source: `source-${number}`]: SourcePart;
+}
+
+/** The files of the project the units read, and why what is in one is not in the report ("" when it is). */
+export interface Sources {
+  file: Sid[];
+  kept: ("" | "changed" | "not kept" | "left out")[];
+}
+
+/** What a file of the project has in it, as the build read it, and what of its lines the records tell but its front end's tree. */
+export interface SourcePart {
+  text: string;
+  /** The bodies of the functions in it: first and last lines. */
+  bodies: [number, number][];
+  /** Its #include directives: the file each names (-1: not known), the units whose compilers read it there, and those where it read nothing, the file being read before. */
+  includes: { line: number[]; file: Sid[]; read: number[][]; skipped: number[][] };
+  /** The functions that are instances its lines request first, in each unit, and what each takes there: the front end in its body, and optimizing it. */
+  requested: { line: number[]; unit: number[]; key: number[]; body_ns: number[]; back_ns: number[] };
 }
 
 /** What only the pages of a unit and of its functions show, read when they do. */
@@ -181,6 +200,7 @@ export interface Main {
   spelled: { file: Sid[]; name: Sid[] };
   templates: Templates;
   timevars: Timevars;
+  sources: Sources;
 }
 
 export interface Phase {

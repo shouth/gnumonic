@@ -239,23 +239,24 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
     // What comes after the build is short, and does not change the exit status.
     let shown = display_relative(&session_dir, &cwd);
     match records::compress(&session_dir) {
-        Ok((0, _)) if ccache => note(
+        Ok(c) if c.runs == 0 && ccache => note(
             "no compiler runs were recorded; ccache may have served every unit from its \
              cache (CCACHE_DISABLE=1 measures every unit)",
         ),
-        Ok((0, _)) => note(
+        Ok(c) if c.runs == 0 => note(
             "no compiler runs were recorded (nothing to compile, a GCC not found by \
              gnumonic, or an environment that does not reach the compiler)",
         ),
-        Ok((runs, errors)) => {
-            if let Some(err) = errors.first() {
+        Ok(c) => {
+            if let Some(err) = c.errors.first() {
                 note(&format!(
                     "{} of the records could not be compressed: {err}",
-                    errors.len()
+                    c.errors.len()
                 ));
             }
-            let plural = if runs == 1 { "" } else { "s" };
-            note(&format!("{runs} compiler run{plural} recorded"));
+            let plural = if c.runs == 1 { "" } else { "s" };
+            note(&format!("{} compiler run{plural} recorded", c.runs));
+            keep_sources(&session_dir, &cwd, &c.reads);
         }
         Err(err) => note(&format!("{err:#}")),
     }
@@ -264,6 +265,27 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
     ));
 
     exit_like(status)
+}
+
+/// Keeps the files of the project that the compilers read, for reports to
+/// show.
+fn keep_sources(session_dir: &Path, cwd: &Path, reads: &[crate::copies::Read]) {
+    match crate::copies::keep(session_dir, cwd, reads) {
+        Ok(kept) => {
+            let plural = |n: usize| if n == 1 { "" } else { "s" };
+            let changed = match kept.changed {
+                0 => String::new(),
+                n => format!("; {n} changed during the build and {} not", if n == 1 { "is" } else { "are" }),
+            };
+            note(&format!(
+                "{} file{} of the project kept ({}){changed}",
+                kept.files,
+                plural(kept.files),
+                crate::report::bytes_short(kept.bytes)
+            ));
+        }
+        Err(err) => note(&format!("the files of the project are not kept: {err:#}")),
+    }
 }
 
 fn note(message: &str) {

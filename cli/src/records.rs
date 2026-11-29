@@ -31,19 +31,37 @@ pub fn dir(session: &Path) -> PathBuf {
 
 /// Compress the records of a session. Returns how many there are; one that
 /// cannot be compressed stays as it is, and is told with the error.
-pub fn compress(session: &Path) -> Result<(usize, Vec<io::Error>)> {
+pub fn compress(session: &Path) -> Result<Compressed> {
     let files = list(session)?;
     let plain: Vec<&PathBuf> = files.iter().filter(|p| !is_compressed(p)).collect();
     let results = in_parallel(&plain, |path| compress_file(path));
-    Ok((
-        files.len(),
-        results.into_iter().filter_map(Result::err).collect(),
-    ))
+    let mut compressed = Compressed {
+        runs: files.len(),
+        ..Compressed::default()
+    };
+    for result in results {
+        match result {
+            Ok(read) => compressed.reads.extend(read),
+            Err(err) => compressed.errors.push(err),
+        }
+    }
+    Ok(compressed)
 }
 
-fn compress_file(path: &Path) -> io::Result<()> {
+/// Of the records compressed: how many there are, what could not be done,
+/// and what each tells of the files its compiler read.
+#[derive(Debug, Default)]
+pub struct Compressed {
+    pub runs: usize,
+    pub errors: Vec<io::Error>,
+    pub reads: Vec<crate::copies::Read>,
+}
+
+fn compress_file(path: &Path) -> io::Result<Option<crate::copies::Read>> {
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    encoder.write_all(&fs::read(path)?)?;
+    let data = fs::read(path)?;
+    let read = crate::copies::Read::of(&data);
+    encoder.write_all(&data)?;
     let target = path.with_extension("json.gz");
     let tmp = path.with_extension("json.gz.tmp");
     let written = fs::write(&tmp, encoder.finish()?).and_then(|()| fs::rename(&tmp, &target));
@@ -51,7 +69,7 @@ fn compress_file(path: &Path) -> io::Result<()> {
         fs::remove_file(&tmp).ok();
         return Err(err);
     }
-    fs::remove_file(path)
+    fs::remove_file(path).map(|()| read)
 }
 
 /// What the beginning of a record tells of a compiler run.
@@ -295,8 +313,8 @@ mod tests {
         };
         assert_eq!(pids(), (vec![1, 2, 3], 1));
 
-        let (n, errors) = compress(session).unwrap();
-        assert_eq!((n, errors.len()), (4, 0));
+        let c = compress(session).unwrap();
+        assert_eq!((c.runs, c.errors.len()), (4, 0));
         let compressed = ["1-9.json.gz", "2-10.json.gz", "2-9.json.gz", "3-9.json.gz"];
         assert_eq!(names(session)[..4], compressed);
         assert_eq!(pids(), (vec![1, 2, 3], 1));
@@ -305,7 +323,7 @@ mod tests {
         fs::write(dir(session).join("5-9.json"), record(5)).unwrap();
         fs::write(dir(session).join("3-9.json"), record(3)).unwrap();
         assert_eq!(pids(), (vec![1, 2, 3, 5], 1));
-        assert_eq!(compress(session).unwrap().0, 5);
+        assert_eq!(compress(session).unwrap().runs, 5);
         assert_eq!(pids(), (vec![1, 2, 3, 5], 1));
     }
 

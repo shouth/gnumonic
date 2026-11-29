@@ -65,7 +65,16 @@ export function SelectionBar(p: { kind?: string; name: ReactNode; title?: string
   );
 }
 
-const ICONS = { info: "M6 1.25a4.75 4.75 0 1 0 0 9.5 4.75 4.75 0 1 0 0-9.5M6 5.5v3M6 3.6v.1", chevron: "M4 2.5 7.5 6 4 9.5", close: "M3 3 9 9M9 3 3 9", up: "M3 7.5 6 4.5 9 7.5", down: "M3 4.5 6 7.5 9 4.5" };
+const ICONS = {
+  /** A function's body. */
+  body: "M4.5 1.5C3 1.5 3.5 5 2 6c1.5 1 1 4.5 2.5 4.5M7.5 1.5C9 1.5 8.5 5 10 6c-1.5 1-1 4.5-2.5 4.5",
+  /** What a line requests. */
+  requests: "M1.5 6h7.5M6.5 3 9.5 6 6.5 9",
+  /** An #include. */
+  include: "M4.5 1.5 3.5 10.5M8.5 1.5l-1 9M2 4.5h8.5M1.5 7.5H10",
+  /** A list. */
+  list: "M4 3h6.5M4 6h6.5M4 9h6.5M1.5 3h.01M1.5 6h.01M1.5 9h.01",
+  info: "M6 1.25a4.75 4.75 0 1 0 0 9.5 4.75 4.75 0 1 0 0-9.5M6 5.5v3M6 3.6v.1", chevron: "M4 2.5 7.5 6 4 9.5", close: "M3 3 9 9M9 3 3 9", up: "M3 7.5 6 4.5 9 7.5", down: "M3 4.5 6 7.5 9 4.5" };
 
 export function Icon({ name, className = "" }: { name: keyof typeof ICONS; className?: string }) {
   return (
@@ -80,7 +89,7 @@ export function Icon({ name, className = "" }: { name: keyof typeof ICONS; class
  * the same height: what kind of thing it is, the title on one line (in full
  * on hover), and one line about it (possibly empty).
  */
-export function PageHead({ title, kind, mono, sub }: { title: ReactNode; kind?: string; mono?: boolean; sub?: ReactNode }) {
+export function PageHead({ title, kind, mono, sub, views }: { title: ReactNode; kind?: string; mono?: boolean; sub?: ReactNode; views?: ReactNode }) {
   if (!kind) {
     return (
       <div className="page-head">
@@ -89,7 +98,8 @@ export function PageHead({ title, kind, mono, sub }: { title: ReactNode; kind?: 
     );
   }
   return (
-    <div className="page-head detail">
+    <div className={"page-head detail" + (views ? " with-views" : "")}>
+      {views}
       <div className="page-kind">{kind}</div>
       <h1 className={mono ? "mono" : ""} title={typeof title === "string" ? title : undefined}>
         {title}

@@ -4,7 +4,7 @@
 // defined as in the text reports (cli/src/summary.rs, functions.rs, headers.rs);
 // nothing here depends on GCC's details.
 
-import type { OnDemand, UnitTimes, BodyRows, FunctionOrigins, FunctionRequestChunk, FunctionRequested, FunctionPasses, PassFunctionRows, Sid, TemplateDetails, UnitDetails, UnitFrontEnd, View } from "./types";
+import type { OnDemand, UnitTimes, BodyRows, FunctionOrigins, FunctionRequestChunk, FunctionRequested, FunctionPasses, PassFunctionRows, Sid, SourcePart, TemplateDetails, UnitDetails, UnitFrontEnd, View } from "./types";
 
 /** Time per unit (unit index → ns). */
 export type PerUnit = Map<number, number>;
@@ -163,7 +163,6 @@ export interface Model {
   templates: TemplateEntry[];
   templateMap: Map<Sid, TemplateEntry>;
   /** The header a place ("path:line") is in, when it has a page. */
-  headerOfPlace(place: string): Sid | undefined;
   timevars: TimevarEntry[];
   headers: HeaderEntry[];
   headerMap: Map<Sid, HeaderEntry>;
@@ -221,6 +220,14 @@ export interface Model {
   /** The same over all units for the functions defined in a file. */
   /** A function by its printed name, when no other has that (names have no parameters). */
   fnByName: Map<Sid, FnEntry>;
+  /** The row of a file of the project in `sources`, which its source page is of. */
+  sourceRow(file: Sid): number | undefined;
+  /** The file of the project a place ("path:line") is in, and the line; undefined for other files. */
+  sourceAt(place: string): { row: number; line: number } | undefined;
+  /** What a file of the project has in it (read with the source page's parts). */
+  sourceOf(row: number): SourcePart;
+  /** The units whose compilers read a file: those it is the source of, or that include it. */
+  unitsReading(file: Sid): number[];
   /** In a unit (details) or over all units (null). */
   passFunctionsOf(unit: number | null, node: number): PassFunctions | undefined;
 }
@@ -532,7 +539,6 @@ export function buildModel(
   const headers = included.filter((h) => !h.source);
   const groups = [...groupMap.values()].sort((a, b) => timeOf(b) - timeOf(a));
   const templateMap = new Map(templates.map((t) => [t.name, t]));
-  const headerPaths = lazy(() => new Map([...headerMap.keys()].map((h) => [str(h), h])));
   const headerMap = new Map(headers.map((h) => [h.file, h]));
   return {
     view, nUnits, str, unitName, passName, wall,
@@ -550,6 +556,30 @@ export function buildModel(
     fns: [...fnMap.values()].sort((a, b) => b.total - a.total),
     fnMap,
     fnByName: onlyByName(fnMap.values()),
+    sourceRow: (() => {
+      const rows = new Map(view.sources.file.map((f, i) => [f, i]));
+      return (file: Sid) => rows.get(file);
+    })(),
+    sourceAt: (() => {
+      const rows = lazy(() => new Map(view.sources.file.map((f, i) => [str(f), i] as const)));
+      return (place: string) => {
+        const at = place.lastIndexOf(":");
+        const row = rows().get(place.slice(0, at));
+        const line = Number(place.slice(at + 1));
+        return row !== undefined && line > 0 ? { row, line } : undefined;
+      };
+    })(),
+    sourceOf: (row) => onDemand.of(`source-${row}`),
+    unitsReading: (() => {
+      const index = lazy(() => {
+        const of = new Map<Sid, Set<number>>();
+        U.source.forEach((s, u) => at(of, s, () => new Set()).add(u));
+        const I = view.includes;
+        I.file.forEach((f, i) => at(of, f, () => new Set()).add(I.unit[i]));
+        return of;
+      });
+      return (file: Sid) => [...(index().get(file) ?? [])].sort((a, b) => a - b);
+    })(),
     bodiesOf: (() => {
       const all = lazy(() => bodyNodes(view.body_tree.all));
       return (unit: number | null) => (unit === null ? all() : details.of(unit).bodies());
@@ -579,7 +609,6 @@ export function buildModel(
     groupMap,
     templates,
     templateMap,
-    headerOfPlace: (place) => headerPaths().get(place.slice(0, place.lastIndexOf(":"))),
     timevars: [...timevarMap.values()].sort((a, b) => b.wall - a.wall),
     headers: headers.filter((h) => h.fromProject),
     headerMap,

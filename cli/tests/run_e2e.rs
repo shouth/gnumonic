@@ -171,6 +171,10 @@ fn check_html(dir: &Path, summary: &[u8]) {
     );
     let page = dir.join("session/report");
     assert!(page.join("index.html").is_file() && page.join("data/main.js").is_file());
+    // The sources, as the session kept them: each a part of its own.
+    for n in 0..3 {
+        assert!(page.join(format!("data/source-{n}.js")).is_file(), "source-{n}");
+    }
     let summary_file = dir.join("summary.json");
     fs::write(&summary_file, summary).unwrap();
     let cli = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -226,6 +230,17 @@ fn check_capture(cxx: &Path) {
         "{}: build failed:\n{}",
         cxx.display(),
         String::from_utf8_lossy(&out.stderr)
+    );
+
+    // The sources are kept, and nothing from the system's directories.
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("3 files of the project kept"), "{stderr}");
+    let copies = gnumonic::copies::Copies::load(&dir.join("session")).unwrap();
+    let dir = fs::canonicalize(dir).unwrap();
+    let dir = dir.as_path();
+    assert_eq!(
+        copies.text(&dir.join("b.cc")).as_deref(),
+        Some("#include <vector>\nint b() { std::vector<int> v(3); return v.size(); }\n")
     );
 
     let recs = records(&dir.join("session"));

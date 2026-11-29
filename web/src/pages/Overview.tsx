@@ -137,7 +137,7 @@ function healthNotes(b: Build): string[] {
     );
   if (h.changed_files.length > 0) {
     const more = h.changed_files.length - 3;
-    out.push(`${plural(h.changed_files.length, "file")} of the project changed after the build started (${h.changed_files.slice(0, 3).join(", ")}${more > 0 ? ` and ${more} more` : ""}): what is written on their lines is not shown.`);
+    out.push(`${plural(h.changed_files.length, "file")} of the project changed while the build read them (${h.changed_files.slice(0, 3).join(", ")}${more > 0 ? ` and ${more} more` : ""}): they are not kept, and what is written on their lines is not shown.`);
   }
   return out;
 }

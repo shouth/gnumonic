@@ -11,10 +11,11 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::checks;
+use crate::copies::{Copies, State};
 use crate::functions::{self, Functions};
 use crate::headers::{self, HeaderTotal};
 use crate::invocation::{Invocation, Phase, Timevar};
-use crate::paths::{Project, common_dir, source_path};
+use crate::paths::{Project, source_path};
 use crate::pch::{self, Pch};
 use crate::records::{self, Head};
 use crate::scope::{self, Scope};
@@ -33,6 +34,8 @@ pub struct Session {
     pub checks: Vec<Head>,
     /// Records that could not be read (e.g. truncated by a crash).
     pub unreadable: Vec<PathBuf>,
+    /// The files of the project as the compilers read them.
+    pub copies: Copies,
 }
 
 /// Compiler runs that are not in a report.
@@ -142,8 +145,8 @@ pub struct Health {
     /// slows GCC down more than that (GCC's timers, sampling, being called
     /// after every pass), which is in the times told.
     pub own_ns: u64,
-    /// Files of the project the compilers read that changed after the build
-    /// started: what is written on their lines is not shown.
+    /// Files of the project that changed while the build read them: they are
+    /// not kept, and what is written on their lines is not shown.
     pub changed_files: Vec<String>,
 }
 
@@ -166,14 +169,11 @@ fn health(session: &Session, project: &Project) -> Health {
             files.insert(project.display(&r.process.cwd, path));
         }
     }
-    let since = std::time::UNIX_EPOCH + std::time::Duration::from_secs(session.info.started_at);
+    let changed = |f: &String| session.copies.of(&project.root().join(f)) == Some(&State::Changed);
     let mut changed: Vec<String> = files
         .into_iter()
         .filter(|f| project.contains(f))
-        .filter(|f| {
-            let modified = std::fs::metadata(project.root().join(f)).and_then(|m| m.modified());
-            modified.is_ok_and(|m| m > since)
-        })
+        .filter(changed)
         .collect();
     changed.sort();
     h.changed_files = changed;
@@ -270,6 +270,7 @@ pub fn load(dir: &Path, scope: Scope, configure_checks: bool) -> Result<Session>
         others,
         checks,
         unreadable: records.unreadable,
+        copies: Copies::load(dir)?,
     })
 }
 
@@ -286,6 +287,7 @@ pub fn load_heads(dir: &Path) -> Result<Session> {
         others,
         checks,
         unreadable: records.unreadable,
+        copies: Copies::load(dir)?,
     })
 }
 
@@ -640,8 +642,7 @@ fn sources_dir<'a>(records: impl IntoIterator<Item = &'a Invocation>) -> Option<
         .filter(|r| !checks::is_check(&r.process.cwd))
         .filter_map(source)
         .collect();
-    // A directory in the root tells nothing.
-    common_dir(sources.iter().filter_map(|s| s.parent())).filter(|dir| dir.components().count() > 2)
+    crate::paths::sources_root(sources.iter().map(PathBuf::as_path))
 }
 
 /// The main input as given to the compiler, made relative to the project root
@@ -815,6 +816,7 @@ pub(crate) mod tests {
             others,
             checks: Vec::new(),
             unreadable: Vec::new(),
+            copies: Copies::default(),
         }
     }
 

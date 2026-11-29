@@ -8,6 +8,7 @@
 import { at, limitNote, once, rowsOf, timeOfFn, type BodyNode, type FnEntry, type FnPasses, type GroupEntry, type Model, type PerUnit, type TemplateEntry } from "./model";
 import type { Sid, TemplateDetails, UnitFrontEnd } from "./types";
 import { plural } from "../format";
+import { href } from "../route";
 
 export type FlameKind = "root" | "phase" | "part" | "list" | "source" | "header" | "group" | "fn" | "pass" | "whole" | "unit" | "request" | "place" | "rest" | "omitted" | "gc";
 
@@ -18,6 +19,8 @@ export interface FlameNode {
   value: number;
   /** Phase name, header file Sid, group Sid or function key Sid. */
   ref?: number | string;
+  /** Where it links to, where `ref` does not tell (a line of a file's source). */
+  link?: string;
   children: FlameNode[];
   /** What the block is, shown on hover. */
   title?: string;
@@ -339,7 +342,7 @@ export function fileTree(m: Model, file: number): FlameNode | null {
   const groups = optimized(m, [...F.placed.keys()].filter((i) => F.placed[i] === file), null);
   // As in a unit's front end, but reading it.
   const tree = m.frontEndOfFile(file);
-  const front = node("front end", "phase", tree?.tree.ns[0] ?? 0, "frontend", tree ? filesOf(m, tree) : []);
+  const front = node("front end", "phase", tree?.tree.ns[0] ?? 0, "frontend", tree ? filesOf(m, tree, null) : []);
   front.title = "What is done for it but reading it: what it declares, its functions' bodies, and what their lines request";
   listedOf(front);
   const back = node("optimization", "phase", sum(groups), "backend", groups);
@@ -410,7 +413,7 @@ function frontEnd(m: Model, unit: number | null, value: number): FlameNode {
     listedOf(front);
   } else {
     // The rest by the files it is for.
-    const files = filesOf(m, byFile);
+    const files = filesOf(m, byFile, unit);
     front.children.push(...files, ...apart(m, unit, [frontEndPhase(m)]));
     // What rounding the samples' parts loses goes to the largest file of the project.
     const left = front.value - front.children.reduce((a, c) => a + c.value, 0);
@@ -426,10 +429,13 @@ function frontEnd(m: Model, unit: number | null, value: number): FlameNode {
  * A unit's front end by the files it is for. What is mostly estimated from
  * samples is marked so; the rest is measured.
  */
-function filesOf(m: Model, f: UnitFrontEnd): FlameNode[] {
+function filesOf(m: Model, f: UnitFrontEnd, unit: number | null): FlameNode[] {
   const t = f.tree;
   const nodes: FlameNode[] = [];
+  // The file each row is of.
+  const fileAt: (Sid | undefined)[] = [];
   t.parent.forEach((parent, i) => {
+    fileAt.push(t.what[i] === 4 ? t.name[i] : parent >= 0 ? fileAt[parent] : undefined);
     const what = t.what[i];
     const value = t.ns[i];
     let n: FlameNode;
@@ -466,6 +472,8 @@ function filesOf(m: Model, f: UnitFrontEnd): FlameNode[] {
       if (t.text[i] >= 0) n.gloss = f.strings[t.text[i]];
       n.glossIsCode = true;
       n.title = t.text[i] >= 0 ? "What this line requests" : "What this line requests (the file changed since the build, or cannot be read)";
+      const row = fileAt[i] === undefined ? undefined : m.sourceRow(fileAt[i]!);
+      if (row !== undefined) n.link = href.source(row, unit, t.line[i]);
     } else if (what === 10) {
       n = node("not divided", "rest", value);
       n.title = "What is left of the front end without preprocessing and function bodies; no samples tell what it is";
@@ -746,7 +754,10 @@ export function requestTree(m: Model, details: TemplateDetails, way: "up" | "dow
     const first = way === "down" && parent === 0 && i > 0 && what === 0;
     const n = first ? instanceNode(name, label, rows.ns[i], undefined) : node(label, "request", rows.ns[i]);
     n.kind = i === 0 ? "root" : what === 1 ? "place" : what === 2 ? "omitted" : what === 3 ? "part" : "request";
-    n.ref = what === 1 ? m.headerOfPlace(label) : rows.key[i] >= 0 ? rows.key[i] : undefined;
+    n.ref = what !== 1 && rows.key[i] >= 0 ? rows.key[i] : undefined;
+    // A place: the line in its source, of a file of the project.
+    const at = what === 1 ? m.sourceAt(label) : undefined;
+    if (at) n.link = href.source(at.row, null, at.line);
     n.unitCount = i === 0 || rows.units[i] < 0 ? undefined : rows.units[i];
     n.samples = rows.samples[i];
     if (what === 1) {

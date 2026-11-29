@@ -54,8 +54,14 @@ end's, estimated (≈) from samples taken every millisecond of wall time, and th
 optimization; a template's page lists its instances, where they are requested from
 first, and what their code is made of. A unit's front end is by the files it is for:
 the bodies of the functions defined in each, what it declares, and what the lines in
-its functions request, with what is written on those lines (as long as the files did
-not change since the build). A header's time is its own (reading it, what it
+its functions request, with what is written on those lines. When the build ends, the
+session keeps the files of the project that the compilers read (those below the
+directory of the sources and those found outside of system directories, as `-I`
+finds them; one that changed while the build read it is not kept), and the HTML
+report shows them as the build read them, with what their lines took: the time of
+what each line requests, the bodies of the functions in it with their front end and
+optimization, and what each `#include` read, over all units or in one
+(`--no-sources` leaves out what is written in files: these and the lines of the trees). A header's time is its own (reading it, what it
 declares, its functions' bodies and their optimization), not that of the instances
 its lines request; the include map shows what comes in with each header. Lists can
 be filtered by where the preprocessor found the files their rows are of (the

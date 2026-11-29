@@ -119,6 +119,11 @@ enum Cmd {
         /// --standalone).
         #[arg(long, value_name = "PATH")]
         out: Option<PathBuf>,
+        /// With --html, leave out what is written in the files: the project's
+        /// sources, which the report otherwise shows as the build read them,
+        /// and the lines its trees tell of.
+        #[arg(long, requires = "html")]
+        no_sources: bool,
         /// How much of the session the HTML report keeps (see --help).
         #[arg(long, value_name = "[LIST=]N|all", requires = "html", long_help = limits::help())]
         limit: Vec<String>,
@@ -201,8 +206,9 @@ fn main() -> ExitCode {
             html,
             standalone,
             out,
+            no_sources,
             limit,
-        }) => report_command(&of, top, brief, configure_checks, html.then_some(standalone), out, &limit),
+        }) => report_command(&of, top, brief, configure_checks, html.then_some(standalone), no_sources, out, &limit),
         None if cli.build.is_empty() => {
             use clap::CommandFactory;
             Cli::command().print_help().ok();
@@ -245,6 +251,7 @@ fn report_command(
     configure_checks: bool,
     // Some with --html: whether standalone.
     html: Option<bool>,
+    no_sources: bool,
     out: Option<PathBuf>,
     limit: &[String],
 ) -> anyhow::Result<()> {
@@ -265,7 +272,7 @@ fn report_command(
             html::Form::Directory => limits.otherwise(limits::Limit::All),
             html::Form::Standalone => limits,
         };
-        let (size, page) = html::write(&path, form, &session, &summary, &limits)?;
+        let (size, page) = html::write(&path, form, &session, &summary, &limits, !no_sources)?;
         drop(_shown);
         eprintln!(
             "gnumonic: wrote the HTML report ({:.1} MB)",

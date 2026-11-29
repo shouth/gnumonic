@@ -563,7 +563,7 @@ fn notes(out: &mut String, summary: &Summary) {
         let more = h.changed_files.len() - shown.len();
         let _ = writeln!(
             out,
-            "\n{} file{} of the project changed after the build started ({}{}): what is written on their lines is not shown",
+            "\n{} file{} of the project changed while the build read them ({}{}): they are not kept, and what is written on their lines is not shown",
             h.changed_files.len(),
             plural(h.changed_files.len()),
             shown.join(", "),
@@ -718,7 +718,7 @@ pub fn bytes(n: u64) -> String {
     }
 }
 
-fn bytes_short(n: u64) -> String {
+pub fn bytes_short(n: u64) -> String {
     if n >= 1024 * 1024 {
         format!("{:.1} MiB", n as f64 / (1024.0 * 1024.0))
     } else {

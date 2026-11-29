@@ -113,6 +113,7 @@ async function checkRoutes(server, wrong) {
   for (const [hash, page] of [
     ["#/units/3", "unit"], ["#/units/-1", "units"], ["#/units/1.5", "units"], ["#/functions/1", "function"], ["#/functions/x", "functions"], ["#/functions/1/2", "functions"], ["#/templates/3", "template"], ["#/templates/x", "templates"],
     ["#/passes/3/units/2", "pass"], ["#/passes/-1/units/0", "passes"], ["#/passes/3/units/-1", "passes"], ["#/passes/3/units/x", "passes"], ["#/nowhere", "overview"],
+    ["#/sources/2", "source"], ["#/sources/2/units/1", "source"], ["#/sources/2?line=4", "source"], ["#/sources/x", "overview"],
   ])
     if (parse(hash).page !== page) wrong(`${hash} leads to ${parse(hash).page} instead of ${page}`);
 }
@@ -157,7 +158,12 @@ try {
     await render(`#/passes/${n}`);
     await render(`#/passes/${n}/units/0`);
   }
-  for (const page of ["units", "functions", "templates", "headers", "passes"]) await render(`#/${page}/999999999`, false);
+  for (const row of view.sources.file.keys().take(40)) {
+    await render(`#/sources/${row}?line=1`);
+    const unit = m.unitsReading(view.sources.file[row])[0];
+    if (unit !== undefined) await render(`#/sources/${row}/units/${unit}`);
+  }
+  for (const page of ["units", "functions", "templates", "headers", "passes", "sources"]) await render(`#/${page}/999999999`, false);
   await m.readDetails(m.units, undefined, undefined, ["front-end", "header-trees"]);
   await checkTrees(server, m, (what) => {
     failures++;
