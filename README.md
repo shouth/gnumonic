@@ -32,8 +32,10 @@ the front end's samples in each, the classes units instantiated, includes and ev
 DuckDB, pandas or SQLite,
 with `configure_check` for such units.
 
-`gnumonic report --html` writes a single self-contained HTML file
-(`report.html` in the session directory) to explore the same data:
+`gnumonic report --html` writes an HTML report (the directory `report` in the
+session directory; open its `index.html`) to explore the same data, reading
+what each page shows as it is opened; with `--standalone` it is one
+self-contained file (`report.html`), to send or keep as one:
 when each compiler ran, what compile time went to, how the project's headers
 get into its units, and lists of units, functions, templates, headers and passes with
 a page for each. Functions are those whose bodies some unit processes or that some
@@ -173,7 +175,8 @@ scripts/package.sh                # build what a release has (musl target)
 
 The HTML report's page is in `web/`; building the CLI builds it and embeds it.
 `npm run dev` there serves it with the data of the report
-`web/dev-data/report.html` (or the file in `GNUMONIC_REPORT`).
+`web/dev-data/report.html` (or the report, a file or a directory, in
+`GNUMONIC_REPORT`).
 
 The end-to-end tests run against the C++ drivers listed in
 `GNUMONIC_TEST_COMPILERS` (':'-separated, default `g++`), and check the HTML

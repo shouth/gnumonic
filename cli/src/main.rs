@@ -106,12 +106,18 @@ enum Cmd {
         /// compiler and the system (CMake's try_compile, say).
         #[arg(long)]
         configure_checks: bool,
-        /// Make an HTML report.
+        /// Make an HTML report: a directory with the page (index.html) and its
+        /// data, which the page reads as it needs it.
         #[arg(long, conflicts_with = "brief")]
         html: bool,
-        /// File to write the report to (default: the terminal, or
-        /// <session>/report.html with --html).
-        #[arg(long, value_name = "FILE")]
+        /// With --html, make one file with the data in it instead, to send
+        /// or keep as one.
+        #[arg(long, requires = "html")]
+        standalone: bool,
+        /// Where to write the report (default: the terminal; with --html, the
+        /// directory <session>/report, or <session>/report.html with
+        /// --standalone).
+        #[arg(long, value_name = "PATH")]
         out: Option<PathBuf>,
         /// How much of the session the HTML report embeds (see --help).
         #[arg(long, value_name = "[LIST=]N|all", requires = "html", long_help = limits::help())]
@@ -193,9 +199,10 @@ fn main() -> ExitCode {
             brief,
             configure_checks,
             html,
+            standalone,
             out,
             limit,
-        }) => report_command(&of, top, brief, configure_checks, html, out, &limit),
+        }) => report_command(&of, top, brief, configure_checks, html.then_some(standalone), out, &limit),
         None if cli.build.is_empty() => {
             use clap::CommandFactory;
             Cli::command().print_help().ok();
@@ -236,21 +243,26 @@ fn report_command(
     top: usize,
     brief: bool,
     configure_checks: bool,
-    html: bool,
+    // Some with --html: whether standalone.
+    html: Option<bool>,
     out: Option<PathBuf>,
     limit: &[String],
 ) -> anyhow::Result<()> {
     let limits = limits::Limits::parse(limit)?;
     let (dir, session) = of.load(configure_checks)?;
     let summary = summary::summarize(&session);
-    if html {
-        let path = out.unwrap_or_else(|| dir.join("report.html"));
-        let size = html::write(&path, &session, &summary, &limits)?;
+    if let Some(standalone) = html {
+        let (form, default) = match standalone {
+            true => (html::Form::Standalone, "report.html"),
+            false => (html::Form::Directory, "report"),
+        };
+        let path = out.unwrap_or_else(|| dir.join(default));
+        let (size, page) = html::write(&path, form, &session, &summary, &limits)?;
         eprintln!(
             "gnumonic: wrote the HTML report ({:.1} MB)",
             size as f64 / 1e6
         );
-        println!("{}", path.display());
+        println!("{}", page.display());
         return Ok(());
     }
     // The lists are those of the HTML report.

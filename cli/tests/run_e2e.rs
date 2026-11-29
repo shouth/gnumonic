@@ -169,7 +169,8 @@ fn check_html(dir: &Path, summary: &[u8]) {
         "{}",
         String::from_utf8_lossy(&html.stderr)
     );
-    let page = dir.join("session/report.html");
+    let page = dir.join("session/report");
+    assert!(page.join("index.html").is_file() && page.join("data/main.js").is_file());
     let summary_file = dir.join("summary.json");
     fs::write(&summary_file, summary).unwrap();
     let cli = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -447,7 +448,7 @@ fn check_scope(dir: &Path) {
     let text = fs::read_to_string(dir.join("r.txt")).unwrap();
     assert!(text.contains(": 2 of 3 compiler runs with GCC "), "{text}");
 
-    let (ok, path, _) = gnumonic(&["report", "a.cc", "--html", "--out", "a.html"]);
+    let (ok, path, _) = gnumonic(&["report", "a.cc", "--html", "--standalone", "--out", "a.html"]);
     assert!(ok && path == "a.html\n");
     let page = run(Command::new("node")
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/scripts/render.mjs"))
