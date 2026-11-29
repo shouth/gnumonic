@@ -70,8 +70,11 @@
 #include <input.h>
 #include <langhooks.h>
 #include <memmodel.h>
+// In this order, each needing the one before: not sorted.
+// clang-format off
 #include <rtl.h>
 #include <emit-rtl.h>
+// clang-format on
 #include <options.h>
 #include <opts.h>
 #include <pass_manager.h>
@@ -1043,7 +1046,7 @@ void start_sampling()
   }
   samples = XNEWVEC(Sample, kMaxSamples);
   sample_words = XNEWVEC(Word, kMaxSampleWords);
-  struct sigaction action {};
+  struct sigaction action = {};
   action.sa_sigaction = on_sample;
   action.sa_flags = SA_SIGINFO | SA_RESTART;
   sigemptyset(&action.sa_mask);
