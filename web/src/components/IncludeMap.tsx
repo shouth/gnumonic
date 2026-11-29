@@ -7,13 +7,14 @@
 // pointer; names are shown as on a map, the heaviest first, more the nearer. Lines are
 // drawn with WebGL for every view; boxes as SVG above them, on a layer that
 // moving the map only moves, drawn anew when it zooms.
-// Boxes are filled by their time, the more the stronger; those of headers are
-// hatched: they overlap, as headers include the same files. A file or an
+// Boxes are filled by their time, the more the stronger, by phase as elsewhere
+// (the front end, then optimization); their ground tells the kind of file.
+// Those of headers are hatched: they overlap, as headers include the same files. A file or an
 // include that is selected shows the paths through it.
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
 import type { Model } from "../data/model";
-import { arrange, highlightEdge, highlightNode, type Highlight, type IncludeMap as Graph, type MapEdge, type MapNode } from "../data/includeMap";
+import { arrange, highlightEdge, highlightNode, pairOf, type Highlight, type IncludeMap as Graph, type MapEdge, type MapNode } from "../data/includeMap";
 import type { Sid } from "../data/types";
 import { dur, pathParts, plural } from "../format";
 import { href } from "../route";
@@ -56,9 +57,6 @@ const HALO = 5;
 /** How wide a box is on the screen (but its margins) when names are cut to it. */
 const WIDE_ENOUGH = 80;
 
-/** How near to a line the pointer is at it, on the screen. */
-const NEAR = 5;
-
 
 /** Where the view is: a point of the map at (x, y) on the screen is at (x, y) * k + (dx, dy). */
 interface View {
@@ -69,29 +67,15 @@ interface View {
 
 
 
-/** The line at a place of the map, within a distance, of those allowed. */
-function lineAt(lines: { edge: MapEdge; curve: Curve }[], x: number, y: number, near: number, allowed: (e: MapEdge) => boolean): MapEdge | null {
-  let best: MapEdge | null = null;
-  let least = near * near;
-  for (const { edge, curve: [x0, y0, x1, y1, x2, y2, x3, y3] } of lines) {
-    // A curve is inside the box of its points.
-    if (x < Math.min(x0, x1, x2, x3) - near || x > Math.max(x0, x1, x2, x3) + near) continue;
-    if (y < Math.min(y0, y3) - near || y > Math.max(y0, y3) + near || !allowed(edge)) continue;
-    const steps = Math.ceil((Math.abs(x3 - x0) + Math.abs(y3 - y0)) / near) + 8;
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const s = 1 - t;
-      const dx = s * s * s * x0 + 3 * s * s * t * x1 + 3 * s * t * t * x2 + t * t * t * x3 - x;
-      const dy = s * s * s * y0 + 3 * s * s * t * y1 + 3 * s * t * t * y2 + t * t * t * y3 - y;
-      const d = dx * dx + dy * dy;
-      if (d <= least) [best, least] = [edge, d];
-    }
-  }
-  return best;
+/** Two files selected together, and the paths from one to the other (none when neither leads to the other). */
+interface Pair {
+  a: MapNode;
+  b: MapNode;
+  paths: ReturnType<typeof pairOf>;
 }
-
-type Target = MapNode | MapEdge;
+type Target = MapNode | MapEdge | Pair;
 const isEdge = (t: Target): t is MapEdge => "id" in t;
+const isPair = (t: Target): t is Pair => "paths" in t;
 
 const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 /** A name cut to so many letters. */
@@ -178,7 +162,12 @@ function overlapping(a: Rect, b: Rect): [number, number] {
 
 const KINDS = { source: "Units", project: "Project headers", external: "Headers from outside" };
 
-const same = (a: Target | null, b: Target) => !!a && isEdge(a) === isEdge(b) && (isEdge(a) ? a.id === (b as MapEdge).id : a.file === (b as MapNode).file);
+const same = (a: Target | null, b: Target) => {
+  if (!a || isEdge(a) !== isEdge(b) || isPair(a) !== isPair(b)) return false;
+  if (isEdge(a)) return a.id === (b as MapEdge).id;
+  if (isPair(a)) return a.a === (b as Pair).a && a.b === (b as Pair).b;
+  return a.file === (b as MapNode).file;
+};
 const clamp = (k: number) => Math.min(ZOOM[1], Math.max(ZOOM[0], k));
 
 interface Props {
@@ -194,7 +183,8 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
   const [outer, room] = useWidth(1150);
   const pointer = usePointer<{ title: string; text: string }>(outer);
   const hatch = "im" + useId().replace(/\W/g, "");
-  const [hovered, setHovered] = useState<Target | null>(null);
+  // The file under the pointer.
+  const [under, setUnder] = useState<MapNode | null>(null);
   const [selected, setSelected] = useState<Target | null>(null);
 
   const layout = useMemo(() => {
@@ -283,23 +273,54 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
     paint(v);
   }, [v.dx, v.dy, v.k]);
 
-  const show = (t: Target | null) => (t ? (isEdge(t) ? highlightEdge(graph, t) : highlightNode(graph, t)) : null);
+  const show = (t: Target | null): Highlight | null => {
+    if (!t) return null;
+    if (isEdge(t)) return highlightEdge(graph, t);
+    if (isPair(t)) return t.paths?.light ?? { nodes: new Set([t.a.file, t.b.file]), edges: new Set() };
+    return highlightNode(graph, t);
+  };
+  const name = (n: MapNode) => m.str(n.file);
+  // On a page of a file, that file is the first selected, always: a click selects a second one connected to it, the
+  // include between them or the paths from one to the other, and the pointer shows what it would. Elsewhere a click
+  // selects a file.
+  const first = focus === undefined ? null : graph.nodes.get(focus) ?? null;
+  const pairing = !!first;
+  const select = (t: Target | null) => setSelected(t);
+  const connected = useMemo(() => (first ? highlightNode(graph, first).nodes : null), [graph, first]);
+  const pairs = (n: MapNode) => !!first && n !== first && !!connected?.has(n.file);
+  const pairWith = (a: MapNode, b: MapNode): Target =>
+    graph.edges.find((e) => e.from === a && e.to === b) ?? graph.edges.find((e) => e.from === b && e.to === a) ?? { a, b, paths: pairOf(graph, a, b) };
+  const hovered = useMemo((): Target | null => {
+    if (!under) return null;
+    if (!pairing) return under;
+    return pairs(under) ? pairWith(first!, under) : null;
+  }, [graph, under, pairing, first, connected]);
   const active = hovered ?? selected;
   const light = useMemo(() => show(active), [graph, active]);
   const fixed = useMemo(() => show(selected), [graph, selected]);
 
-  const name = (n: MapNode) => m.str(n.file);
+  // What shift-clicking a file would select.
+  const pairTip = (n: MapNode) => {
+    if (!pairs(n)) return { title: base(name(n)), text: `Not connected to ${base(name(first!))}` };
+    const t = pairWith(first!, n);
+    if (isEdge(t)) return { title: `${base(name(t.from))} includes ${base(name(t.to))}`, text: "Click to select this include" };
+    const [a, b] = isPair(t) && t.paths ? [t.paths.above, t.paths.below] : [first!, n];
+    return { title: `${base(name(a))} leads to ${base(name(b))}`, text: "Click to select the paths between them" };
+  };
   const leave = () => {
-    setHovered(null);
+    setUnder(null);
     pointer.leave();
   };
-  const click = (t: Target) => setSelected(same(selected, t) ? null : t);
+  const click = (n: MapNode) => {
+    if (!pairing) return select(same(selected, n) ? null : n);
+    if (!pairs(n)) return;
+    const t = pairWith(first!, n);
+    select(same(selected, t) ? null : t);
+  };
   const what = (n: MapNode) =>
     n.kind === "source"
       ? `${dur(n.value)} compiling` + (single ? "" : ` in ${plural(n.units.size, "unit")}`)
       : `${dur(n.value)} with includes` + (single ? "" : `, in ${plural(n.units.size, "unit")}`);
-  const about = (e: MapEdge) =>
-    single ? (e.read.size ? "It read the file" : "The file was already read") : `in ${plural(e.units.size, "unit")}; it read the file in ${e.read.size}, in the others that was already read`;
 
   const lines = useMemo(() => {
     const curve = (e: MapEdge): Curve => {
@@ -348,39 +369,15 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
     layer.current?.set("sel", light ? of(sel) : []);
     const [strong, middle] = part ? [0.6, 0.15] : [0.3, 0.075];
     looks.current = [
-      ["all", { color: "var(--muted)", alpha: light ? (part ? 0.15 : 0.2) : 1, fade: [strong, middle], width: 1.2 }],
-      ["on", { color: "var(--accent)", alpha: part ? 0.8 : 0.7, width: 1.2 }],
-      ["other", { color: "var(--ph-opt)", alpha: 0.9, width: 1.2 }],
-      ["sel", { color: "var(--accent)", alpha: 1, width: 2.2 }],
+      // While something is lit, the rest far back, so that what is lit stands out.
+      ["all", { color: "var(--muted)", alpha: light ? (part ? 0.06 : 0.08) : 1, fade: [strong, middle], width: 1.2 }],
+      // In a color of their own, not of the phases that fill the boxes.
+      ["on", { color: "var(--path)", alpha: part ? 0.75 : 0.7, width: 1.3 }],
+      ["other", { color: "var(--path-other)", alpha: 0.9, width: 1.2 }],
+      ["sel", { color: "var(--path)", alpha: 1, width: 2.2 }],
     ];
     paint(current());
   }, [lines, light, active, part, scheme, room, height]);
-
-  // Lines can be pointed at only while something is selected, and only its:
-  // of all of them, looking for the one at the pointer is slow.
-  const pickable = useMemo(() => (fixed ? lines.filter(({ edge }) => fixed.edges.has(edge.id) || !!fixed.other?.has(edge.id)) : []), [lines, fixed]);
-  const lineUnder = (ev: MouseEvent) => {
-    if (pickable.length === 0 || (ev.target as Element).closest(".im-node, .im-zoom")) return null;
-    const r = outer.current!.getBoundingClientRect();
-    const c = current();
-    const [mx, my] = [(ev.clientX - r.left - c.dx) / c.k, (ev.clientY - r.top - c.dy) / c.k];
-    return lineAt(pickable, mx, my, NEAR / c.k, () => true);
-  };
-  const point = (ev: MouseEvent) => {
-    if (from.current?.moved || (ev.target as Element).closest(".im-node")) return;
-    if (pickable.length === 0) {
-      if (hovered && isEdge(hovered)) setHovered(null);
-      return;
-    }
-    const e = lineUnder(ev);
-    if (e !== hovered && (e || (hovered && isEdge(hovered)))) setHovered(e);
-    if (e) pointer.point(ev, { title: `${base(name(e.from))} includes ${base(name(e.to))}`, text: about(e) });
-    else if (pointer.at) pointer.leave();
-  };
-  const clickLine = (ev: MouseEvent) => {
-    const e = lineUnder(ev);
-    if (e) click(e);
-  };
 
   // The map moves under the view as it is dragged; a drag is no click.
   const [dragging, setDragging] = useState(false);
@@ -500,10 +497,10 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
         <g
           key={n.file}
           transform={`translate(${x(n.column)} ${layout.y.get(n)})`}
-          className={"im-node " + n.kind + (!light || light.nodes.has(n.file) ? "" : " dim") + (active && same(active, n) ? " sel" : "") + (n.file === focus ? " focus" : "") + (!inBoxes && labeled.has(n) ? " named" : "")}
-          onMouseEnter={() => !from.current?.moved && setHovered(n)}
+          className={"im-node " + n.kind + (!light || light.nodes.has(n.file) ? "" : " dim") + (active && same(active, n) ? " sel" : "") + (n.file === focus ? " focus" : "") + (!inBoxes && labeled.has(n) ? " named" : "") + (pairing && !pairs(n) ? " inert" : "")}
+          onMouseEnter={() => !from.current?.moved && setUnder(n)}
           onMouseLeave={leave}
-          onMouseMove={(ev) => !from.current?.moved && pointer.point(ev, { title: name(n), text: what(n) })}
+          onMouseMove={(ev) => !from.current?.moved && pointer.point(ev, pairing ? pairTip(n) : { title: name(n), text: what(n) })}
           onClick={() => click(n)}
         >
           {n.file === focus && <rect className="here" x={-6} y={-6} width={WIDE + 12} height={BOX + 12} rx={8} />}
@@ -516,15 +513,15 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
           {n.kind !== "source" && <rect className="over" width={Math.max(WIDE * share(n), 2)} height={BOX} rx={3} fill={`url(#${hatch})`} />}
         </g>
       )),
-    [graph, layout, light, active, selected, focus, hatch, labeled, inBoxes],
+    [graph, layout, light, active, selected, focus, hatch, labeled, inBoxes, pairing, first, connected],
   );
   return (
     <div className={"include-map" + (part ? " part" : "") + (full ? " full" : "")}>
       {selected && fixed ? (
-        <Selected m={m} target={selected} light={fixed} edges={graph.edges} single={single} focus={focus} onClose={() => setSelected(null)} />
+        <Selected m={m} target={selected} light={fixed} edges={graph.edges} single={single} focus={focus} onClose={() => select(null)} />
       ) : (
         <div className="im-bar">
-          <Legend single={single} most={layout.max.project} />
+          <Legend single={single} pairs={focus !== undefined} />
         </div>
       )}
       <div
@@ -545,9 +542,6 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
             height={layout.height * v.k}
             role="img"
             aria-label="Includes of the project"
-            className={hovered && isEdge(hovered) ? "on-line" : undefined}
-            onMouseMove={point}
-            onClick={clickLine}
           >
             <defs>
               <pattern id={hatch} className="im-hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -580,7 +574,7 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
           </Tooltip>
         )}
       </div>
-      <p className="im-hint muted">Drag to move; zoom with the wheel, a pinch or the buttons. The nearer, the more names; the heaviest show first.</p>
+      <p className="im-hint muted">Drag to move; zoom with the wheel, a pinch or the buttons. The nearer, the more names; the heaviest show first.{" "}{focus === undefined ? "Click a file to select it." : `Click a file connected to ${base(m.str(focus))} for the include between them, or the paths from one to the other.`}</p>
     </div>
   );
 }
@@ -606,34 +600,52 @@ function IconButton({ icon, onClick, label }: { icon: keyof typeof ICONS; onClic
   );
 }
 
-function Legend({ single, most }: { single: boolean; most: number }) {
+/** What the map shows, by what it is drawn with: the files' boxes, their fill, the includes' lines. */
+function Legend({ single, pairs }: { single: boolean; pairs: boolean }) {
+  const all = single ? "" : ", in all units";
   return (
     <div className="im-legend">
-      <span title="Filled by the time of its compiler run, without garbage collection and gnumonic's own; at the end, orange, its optimization phases">
-        <i className="im-swatch source" /> unit
-      </span>
-      <span title={"Filled by what it and all it includes bring: the front end's time for them (reading them, their functions' bodies and what they declare), and at the end, orange, optimizing the functions defined in them; not the instances of templates their lines request, which are where they are requested first" + (single ? "" : ", in all units") + "; partly estimated from samples"}>
-        <i className="im-swatch project" /> project header
-      </span>
-      <span title={"Filled by what it and all it includes bring: the front end's time and optimization" + (single ? "" : ", in all units") + "; partly estimated from samples"}>
-        <i className="im-swatch external" /> header from outside
-      </span>
-      <span title="Optimizing the functions defined in the files, but templates' instances. A function inlined into another is optimized as part of that one, in its file">
-        <i className="im-swatch back" /> optimization
-      </span>
-      <span title="A full box of a header">full: {dur(most)}</span>
-      <span title={single ? "The include read the file" : "The include read the file in some unit"}>
-        <i className="im-sample" /> read
-      </span>
-      <span title={single ? "The file was already read" : "In no unit did the include read the file: it was already read"}>
-        <i className="im-sample skipped" /> already read
-      </span>
-      <span title="With a file or an include selected: the paths through it">
-        <i className="im-dot" /> selected path
-      </span>
-      <span title="With an include selected: the other paths to the file it names, in the units that have it">
-        <i className="im-dot other" /> other path
-      </span>
+      <div className="im-legend-row">
+        <span className="im-legend-group">Files</span>
+        <span title="A unit's source: its compiler run">
+          <i className="im-swatch source" /> unit
+        </span>
+        <span title="A header of the project">
+          <i className="im-swatch project" /> project header
+        </span>
+        <span title="A header from outside of the project, as the project includes it">
+          <i className="im-swatch external" /> from outside
+        </span>
+        <span className="im-legend-group">Time</span>
+        <span title={"The front end's: of a header, reading it and all it includes, their functions' bodies and what they declare" + all + ", partly estimated from samples; of a unit, its compiler run but the optimization phases"}>
+          <i className="im-swatch front" /> front end
+        </span>
+        <span title={"Optimizing the functions defined in the files, but templates' instances, which are where they are requested first" + all + "; of a unit, its optimization phases"}>
+          <i className="im-swatch back" /> optimization
+        </span>
+        <span title="A header's time is that of the files it includes too, which other headers include as well: the times of boxes overlap, and do not add up">
+          <i className="im-swatch overlap" /> overlapping
+        </span>
+      </div>
+      <div className="im-legend-row">
+        <span className="im-legend-group">Includes</span>
+        <span title={single ? "The include read the file" : "The include read the file in some unit"}>
+          <i className="im-sample" /> read
+        </span>
+        <span title={single ? "The file was already read" : "In no unit did the include read the file: it was already read"}>
+          <i className="im-sample skipped" /> already read
+        </span>
+        {pairs && (
+          <>
+            <span title="With a file selected: the include between them, or the paths from one to the other">
+              <i className="im-sample path" /> selected
+            </span>
+            <span title="With a file selected: the paths to the one below that do not go through the include, or the file above">
+              <i className="im-sample other" /> other paths
+            </span>
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -697,6 +709,38 @@ function Selected(p: {
             <Fact value={other} label="other paths" title={others} kind="other" />
             <Fact value={target.units.size - other} label="no other path" title={none} />
           </>
+        )}
+      </SelectionBar>
+    );
+  }
+  if (isPair(target)) {
+    const { a, b, paths } = target;
+    const [above, below] = paths ? [paths.above, paths.below] : [a, b];
+    const outside = below.kind === "external" ? "; headers from outside can lead to it as well, which is not shown" : "";
+    const pairOthers = `Includes that do not go through ${base(m.str(above.file))} lead to ${base(m.str(below.file))} too, in these units` + outside;
+    const pairNone = `Only through ${base(m.str(above.file))} does ${base(m.str(below.file))} come in, in these units` + outside;
+    const name = (
+      <>
+        {named(above, base(m.str(above.file)))} <span className="muted">{paths ? "leads to" : "and"}</span> {named(below, base(m.str(below.file)))}
+      </>
+    );
+    return (
+      <SelectionBar kind="paths" name={name} mono links={pages([above, below])} onClose={onClose}>
+        {paths ? (
+          <>
+            {!single && <Fact value={paths.units} label={paths.units === 1 ? "unit" : "units"} title={`Units in which ${m.str(above.file)} leads to ${m.str(below.file)} along includes`} />}
+            <Fact value={light.edges.size} label={light.edges.size === 1 ? "include" : "includes"} title="Includes on the paths from one to the other" />
+            {single ? (
+              <Fact value={light.otherUnits ? "other" : "no other"} label="paths to it" title={light.otherUnits ? pairOthers : pairNone} kind={light.otherUnits ? "other" : undefined} />
+            ) : (
+              <>
+                <Fact value={light.otherUnits ?? 0} label="other paths" title={pairOthers} kind="other" />
+                <Fact value={paths.units - (light.otherUnits ?? 0)} label="no other path" title={pairNone} />
+              </>
+            )}
+          </>
+        ) : (
+          <span className="im-fact">Neither leads to the other{single ? "" : " in any unit"}.</span>
         )}
       </SelectionBar>
     );

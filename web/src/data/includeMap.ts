@@ -80,35 +80,8 @@ export const buildIncludeMap = once((m: Model): IncludeMap | null => {
     if (list) list.push(e);
     else byUnit.set(u, [e]);
   }
-  // Depth: the longest way from a source, without going around a circle.
-  const next = new Map<MapNode, MapNode[]>();
-  for (const e of edges) {
-    if (e.to.kind !== "project") continue;
-    const list = next.get(e.from);
-    if (list) list.push(e.to);
-    else next.set(e.from, [e.to]);
-  }
-  const order: MapNode[] = [];
-  const state = new Map<MapNode, 1 | 2>();
-  const back = new Set<string>();
-  const visit = (n: MapNode) => {
-    state.set(n, 1);
-    for (const t of next.get(n) ?? []) {
-      if (state.get(t) === 1) back.add(n.file + ":" + t.file);
-      else if (!state.has(t)) visit(t);
-    }
-    state.set(n, 2);
-    order.push(n);
-  };
-  for (const n of nodes.values()) if (n.kind === "source" && !state.has(n)) visit(n);
-  for (const n of nodes.values()) if (n.kind !== "external" && !state.has(n)) visit(n);
-  order.reverse();
-  for (const n of order) if (n.kind === "project") n.column = Math.max(n.column, 1);
-  for (const n of order) for (const t of next.get(n) ?? []) if (!back.has(n.file + ":" + t.file)) t.column = Math.max(t.column, n.column + 1);
-  const deepest = Math.max(0, ...order.map((n) => n.column));
+  const deepest = layColumns(nodes.values(), edges);
   for (const n of nodes.values()) {
-    if (n.kind === "external") n.column = deepest + 1;
-    if (n.kind === "source") n.column = 0;
     const header = m.included.get(n.file);
     if (n.kind === "source" || !header) continue;
     Object.assign(n, timeOf(header));
@@ -124,6 +97,46 @@ export const buildIncludeMap = once((m: Model): IncludeMap | null => {
   }
   return { nodes, edges, columns: deepest + 2, byUnit };
 });
+
+/**
+ * Puts files in columns by their includes: sources first, then the project's headers by the longest way from a source
+ * (without going around a circle), so that every include goes to the right, and headers from outside last. Returns
+ * the deepest column of the project's.
+ */
+function layColumns(nodes: Iterable<MapNode>, edges: MapEdge[]): number {
+  const list = [...nodes];
+  const next = new Map<MapNode, MapNode[]>();
+  for (const e of edges) {
+    if (e.to.kind !== "project") continue;
+    const to = next.get(e.from);
+    if (to) to.push(e.to);
+    else next.set(e.from, [e.to]);
+  }
+  const order: MapNode[] = [];
+  const state = new Map<MapNode, 1 | 2>();
+  const back = new Set<string>();
+  const visit = (n: MapNode) => {
+    state.set(n, 1);
+    for (const t of next.get(n) ?? []) {
+      if (state.get(t) === 1) back.add(n.file + ":" + t.file);
+      else if (!state.has(t)) visit(t);
+    }
+    state.set(n, 2);
+    order.push(n);
+  };
+  for (const n of list) if (n.kind === "source" && !state.has(n)) visit(n);
+  for (const n of list) if (n.kind !== "external" && !state.has(n)) visit(n);
+  order.reverse();
+  for (const n of list) n.column = 0;
+  for (const n of order) if (n.kind === "project") n.column = 1;
+  for (const n of order) for (const t of next.get(n) ?? []) if (!back.has(n.file + ":" + t.file)) t.column = Math.max(t.column, n.column + 1);
+  const deepest = Math.max(0, ...order.map((n) => n.column));
+  for (const n of list) {
+    if (n.kind === "external") n.column = deepest + 1;
+    if (n.kind === "source") n.column = 0;
+  }
+  return deepest;
+}
 
 /** A set of units: which lead where is told for all of them at once. */
 type Bits = Uint32Array;
@@ -170,7 +183,7 @@ function indexOf(map: IncludeMap): Index {
  * The edges reached from a file in some units, along the edges each unit has
  * or against them, with the units they are reached in.
  */
-function follow(map: IncludeMap, start: MapNode, units: Bits, backwards: boolean, without?: MapEdge): Map<MapEdge, Bits> {
+function follow(map: IncludeMap, start: MapNode, units: Bits, backwards: boolean, without?: MapEdge, avoid?: MapNode): Map<MapEdge, Bits> {
   const index = indexOf(map);
   const next = backwards ? index.to : index.from;
   const reached = new Map<MapNode, Bits>([[start, units.slice()]]);
@@ -184,6 +197,7 @@ function follow(map: IncludeMap, start: MapNode, units: Bits, backwards: boolean
       if (e === without) continue;
       const has = index.bits.get(e)!;
       const t = backwards ? e.from : e.to;
+      if (t === avoid) continue;
       const there = at(reached, t, () => new Uint32Array(has.length));
       const on = at(edges, e, () => new Uint32Array(has.length));
       let more = false;
@@ -263,16 +277,10 @@ function unitTime(m: Model, u: number): Times {
   return { value, own: value, back, backOwn: back };
 }
 
-/** A part of a graph: edges with the units they are in there, and the nodes at their ends. Columns that get empty are left out. */
+/** A part of a graph: edges with the units they are in there, and the nodes at their ends, in columns laid out anew. */
 function part(nodes: Iterable<MapNode>, edges: { edge: MapEdge; units: Set<number> }[], time: (n: MapNode) => Times): IncludeMap {
   const list = [...new Set(nodes)];
-  const used = [...new Set(list.map((n) => n.column))].sort((a, b) => a - b);
-  const copy = new Map<MapNode, MapNode>(
-    list.map((n) => {
-      const t = time(n);
-      return [n, { ...n, ...t, column: used.indexOf(n.column), units: new Set<number>() }];
-    }),
-  );
+  const copy = new Map<MapNode, MapNode>(list.map((n) => [n, { ...n, ...time(n), units: new Set<number>() }]));
   const byUnit = new Map<number, MapEdge[]>();
   const out = edges.map(({ edge, units }) => {
     const e: MapEdge = { id: edge.id, from: copy.get(edge.from)!, to: copy.get(edge.to)!, units, read: new Set([...units].filter((u) => edge.read.has(u))) };
@@ -285,6 +293,10 @@ function part(nodes: Iterable<MapNode>, edges: { edge: MapEdge; units: Set<numbe
     }
     return e;
   });
+  // Columns of its own, by its includes only; without those that get empty.
+  layColumns(copy.values(), out);
+  const used = [...new Set([...copy.values()].map((n) => n.column))].sort((a, b) => a - b);
+  for (const n of copy.values()) n.column = used.indexOf(n.column);
   return { nodes: new Map([...copy.values()].map((n) => [n.file, n])), edges: out, columns: used.length, byUnit };
 }
 
@@ -383,4 +395,49 @@ export function crossings(map: IncludeMap, y: Map<MapNode, number>): number {
     for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) if (list[i][0] < list[j][0] && list[i][1] > list[j][1]) count++;
   }
   return count;
+}
+
+/** Two files selected together: the one above (that leads to the other), and the one below. */
+export interface MapPair {
+  above: MapNode;
+  below: MapNode;
+}
+
+/**
+ * The paths from one file down to another, in the units that have both: the edges on them, and the units with such a
+ * path; and, as of an include, the other paths to the one below that do not go through the one above, in those units.
+ * Null when neither leads to the other.
+ */
+export function pairOf(map: IncludeMap, a: MapNode, b: MapNode): (MapPair & { light: Highlight; units: number }) | null {
+  const units = bitsOf([...a.units].filter((u) => b.units.has(u)), indexOf(map).units);
+  for (const [above, below] of [[a, b], [b, a]]) {
+    const down = follow(map, above, units, false);
+    const up = follow(map, below, units, true);
+    const on = new Map<MapEdge, Bits>();
+    const reached = new Uint32Array(units.length);
+    for (const [e, bits] of down) {
+      const there = up.get(e);
+      if (!there) continue;
+      const both = bits.map((word, i) => word & there[i]);
+      if (both.every((word) => word === 0)) continue;
+      on.set(e, both);
+      if (e.to === below) both.forEach((word, i) => (reached[i] |= word));
+    }
+    if (on.size === 0) continue;
+    const light = highlight([above, below], on.keys());
+    light.other = new Set();
+    // Includes that lead to the one below without the one above, from a unit's source.
+    const otherUnits = new Uint32Array(units.length);
+    for (const [e, bits] of follow(map, below, reached, true, undefined, above)) {
+      if (e.from.kind === "source") bits.forEach((word, i) => (otherUnits[i] |= word));
+      const path = on.get(e);
+      if (!path || bits.some((word, i) => (word & ~path[i]) !== 0)) {
+        light.other.add(e.id);
+        light.nodes.add(e.from.file);
+      }
+    }
+    light.otherUnits = unitsIn(otherUnits).size;
+    return { above, below, light, units: unitsIn(reached).size };
+  }
+  return null;
 }

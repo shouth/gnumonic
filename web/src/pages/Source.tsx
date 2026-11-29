@@ -398,7 +398,7 @@ function LineBar({ m, line, data, unit, body, onClose }: {
         <Fact value={dur(data.declarations)} label="declarations" title="Parsing what the file declares and defines, outside of function bodies" />
         <Fact value={dur(sum((b) => b.front))} label="bodies" title="The front end in the bodies of the functions defined here (those that are not instances of templates)" />
         <Fact value={dur(sum((b) => b.back))} label="optimization" title="Optimizing the functions defined here, but instances of templates, which are where they are requested first" />
-        <Fact value={dur([...data.lines.values()].reduce((a, r) => a + Math.max(0, requestTotal(r)), 0))} label="requested by its lines" kind="other" title="Apart from its own time: what its lines request first (the front end's time for instances of templates and what they need, and optimizing the functions among them), which depends on what was requested before" />
+        <Fact value={dur([...data.lines.values()].reduce((a, r) => a + Math.max(0, requestTotal(r)), 0))} label="requested by its lines" kind="aside" title="Apart from its own time: what its lines request first (the front end's time for instances of templates and what they need, and optimizing the functions among them), which depends on what was requested before" />
       </SelectionBar>
     );
   }
