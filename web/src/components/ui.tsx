@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { PLACEHOLDER, prettyName, reservedParts } from "../names";
 import type { NameParts } from "../format";
 import { href } from "../route";
 
@@ -117,5 +119,86 @@ export function Name({ parts }: { parts: NameParts }) {
       <span className="nm-core">{core}</span>
       {post && <span className="nm-post">{post}</span>}
     </span>
+  );
+}
+
+/** Text with the names the standard reserves for the implementation shown fainter. */
+function Reserved({ text }: { text: string }) {
+  return (
+    <>
+      {reservedParts(text).map((p, i) => (p.reserved ? <span key={i} className="nm-reserved">{p.text}</span> : p.text))}
+    </>
+  );
+}
+
+/**
+ * A C++ name, as `Name` shows it but with the implementation's reserved names fainter; on hover, laid out on lines,
+ * with what comes again written once, and as GCC tells it. `full` is the whole name when `parts` are of a
+ * shortened one.
+ */
+export function CppName({ parts, full }: { parts: NameParts; full?: string }) {
+  const [pre, core, post] = parts;
+  const name = full ?? pre + core + post;
+  const at = useRef<HTMLSpanElement>(null);
+  const [shown, setShown] = useState<DOMRect | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const later = (f: () => void, ms: number) => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(f, ms);
+  };
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const open = () => later(() => at.current && setShown(at.current.getBoundingClientRect()), 400);
+  const close = () => later(() => setShown(null), 150);
+  return (
+    <span className="nm" ref={at} onMouseEnter={open} onMouseLeave={close}>
+      {pre && <span className="nm-pre"><Reserved text={pre} /></span>}
+      <span className="nm-core">{core}</span>
+      {post && <span className="nm-post"><Reserved text={post} /></span>}
+      {shown && createPortal(<NamePop name={name} at={shown} onEnter={() => window.clearTimeout(timer.current)} onLeave={close} />, document.body)}
+    </span>
+  );
+}
+
+/** A line of a laid-out name: reserved names fainter, short names for what comes again marked. */
+function PrettyLine({ line }: { line: string }) {
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const m of line.matchAll(PLACEHOLDER)) {
+    parts.push(<Reserved key={at} text={line.slice(at, m.index)} />);
+    parts.push(<span key={`p${m.index}`} className="nm-placeholder">{m[0].slice(1, -1)}</span>);
+    at = m.index + m[0].length;
+  }
+  parts.push(<Reserved key={at} text={line.slice(at)} />);
+  return <div>{parts}</div>;
+}
+
+function NamePop({ name, at, onEnter, onLeave }: { name: string; at: DOMRect; onEnter: () => void; onLeave: () => void }) {
+  const pretty = prettyName(name);
+  // Below the name, or above it near the bottom of the window; within the window's width.
+  const below = at.bottom < window.innerHeight * 0.6;
+  const left = Math.max(8, Math.min(at.left, window.innerWidth - 620));
+  const style = below ? { left, top: at.bottom + 6 } : { left, bottom: window.innerHeight - at.top + 6 };
+  return (
+    <div className="name-pop" style={style} onMouseEnter={onEnter} onMouseLeave={onLeave} onClick={(e) => e.stopPropagation()}>
+      <div className="name-pop-code mono">
+        {pretty.lines.map((l, i) => (
+          <PrettyLine key={i} line={l} />
+        ))}
+        {pretty.defs.map((d) => (
+          <div key={d.name} className="name-pop-def">
+            <span className="muted">where </span>
+            <span className="nm-placeholder">{d.name.slice(1, -1)}</span>
+            <span className="muted"> = </span>
+            {d.lines.map((l, i) => (
+              <PrettyLine key={i} line={(i > 0 ? "    " : "") + l} />
+            ))}
+          </div>
+        ))}
+      </div>
+      <div className="name-pop-raw">
+        <span className="muted">As GCC tells it</span>
+        <div className="mono">{name}</div>
+      </div>
+    </div>
   );
 }

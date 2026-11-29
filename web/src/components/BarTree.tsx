@@ -9,7 +9,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { FlameNode } from "../data/flame";
 import { dur, estimate, functionParts, pathParts, pct, plural } from "../format";
 import { colorClass, unitsOf } from "./Flame";
-import { Fact, Icon, Name, SelectionBar } from "./ui";
+import { Fact, Icon, CppName, Name, SelectionBar } from "./ui";
 
 const STEP = 10;
 
@@ -199,7 +199,7 @@ export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
               onClick={() => tree.select(n)}
               onMouseEnter={() => tree.hover(n)}
             >
-              <span className="bt-name" style={{ paddingLeft: Math.max(r.depth - 1, 0) * INDENT }} title={n.title ? `${n.label}: ${n.title}` : n.label}>
+              <span className="bt-name" style={{ paddingLeft: Math.max(r.depth - 1, 0) * INDENT }} title={CPP_KINDS.has(n.kind) ? n.title : n.title ? `${n.label}: ${n.title}` : n.label}>
                 {n !== root && (
                   <button
                     className="twisty"
@@ -251,6 +251,9 @@ function few(n: FlameNode): string | undefined {
   return n.samples !== undefined && n.samples < 100 ? plural(n.samples, "sample") : undefined;
 }
 
+/** Kinds of rows named by a C++ name, which tells itself on hover. */
+const CPP_KINDS = new Set<FlameNode["kind"]>(["group", "request", "fn"]);
+
 function nameOf(n: FlameNode, name = n.label) {
   if (n.parent === undefined) return name;
   switch (n.kind) {
@@ -259,7 +262,7 @@ function nameOf(n: FlameNode, name = n.label) {
     case "unit": return <Name parts={pathParts(name)} />;
     case "group":
     case "request":
-    case "fn": return <Name parts={functionParts(name)} />;
+    case "fn": return <CppName parts={functionParts(name)} />;
     case "pass": return <Name parts={["", name, ""]} />;
     default: return name;
   }

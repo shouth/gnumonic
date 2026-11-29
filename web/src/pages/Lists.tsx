@@ -8,7 +8,7 @@ import { timeOfFn, type FnEntry, type HeaderEntry, type Model, type TemplateEntr
 import { abbreviate, bytes, dur, functionParts, headerTime, partlyEstimated, pathParts, pct, plural } from "../format";
 import { href } from "../route";
 import { Table } from "../components/Table";
-import { Name, PageHead } from "../components/ui";
+import { CppName, Name, PageHead } from "../components/ui";
 
 export function UnitName({ m, u }: { m: Model; u: number }) {
   return (
@@ -91,7 +91,7 @@ function FunctionsByTime({ m, modes }: { m: Model; modes: ReactNode }) {
         sort="itself"
         search={(f) => m.str(f.name)}
         columns={[
-          { id: "name", label: "Function", value: (f) => m.str(f.name), render: (f) => <span className="mono" title={m.str(f.name)}><Name parts={functionParts(m.str(f.name))} /></span> },
+          { id: "name", label: "Function", value: (f) => m.str(f.name), render: (f) => <span className="mono"><CppName parts={functionParts(m.str(f.name))} /></span> },
           {
             id: "itself", label: "Time", num: true, bar: true,
             title: "The front end's time in its body (blue) and its optimization (orange), summed over units; measured, and rows do not overlap",
@@ -136,7 +136,7 @@ function FunctionsByCode({ m, modes }: { m: Model; modes: ReactNode }) {
         sort="code"
         search={(f) => m.str(f.name)}
         columns={[
-          { id: "name", label: "Function", value: (f) => m.str(f.name), render: (f) => <span className="mono" title={m.str(f.name)}><Name parts={functionParts(m.str(f.name))} /></span> },
+          { id: "name", label: "Function", value: (f) => m.str(f.name), render: (f) => <span className="mono"><CppName parts={functionParts(m.str(f.name))} /></span> },
           {
             id: "code", label: "Instructions", num: true, bar: true,
             title:
@@ -177,7 +177,7 @@ export function TemplatesPage({ m }: { m: Model }) {
         sort="own"
         search={(t) => m.str(t.name)}
         columns={[
-          { id: "name", label: "Template", value: (t) => m.str(t.name), render: (t) => <span className="mono" title={m.str(t.name)}><Name parts={functionParts(abbreviate(m.str(t.name)))} /></span> },
+          { id: "name", label: "Template", value: (t) => m.str(t.name), render: (t) => <span className="mono"><CppName parts={functionParts(abbreviate(m.str(t.name)))} full={m.str(t.name)} /></span> },
           {
             id: "own", label: "Time", num: true, bar: true,
             title: "The front end's time processing its instances, without the instances they request (blue, estimated from samples), and optimizing those that are functions (orange), summed over units; rows do not overlap",

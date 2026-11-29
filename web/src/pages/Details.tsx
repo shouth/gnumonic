@@ -15,7 +15,7 @@ import { Table } from "../components/Table";
 import { IncludeMap } from "../components/IncludeMap";
 import { buildIncludeMap, mapAround, mapOfUnit } from "../data/includeMap";
 import { Timeline } from "../components/Timeline";
-import { Fact, FoldedSection, Icon, Name, NotFound, PageHead, Section, SelectionBar } from "../components/ui";
+import { Fact, FoldedSection, Icon, CppName, Name, NotFound, PageHead, Section, SelectionBar } from "../components/ui";
 import { UnitBars } from "../components/UnitBars";
 import { TimeTree } from "../components/TimeTree";
 import { fileTree, functionTree, functionTreeByUnit, functionUnits, requestTree, unitTree } from "../data/flame";
@@ -108,7 +108,7 @@ export function FunctionPage({ m, k }: { m: Model; k: number }) {
   const origins = m.originsOf(k);
   return (
     <div className="page">
-      <PageHead kind="function" title={m.str(f.name)} mono sub={
+      <PageHead kind="function" title={<CppName parts={functionParts(m.str(f.name))} />} mono sub={
         <>
           <DefinedIn m={m} file={f.file} line={f.line} />
           {m.templateMap.has(f.group) && <> · instance of <a className="mono" href={href.template(f.group)}>{abbreviate(m.str(f.group), 60)}</a></>}
@@ -210,7 +210,7 @@ function Origins({ m, of }: { m: Model; of: FunctionOrigins }) {
           const isOpen = open.has(r.key);
           return (
             <Fragment key={r.key}>
-              <div className="bt-row" onClick={() => toggle(r.key)} title={[r.place, r.fn, r.text].filter(Boolean).join("\n")}>
+              <div className="bt-row" onClick={() => toggle(r.key)} title={[r.place, r.text].filter(Boolean).join("\n")}>
                 <span className="bt-name">
                   <button className="twisty" aria-label={isOpen ? "Collapse" : "Expand"}>
                     <Icon name="chevron" className={isOpen ? "open" : ""} />
@@ -253,7 +253,7 @@ function PlaceLabel({ r }: { r: { place: string; header?: number; fn?: string; t
     <>
       {r.place ? (
         <span className="bt-label mono">
-          {r.fn && <><Name parts={functionParts(r.fn)} />{" "}</>}
+          {r.fn && <><CppName parts={functionParts(r.fn)} />{" "}</>}
           {r.header !== undefined ? (
             <a className="name-link" href={href.header(r.header)} onClick={(e) => e.stopPropagation()}>{r.fn ? r.place.split("/").pop() : r.place}</a>
           ) : (
@@ -310,7 +310,7 @@ function TemplateOrigins({ m, d }: { m: Model; d: TemplateDetails }) {
           const isOpen = open.has(String(r.key));
           return (
             <Fragment key={r.key}>
-              <div className="bt-row" onClick={() => toggle(String(r.key))} title={[r.place, r.fn, r.text].filter(Boolean).join("\n")}>
+              <div className="bt-row" onClick={() => toggle(String(r.key))} title={[r.place, r.text].filter(Boolean).join("\n")}>
                 <span className="bt-name">
                   <button className="twisty" aria-label={isOpen ? "Collapse" : "Expand"}>
                     <Icon name="chevron" className={isOpen ? "open" : ""} />
@@ -334,7 +334,7 @@ function TemplateOrigins({ m, d }: { m: Model; d: TemplateDetails }) {
                             <Icon name="chevron" className={fnOpen ? "open" : ""} />
                           </button>
                           {m.fnMap.has(k) ? (
-                            <a className="bt-label mono name-link" href={href.fn(k)} onClick={(e) => e.stopPropagation()}><Name parts={functionParts(nameOf(k))} /></a>
+                            <a className="bt-label mono name-link" href={href.fn(k)} onClick={(e) => e.stopPropagation()}><CppName parts={functionParts(nameOf(k))} /></a>
                           ) : (
                             <span className="bt-label mono">{nameOf(k)}</span>
                           )}
@@ -426,7 +426,7 @@ function InlinedIntoTemplate({ m, fns, own, ofInlined }: { m: Model; fns: FnEntr
               ) : r.group < 0 ? (
                 <span className="muted" title="Each a small part of them, or more than this report keeps">other functions inlined</span>
               ) : (
-                <span className="mono" title={m.str(r.group)}><Name parts={functionParts(m.str(r.group))} /></span>
+                <span className="mono"><CppName parts={functionParts(m.str(r.group))} /></span>
               ),
           },
           { id: "insns", label: "Instructions", num: true, bar: true, tone: "back", value: (r) => r.insns, render: (r) => n(r.insns) },
@@ -482,7 +482,7 @@ function CodeTable({ m, rows, noun, of }: { m: Model; rows: CodeRow[]; noun: str
       columns={[
         {
           id: "name", label: of, value: name,
-          render: (r) => (r.fn !== undefined ? <span className="mono" title={name(r)}><Name parts={functionParts(name(r))} /></span> : <span className="muted" title={r.title}>{name(r)}</span>),
+          render: (r) => (r.fn !== undefined ? <span className="mono"><CppName parts={functionParts(name(r))} /></span> : <span className="muted" title={r.title}>{name(r)}</span>),
         },
         { id: "insns", label: "Instructions", num: true, bar: true, tone: "back", value: (r) => r.insns, render: (r) => count(r.insns) },
         { id: "copies", label: "Copies", num: true, title: "Copies inlining left", value: (r) => r.copies ?? 0, render: (r) => (r.copies ? count(r.copies) : "–") },
@@ -549,7 +549,7 @@ export function TemplatePage({ m, name }: { m: Model; name: number }) {
     });
   return (
     <div className="page">
-      <PageHead kind={TEMPLATE_KINDS[t.kind]} title={m.str(name)} mono sub={
+      <PageHead kind={TEMPLATE_KINDS[t.kind]} title={<CppName parts={functionParts(m.str(name))} />} mono sub={
         <>
           <DefinedIn m={m} file={t.file} line={t.line || undefined} />
         </>
@@ -572,7 +572,7 @@ export function TemplatePage({ m, name }: { m: Model; name: number }) {
           sort="time"
           limit={20}
           columns={[
-            { id: "name", label: "Instance", value: (r) => r.label, render: (r) => <span className="mono" title={r.label}><Name parts={functionParts(r.label)} /></span> },
+            { id: "name", label: "Instance", value: (r) => r.label, render: (r) => <span className="mono"><CppName parts={functionParts(r.label)} /></span> },
             {
               id: "time", label: "Time", num: true, bar: true,
               title: "The front end's time processing it, without what it requests (blue, estimated from samples), and optimizing it (orange), summed over units",
@@ -635,7 +635,7 @@ function TemplateCode({ m, name }: { m: Model; name: number }) {
         sort="code"
         limit={12}
         columns={[
-          { id: "name", label: "Instance", value: (f) => m.str(f.name), render: (f) => <span className="mono" title={m.str(f.name)}><Name parts={functionParts(m.str(f.name))} /></span> },
+          { id: "name", label: "Instance", value: (f) => m.str(f.name), render: (f) => <span className="mono"><CppName parts={functionParts(m.str(f.name))} /></span> },
           {
             id: "code", label: "Instructions", num: true, bar: true,
             title: "What GCC compiled it to, summed over units: its own (solid), and the copies inlining left of it in other functions (hatched), which are in those functions' instructions as well",
