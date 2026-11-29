@@ -252,6 +252,8 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .fl-gc text { fill: var(--muted); }
 .bt-all { border: 0; background: none; padding: 0; margin-left: 12px; font: inherit; color: var(--accent); cursor: pointer; }
 .bt-all:hover { text-decoration: underline; }
+.bt-only-fewer { cursor: default; }
+.bt-only-fewer .bt-all { margin-left: 0; }
 
 /* Include map */
 .im-view { position: relative; overflow: hidden; cursor: grab; border: 1px solid var(--line); border-radius: 4px; touch-action: none; user-select: none; }

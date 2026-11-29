@@ -132,25 +132,28 @@ function hash(s: string): number {
   return Math.abs(h);
 }
 
+/** Whether a block is of optimization: the phase it is in. */
+function inBack(n: FlameNode): boolean {
+  let a = n.parent;
+  while (a && a.kind !== "phase") a = a.parent;
+  return a?.ref === "backend";
+}
+
 /** The color of a block, shared with the bars of the table. */
 export function colorClass(n: FlameNode): string {
   switch (n.kind) {
     case "root": return "fl-root";
     case "rest": return "fl-rest";
     case "phase": return n.ref === "frontend" ? "fl-front" : n.ref === "backend" ? "fl-back" : "fl-other";
-    case "part": return "fl-front";
-    case "list": {
-      // That of the phase it is in.
-      let a = n.parent;
-      while (a && a.kind !== "phase") a = a.parent;
-      return a?.ref === "backend" ? "fl-back" : "fl-front";
-    }
+    // That of the phase it is in.
+    case "part":
+    case "list": return inBack(n) ? "fl-back" : "fl-front";
     case "whole": return "fl-back";
-    case "header": return "fl-h" + (hash(n.label) % 3);
+    case "header": return (inBack(n) ? "fl-c" : "fl-h") + (hash(n.label) % 3);
     case "group":
     case "fn": return "fl-c" + (hash(n.label) % 3);
     case "request":
-    case "place": return "fl-h" + (hash(n.label) % 3);
+    case "place": return (inBack(n) ? "fl-c" : "fl-h") + (hash(n.label) % 3);
     case "source":
     case "unit": return "fl-unit";
     case "pass": return "fl-p" + (hash(n.label) % 3);

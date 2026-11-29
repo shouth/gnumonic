@@ -11,7 +11,7 @@ import { dur, estimate, functionParts, pathParts, pct, plural } from "../format"
 import { colorClass, unitsOf } from "./Flame";
 import { Fact, Icon, CppName, Name, SelectionBar } from "./ui";
 
-const STEP = 10;
+const STEP = 5;
 
 /**
  * Children in display order: phases as GCC runs them, the rest by time; what
@@ -104,7 +104,8 @@ interface Props {
   partition?: boolean;
 }
 
-type Row = { kind: "node"; n: FlameNode; depth: number } | { kind: "more"; parent: FlameNode; depth: number; count: number; value: number; samples: number | undefined };
+/** Of a list: how many more it has than are shown, and whether it shows more than at first. */
+type Row = { kind: "node"; n: FlameNode; depth: number } | { kind: "more"; parent: FlameNode; depth: number; count: number; fewer: boolean; value: number; samples: number | undefined };
 
 const INDENT = 16;
 
@@ -125,7 +126,8 @@ export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
     const limit = shown.get(n) ?? STEP;
     kids.slice(0, limit).forEach((c) => walk(c, depth + 1));
     const more = kids.slice(limit);
-    if (more.length) rows.push({ kind: "more", parent: n, depth: depth + 1, count: more.length, value: more.reduce((a, c) => a + c.value, 0), samples: more.every((c) => c.samples !== undefined) ? more.reduce((a, c) => a + c.samples!, 0) : undefined });
+    const fewer = limit > STEP && kids.length > STEP;
+    if (more.length || fewer) rows.push({ kind: "more", parent: n, depth: depth + 1, count: more.length, fewer, value: more.reduce((a, c) => a + c.value, 0), samples: more.every((c) => c.samples !== undefined) ? more.reduce((a, c) => a + c.samples!, 0) : undefined });
     unattributed.forEach((c) => walk(c, depth + 1));
   };
   walk(root, 0);
@@ -136,6 +138,11 @@ export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
     tree.set({ open: next });
   };
   const show = (n: FlameNode, count: number) => tree.set({ shown: new Map(shown).set(n, count) });
+  const fewer = (n: FlameNode) => {
+    const next = new Map(shown);
+    next.delete(n);
+    tree.set({ shown: next });
+  };
   // What is written after the longest bar.
   const reserve = rows.some((r) => r.kind === "node" && unitsOf(r.n) && !r.n.summed) ? 190 : 130;
   const share = (v: number) => Math.min(v / Math.max(root.value, 1), 1);
@@ -147,9 +154,20 @@ export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
         {rows.map((r, i) => {
           if (r.kind === "more") {
             return (
-              <div key={i} className="bt-row" onClick={() => show(r.parent, (shown.get(r.parent) ?? STEP) + 50)}>
+              <div key={i} className={"bt-row" + (r.count ? "" : " bt-only-fewer")} onClick={() => r.count && show(r.parent, (shown.get(r.parent) ?? STEP) + 50)}>
                 <span className="bt-name" style={{ paddingLeft: (r.depth - 1) * INDENT + 18 }}>
-                  <span className="bt-more">{r.count} more</span>
+                  {r.count > 0 && <span className="bt-more">{r.count} more</span>}
+                  {r.fewer && (
+                    <button
+                      className="bt-all"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        fewer(r.parent);
+                      }}
+                    >
+                      show fewer
+                    </button>
+                  )}
                   {r.count > 50 && (
                     <button
                       className="bt-all"
@@ -163,7 +181,7 @@ export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
                   )}
                 </span>
                 <span className="bt-bars">
-                  {partition && (
+                  {partition && r.count > 0 && (
                     <span className="bt-value muted">
                       {r.samples === undefined ? dur(r.value) : estimate(r.value, r.samples)}
                       <span className="muted">{pct(r.value, root.value)}</span>

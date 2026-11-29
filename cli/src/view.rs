@@ -30,7 +30,7 @@ use crate::scope;
 use crate::strings::{Sid, Strings};
 use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/33";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/34";
 
 /// The parts of the view.
 pub struct View<'a> {

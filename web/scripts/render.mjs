@@ -52,6 +52,17 @@ async function checkTrees(server, m, wrong) {
     if (listed !== bodies) wrong(`${what}: bodies are ${listed} instead of ${bodies}`);
   };
   for (const u of units) measured(`unit ${u}`, F.unitTree(m, u), u);
+  // Optimization by files has all the functions' optimization, each once.
+  const optimizing = (unit) => {
+    const Fn = V.functions;
+    let ns = 0;
+    for (let i = 0; i < Fn.unit.length; i++) if (unit === null || Fn.unit[i] === unit) ns += Fn.passes_ns[i];
+    return ns;
+  };
+  for (const u of [...units, null]) {
+    const f = m.frontEndOf(u);
+    if (f && f.back.ns.length && f.back.ns[0] !== optimizing(u)) wrong(`${u ?? "all units"}: optimization by files is ${f.back.ns[0]} instead of ${optimizing(u)}`);
+  }
   const all = F.buildTree(m);
   measured("all units", all, null);
   total("all units", all, V.build.compiler_wall_ns);

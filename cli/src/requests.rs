@@ -347,6 +347,9 @@ pub struct UnitFrontEnd {
     /// (the files from outside of the project, below it); the names of
     /// functions and instances are of `strings`.
     tree: TreeColumns,
+    /// Optimizing the functions, each where `tree` has its body, as `tree` is
+    /// (but DECLARATIONS and UNDIVIDED); BODY is optimizing the function above.
+    back: TreeColumns,
     strings: Vec<String>,
 }
 
@@ -571,6 +574,8 @@ pub const FUNCTION_CHUNKS: usize = 32;
 struct Tree<'a> {
     rest_ns: u64,
     rows: Vec<Row<Here>>,
+    /// Optimizing the functions, each where `rows` has its body.
+    back: Vec<Row<Here>>,
     files: &'a [String],
     within: &'a [(u32, Sid, i64, u32)],
     /// Whether it is of several units, which the rows tell.
@@ -1570,6 +1575,8 @@ impl Analysis<'_> {
             let bodies = Bodies::of(r, rows, functions, &mut files);
             let none = Units::default();
             let mut part = Part::default();
+            // Optimizing the functions, each where the front end has its body.
+            let mut back = Part::default();
             let mut path = Vec::new();
             let mut way = Vec::new();
             // Bodies: those of instances where they are requested, the others
@@ -1580,12 +1587,35 @@ impl Analysis<'_> {
             let mut back_of: HashMap<u32, u64> = HashMap::new();
             let mut placed: Vec<Option<u32>> = vec![None; r.functions.list.len()];
             let mut placed_line: Vec<Option<i64>> = vec![None; r.functions.list.len()];
-            let functions_of = r.functions.iter().zip(rows).zip(&r.functions.requests);
-            for (i, ((f, row), &request)) in functions_of.enumerate() {
+            let list: Vec<_> = r.functions.iter().collect();
+            let requests = &r.functions.requests;
+            // Of each function, the row it is placed by: that of its body, or
+            // where it is requested; a copy GCC made of it (.isra, .constprop),
+            // which has neither, is where it is.
+            let mut main: HashMap<Sid, usize> = HashMap::new();
+            for first in [true, false] {
+                for (i, (f, row)) in list.iter().zip(rows).enumerate() {
+                    let Some(key) = row.key else { continue };
+                    let by = match first {
+                        true => requests[i] >= 0,
+                        false => f.body.is_some(),
+                    };
+                    if by {
+                        main.entry(Sid::from(key)).or_insert(i);
+                    }
+                }
+            }
+            for (i, (f, own_row)) in list.iter().zip(rows).enumerate() {
                 let body = f.body;
                 if body.is_none() && f.passes_ns == 0 {
                     continue;
                 }
+                let at = own_row
+                    .key
+                    .and_then(|k| main.get(&Sid::from(k)).copied())
+                    .unwrap_or(i);
+                let (row, request) = (&rows[at], requests[at]);
+                let line = list[at].line;
                 path.clear();
                 if let Ok(request) = usize::try_from(request) {
                     self.requested_at(unit, request, &mut files, &bodies, &mut way, &mut path);
@@ -1596,15 +1626,15 @@ impl Analysis<'_> {
                         .map_or("?", |f| functions.files[f as usize].as_str());
                     let file = files.number(file);
                     path.push(Here::File(file));
-                    bodies.path_to(file, f.line, &mut path);
+                    bodies.path_to(file, line, &mut path);
                     let key = row.key.map_or(-1, Sid::from);
-                    match bodies.of_function[i] {
+                    match bodies.of_function[at] {
                         Some(own) if path.last() == Some(&Here::Within(Some(own))) => {}
                         Some(own) => path.push(Here::Within(Some(own))),
                         None => path.push(Here::Function(row.name, key)),
                     }
                     // Of an instance, among those of the template.
-                    if let Some(own) = bodies.of_function[i]
+                    if let Some(own) = bodies.of_function[at]
                         && bodies.rows[own as usize].1 == SEVERAL
                     {
                         path.push(Here::Function(row.name, key));
@@ -1627,6 +1657,9 @@ impl Analysis<'_> {
                 }
                 if let Some(body) = body {
                     part.add(path.iter(), body.self_ns, 0, &none);
+                }
+                if f.passes_ns > 0 {
+                    back.add(path.iter(), f.passes_ns, 0, &none);
                 }
             }
             // The rest, as the samples outside of bodies tell.
@@ -1690,12 +1723,12 @@ impl Analysis<'_> {
                 placed_line,
             };
             let trees = match make_trees {
-                false => (Part::default(), Vec::new()),
-                true => {
+                false => [(Part::default(), Vec::new()), (Part::default(), Vec::new())],
+                true => [part, back].map(|mut part| {
                     let shallow = part.pruned(MERGED_DEPTH);
                     together_from_outside(&mut part, &files.table, project);
                     (shallow, part.rows(limit, limit, false))
-                }
+                }),
             };
             (
                 n,
@@ -1710,6 +1743,7 @@ impl Analysis<'_> {
         let mut by_file = vec![UnitFiles::default(); records.len()];
         // All units' together, by the files and functions of all.
         let mut all = Part::default();
+        let mut all_back = Part::default();
         let mut all_files = Strings::default();
         let mut all_within: Vec<(u32, Sid, i64, u32)> = Vec::new();
         let mut within_index: HashMap<(u32, Sid, i64, u32), u32> = HashMap::new();
@@ -1718,7 +1752,7 @@ impl Analysis<'_> {
         // In batches, so that what units' trees need is not all kept at once.
         for batch in numbered.chunks(BATCH) {
             let trees = in_parallel(batch, tree_of);
-            for (n, rest, files, (part, rows), within, of_files, of_functions) in trees {
+            for (n, rest, files, [(part, rows), (back, back_rows)], within, of_files, of_functions) in trees {
                 let unit = &self.units[n];
                 by_file[unit.record] = of_files;
                 all_rest += rest;
@@ -1751,18 +1785,17 @@ impl Analysis<'_> {
                         })
                     })
                     .collect();
-                all.merge(
-                    &part,
-                    &|here| match here {
-                        Here::File(f) => Here::File(of_files[f as usize]),
-                        Here::Within(Some(f)) => Here::Within(Some(of_within[f as usize])),
-                        other => other,
-                    },
-                    &unit.unit,
-                );
+                let map = |here| match here {
+                    Here::File(f) => Here::File(of_files[f as usize]),
+                    Here::Within(Some(f)) => Here::Within(Some(of_within[f as usize])),
+                    other => other,
+                };
+                all.merge(&part, &map, &unit.unit);
+                all_back.merge(&back, &map, &unit.unit);
                 let tree = Tree {
                     rest_ns: rest,
                     rows,
+                    back: back_rows,
                     files: &files,
                     within: &within,
                     units: false,
@@ -1776,19 +1809,49 @@ impl Analysis<'_> {
         let told: std::collections::HashSet<usize> = self.units.iter().map(|u| u.record).collect();
         for record in (0..records.len()).filter(|r| !told.contains(r)) {
             emit(record, None);
+            // Its optimization by the files the functions are defined in, as
+            // its front end is not told by files.
+            if !make_trees {
+                continue;
+            }
+            let units = Units::one(record as u32);
+            for (f, row) in records[record].functions.iter().zip(&functions.rows[record]) {
+                if f.passes_ns == 0 {
+                    continue;
+                }
+                let file = row.file.map_or("?", |f| functions.files[f as usize].as_str());
+                let path = [
+                    Here::File(all_files.number(file)),
+                    Here::Function(row.name, row.key.map_or(-1, Sid::from)),
+                ];
+                all_back.add(path.iter(), f.passes_ns, 0, &units);
+            }
         }
         // Each header's, then all of it.
         let mut headers = Vec::new();
-        for (here, part) in &all.children {
-            let Here::File(f) = *here else { continue };
+        let empty = Part::default();
+        let mut with_files: Vec<u32> = all
+            .children
+            .keys()
+            .chain(all_back.children.keys())
+            .filter_map(|h| match h {
+                Here::File(f) => Some(*f),
+                _ => None,
+            })
+            .collect();
+        with_files.sort_unstable();
+        with_files.dedup();
+        for f in with_files {
             let path = &all_files.table[f as usize];
             if !pages.contains(path.as_str()) {
                 continue;
             }
             let name = strings.id(path);
+            let of = |p: &Part<Here>| p.children.get(&Here::File(f)).unwrap_or(&empty).rows(limit, limit, false);
             let tree = Tree {
                 rest_ns: 0,
-                rows: part.rows(limit, limit, false),
+                rows: of(&all),
+                back: of(&all_back),
                 files: &all_files.table,
                 within: &all_within,
                 units: true,
@@ -1800,9 +1863,11 @@ impl Analysis<'_> {
         }
         headers.sort_by_key(|h| h.0);
         together_from_outside(&mut all, &all_files.table, project);
+        together_from_outside(&mut all_back, &all_files.table, project);
         let tree = Tree {
             rest_ns: all_rest,
             rows: all.rows(limit, limit, false),
+            back: all_back.rows(limit, limit, false),
             files: &all_files.table,
             within: &all_within,
             units: true,
@@ -2097,68 +2162,75 @@ impl Analysis<'_> {
         let Tree {
             rest_ns,
             rows,
+            back,
             files,
             within,
             units,
         } = tree;
         let mut local = Strings::default();
-        let mut c = TreeColumns::default();
-        // The file each row is of.
-        let mut file_at: Vec<Option<u32>> = Vec::with_capacity(rows.len());
-        for row in rows {
-            let (what, name, key, line) = match row.item {
-                Some(Here::File(file)) => (FILE, strings.id(&files[file as usize]), -1, 0),
-                Some(Here::Body) => (BODY, -1, -1, 0),
-                Some(Here::Function(name, key)) => {
-                    (FUNCTION, local.id(&functions.names[name as usize]), key, 0)
-                }
-                Some(Here::Declarations) => (DECLARATIONS, -1, -1, 0),
-                Some(Here::Within(Some(f))) => match within[f as usize] {
-                    (name, SEVERAL, line, _) => (
-                        WITHIN,
-                        local.id(&functions.group_names[name as usize]),
-                        -1,
-                        line,
-                    ),
-                    (name, key, line, _) => {
-                        (WITHIN, local.id(&functions.names[name as usize]), key, line)
+        let mut columns = |rows: Vec<Row<Here>>| {
+            let mut c = TreeColumns::default();
+            // The file each row is of.
+            let mut file_at: Vec<Option<u32>> = Vec::with_capacity(rows.len());
+            for row in rows {
+                let (what, name, key, line) = match row.item {
+                    Some(Here::File(file)) => (FILE, strings.id(&files[file as usize]), -1, 0),
+                    Some(Here::Body) => (BODY, -1, -1, 0),
+                    Some(Here::Function(name, key)) => {
+                        (FUNCTION, local.id(&functions.names[name as usize]), key, 0)
                     }
-                },
-                Some(Here::Within(None)) => (WITHIN, -1, -1, 0),
-                Some(Here::Line(line)) => (LINE, -1, -1, line),
-                Some(Here::Instance(i)) => {
-                    let instance = &self.instances[i as usize];
-                    let name = local.id(self.instance_names.of(instance.key.name));
-                    (INSTANCE, name, instance.key(), 0)
-                }
-                Some(Here::Undivided) => (UNDIVIDED, -1, -1, 0),
-                Some(Here::Outside) => (OUTSIDE, -1, -1, 0),
-                Some(Here::Nowhere) => (FILE, strings.id("?"), -1, 0),
-                None => {
-                    let (what, name) = unnamed(&row);
-                    (what, name, -1, 0)
-                }
-            };
-            let file = match row.item {
-                Some(Here::File(file)) => Some(file),
-                Some(Here::Within(Some(f))) => Some(within[f as usize].3),
-                _ => row.parent.and_then(|p| file_at[p]),
-            };
-            file_at.push(file);
-            // A line has its text, as the file is now.
-            let text = match (row.item, file) {
-                (Some(Here::Line(line)), Some(file)) => sources
-                    .line(&files[file as usize], line)
-                    .map(|t| local.id(&t)),
-                _ => None,
-            };
-            c.push(&row, what, name, key, units.then_some(row.units));
-            *c.text.last_mut().unwrap() = text.unwrap_or(-1);
-            *c.line.last_mut().unwrap() = line;
-        }
+                    Some(Here::Declarations) => (DECLARATIONS, -1, -1, 0),
+                    Some(Here::Within(Some(f))) => match within[f as usize] {
+                        (name, SEVERAL, line, _) => (
+                            WITHIN,
+                            local.id(&functions.group_names[name as usize]),
+                            -1,
+                            line,
+                        ),
+                        (name, key, line, _) => {
+                            (WITHIN, local.id(&functions.names[name as usize]), key, line)
+                        }
+                    },
+                    Some(Here::Within(None)) => (WITHIN, -1, -1, 0),
+                    Some(Here::Line(line)) => (LINE, -1, -1, line),
+                    Some(Here::Instance(i)) => {
+                        let instance = &self.instances[i as usize];
+                        let name = local.id(self.instance_names.of(instance.key.name));
+                        (INSTANCE, name, instance.key(), 0)
+                    }
+                    Some(Here::Undivided) => (UNDIVIDED, -1, -1, 0),
+                    Some(Here::Outside) => (OUTSIDE, -1, -1, 0),
+                    Some(Here::Nowhere) => (FILE, strings.id("?"), -1, 0),
+                    None => {
+                        let (what, name) = unnamed(&row);
+                        (what, name, -1, 0)
+                    }
+                };
+                let file = match row.item {
+                    Some(Here::File(file)) => Some(file),
+                    Some(Here::Within(Some(f))) => Some(within[f as usize].3),
+                    _ => row.parent.and_then(|p| file_at[p]),
+                };
+                file_at.push(file);
+                // A line has its text, as the file is now.
+                let text = match (row.item, file) {
+                    (Some(Here::Line(line)), Some(file)) => sources
+                        .line(&files[file as usize], line)
+                        .map(|t| local.id(&t)),
+                    _ => None,
+                };
+                c.push(&row, what, name, key, units.then_some(row.units));
+                *c.text.last_mut().unwrap() = text.unwrap_or(-1);
+                *c.line.last_mut().unwrap() = line;
+            }
+            c
+        };
+        let tree = columns(rows);
+        let back = columns(back);
         UnitFrontEnd {
             rest_ns,
-            tree: c,
+            tree,
+            back,
             strings: local.table,
         }
     }

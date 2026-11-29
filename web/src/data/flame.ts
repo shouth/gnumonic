@@ -305,10 +305,14 @@ function optimized(m: Model, rows: Iterable<number>, unit: number | null): Flame
   return children.sort(byValue);
 }
 
-/** Optimization of one unit, or all (null). */
+/**
+ * Optimization of one unit, or all (null): as the front end, by the files and
+ * functions whose bodies it has, each function where its body is; in a unit
+ * whose front end is not told by files (C), by function.
+ */
 function optimization(m: Model, value: number, unit: number | null): FlameNode {
-  const rows = unit === null ? m.view.functions.unit.keys() : rowsOf(m.fnRows, unit);
-  const children = optimized(m, rows, unit);
+  const f = m.frontEndOf(unit);
+  const children = f ? filesOf(m, f, unit, true) : optimized(m, rowsOf(m.fnRows, unit!), unit);
   const whole = wholeUnitPasses(m, unit);
   if (whole) children.push(whole);
   children.push(...apart(m, unit, optimizationPhases(m)));
@@ -336,16 +340,13 @@ const BODY_LISTS: Record<number, [string, string, string]> = {
  * end's in their bodies, and that of the optimization passes run on them.
  */
 export function fileTree(m: Model, file: number): FlameNode | null {
-  const sum = (ns: FlameNode[]) => ns.reduce((a, n) => a + n.value, 0);
-  const F = m.view.functions;
-  // Where the front end has their bodies: of an instance, the file that requests it first.
-  const groups = optimized(m, [...F.placed.keys()].filter((i) => F.placed[i] === file), null);
-  // As in a unit's front end, but reading it.
+  // As in a unit's front end, but reading it; optimization where the front end has the functions' bodies.
   const tree = m.frontEndOfFile(file);
   const front = node("front end", "phase", tree?.tree.ns[0] ?? 0, "frontend", tree ? filesOf(m, tree, null) : []);
   front.title = "What is done for it but reading it: what it declares, its functions' bodies, and what their lines request";
   listedOf(front);
-  const back = node("optimization", "phase", sum(groups), "backend", groups);
+  const back = node("optimization", "phase", tree?.back.ns[0] ?? 0, "backend", tree ? filesOf(m, tree, null, true) : []);
+  listedOf(back);
   back.title = "Optimizing the functions whose bodies the front end has here: those defined in it, and the instances its lines request first";
   return front.value + back.value > 0 ? frontAndBack(m.str(file), front, back) : null;
 }
@@ -427,10 +428,13 @@ function frontEnd(m: Model, unit: number | null, value: number): FlameNode {
 
 /**
  * A unit's front end by the files it is for. What is mostly estimated from
- * samples is marked so; the rest is measured.
+ * samples is marked so; the rest is measured. Or, `back`, optimizing the
+ * functions, each where the front end has its body.
  */
-function filesOf(m: Model, f: UnitFrontEnd, unit: number | null): FlameNode[] {
-  const t = f.tree;
+function filesOf(m: Model, f: UnitFrontEnd, unit: number | null, back = false): FlameNode[] {
+  const t = back ? f.back : f.tree;
+  // A function's or an instance's: optimization's color, not the front end's.
+  const fn = back ? "fn" : "request";
   const nodes: FlameNode[] = [];
   // The file each row is of.
   const fileAt: (Sid | undefined)[] = [];
@@ -446,7 +450,14 @@ function filesOf(m: Model, f: UnitFrontEnd, unit: number | null): FlameNode[] {
     } else if (what === 4) {
       n = node(m.fileName(t.name[i]), "header", value, m.headerMap.has(t.name[i]) ? t.name[i] : undefined);
       n.name = m.str(t.name[i]);
-      n.title = "What is done for this file, but reading it: its functions' bodies, what it declares, and what its lines request";
+      n.title = back
+        ? "Optimizing the functions whose bodies the front end has here: those defined in it, and the instances its lines request first"
+        : "What is done for this file, but reading it: its functions' bodies, what it declares, and what its lines request";
+    } else if (what === 13 && back) {
+      n = node("itself", "part", value);
+      n.title = "Optimizing the function itself, without the functions in it (lambdas) and the instances its lines request";
+      const key = t.key[t.parent[i]];
+      if (unit !== null && key >= 0) n.children = passNodes(m, m.passesOf(unit, key), value);
     } else if (what === 13) {
       n = node("its body", "part", value);
       n.title = "Parsing the function's body, without the bodies of functions in it (lambdas) and what its lines request";
@@ -458,27 +469,32 @@ function filesOf(m: Model, f: UnitFrontEnd, unit: number | null): FlameNode[] {
       n.title = "Each less than 1% of the front end and not among the largest few of a large part, or more than this report keeps; " + limitNote(m.view, "front-end", "under each, the largest first");
     } else if (what === 12) {
       n = node("files from outside", "list", value);
-      n.title = "Files from outside of the project, like the standard library's: what is done for them but reading them. Listed by time; those that are small or many are counted together";
+      n.title = back
+        ? "Files from outside of the project, like the standard library's: optimizing the functions whose bodies the front end has there. Listed by time; those that are small or many are counted together"
+        : "Files from outside of the project, like the standard library's: what is done for them but reading them. Listed by time; those that are small or many are counted together";
     } else if (what === 11 && t.name[i] < 0) {
       n = node("outside of functions", "part", value);
       n.title = "In no function's body: what lines in class definitions, default arguments or at namespace scope request, and functions with no lines known (like implicit members)";
     } else if (what === 11) {
-      // The front end's: its color, not optimization's.
-      n = node(f.strings[t.name[i]], "request", value, t.key[i] >= 0 ? t.key[i] : undefined);
+      n = node(f.strings[t.name[i]], fn, value, t.key[i] >= 0 ? t.key[i] : undefined);
       n.gloss = `line ${t.line[i]}`;
-      n.title = "Its body, the functions in it (lambdas), and what its lines request: instances of templates, and what they need";
+      n.title = back
+        ? "Optimizing it, the functions in it (lambdas), and the instances its lines request first"
+        : "Its body, the functions in it (lambdas), and what its lines request: instances of templates, and what they need";
     } else if (what === 6) {
       n = node(`line ${t.line[i]}`, "place", value);
       if (t.text[i] >= 0) n.gloss = f.strings[t.text[i]];
       n.glossIsCode = true;
-      n.title = t.text[i] >= 0 ? "What this line requests" : "What this line requests (the file changed since the build, or cannot be read)";
+      const what = back ? "Optimizing what this line requests first" : "What this line requests";
+      n.title = t.text[i] >= 0 ? what : `${what} (the file changed since the build, or cannot be read)`;
       const row = fileAt[i] === undefined ? undefined : m.sourceRow(fileAt[i]!);
       if (row !== undefined) n.link = href.source(row, unit, t.line[i]);
     } else if (what === 10) {
       n = node("not divided", "rest", value);
       n.title = "What is left of the front end without preprocessing and function bodies; no samples tell what it is";
     } else {
-      n = node(f.strings[t.name[i]], "request", value, t.key[i] >= 0 ? t.key[i] : undefined);
+      n = node(f.strings[t.name[i]], fn, value, t.key[i] >= 0 ? t.key[i] : undefined);
+      if (back && what === 9) n.title = "Optimizing a function whose lines are not known";
     }
     // An estimate when most of it is.
     if (t.estimated_ns[i] * 2 > value) n.samples = t.samples[i];
@@ -490,10 +506,21 @@ function filesOf(m: Model, f: UnitFrontEnd, unit: number | null): FlameNode[] {
     if (i > 0) nodes[parent].children.push(n);
   });
   for (const n of nodes) {
-    if (n.kind !== "request" && n.kind !== "place") continue;
+    if (n.kind !== fn && n.kind !== "place") continue;
     const covered = n.children.reduce((a, c) => a + (c.samples ?? 0), 0);
     const before = n.children.length;
-    withRest(n, "itself", "Without what it requests");
+    // Optimizing a function itself, in a unit: by pass.
+    const key = typeof n.ref === "number" && n.kind === "fn" && unit !== null ? n.ref : undefined;
+    if (back && key !== undefined && before === 0) {
+      n.children = passNodes(m, m.passesOf(unit!, key), n.value);
+      continue;
+    }
+    withRest(n, "itself", back ? "Optimizing it, without the instances it requests" : "Without what it requests");
+    if (back && key !== undefined && n.children.length > before) {
+      const itself = n.children[before];
+      itself.kind = "part";
+      itself.children = passNodes(m, m.passesOf(unit!, key), itself.value);
+    }
     if (n.children.length > before && n.samples !== undefined) n.children[before].samples = n.samples - covered;
   }
   nodes.slice(1).forEach(listedOf);
