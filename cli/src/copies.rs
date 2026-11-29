@@ -344,8 +344,14 @@ mod tests {
                 now,
                 &["../b.cc", "../a.h", "../gone.h", "../../include/i.h"],
             ),
-            // Started before gen.h was written: it changed.
-            read(cwd, "../c.cc", now - 3_600_000_000_000, &["../gen.h"]),
+            // Started before gen.h was written (an hour ago, or when the
+            // machine started, if that is later): it changed.
+            read(
+                cwd,
+                "../c.cc",
+                now.saturating_sub(3_600_000_000_000),
+                &["../gen.h"],
+            ),
         ];
         let kept = keep(&session, Path::new("/"), &reads).unwrap();
         assert_eq!((kept.files, kept.changed), (4, 1));
