@@ -1,11 +1,12 @@
 name: release
 
-# A tag makes a draft of a release, with what was built and tested; it is
-# published by hand.
+# A tag v<version> (Cargo.toml's) makes a draft of a release, with what was
+# built and tested; it is published by hand. Started by hand, it makes a
+# pre-release of the commit instead, numbered from git alone
+# (scripts/prerelease-version.sh): 26.2.0-dev.12+4f0b1d0, tagged v26.2.0-dev.12.
 on:
   push:
-    tags: ["v*"]
-  # To try it: everything but the draft.
+    tags: ["v*", "!v*-*"]
   workflow_dispatch:
 
 env:
@@ -14,11 +15,26 @@ env:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The commits since the last release number a pre-release.
+          fetch-depth: 0
       - name: The tag is the version
         if: github.ref_type == 'tag'
         run: test "$GITHUB_REF_NAME" = "v$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)"
+      - name: The version
+        id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          else
+            version=$(scripts/prerelease-version.sh)
+            echo "GNUMONIC_VERSION=$version" >>"$GITHUB_ENV"
+          fi
+          echo "version=$version" >>"$GITHUB_OUTPUT"
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -97,3 +113,22 @@ jobs:
       - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes package/*
         env:
           GH_TOKEN: ${{ github.token }}
+
+  # Started by hand: a pre-release of the commit, published at once.
+  prerelease:
+    needs: [build, test, systems]
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: package
+      - run: |
+          tag="v${VERSION%%+*}"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "$tag" --generate-notes package/*
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}

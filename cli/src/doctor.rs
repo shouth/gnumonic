@@ -9,7 +9,7 @@ use crate::compiler::{self, GccInstall};
 use crate::plugin_cache;
 
 pub fn run(extra_compilers: &[PathBuf]) -> anyhow::Result<()> {
-    println!("gnumonic {}", env!("CARGO_PKG_VERSION"));
+    println!("gnumonic {}", env!("GNUMONIC_VERSION"));
     println!();
 
     let installs = compiler::discover(extra_compilers);

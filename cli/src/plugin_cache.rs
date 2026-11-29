@@ -62,7 +62,7 @@ fn cache_key(install: &GccInstall, plugin_dir: &Path) -> Result<String> {
         hasher.update((data.len() as u64).to_le_bytes());
         hasher.update(data);
     };
-    feed("gnumonic", env!("CARGO_PKG_VERSION").as_bytes());
+    feed("gnumonic", env!("GNUMONIC_VERSION").as_bytes());
     feed("source", SOURCE.as_bytes());
     feed("version", install.version.as_bytes());
     feed("target", install.target.as_bytes());
@@ -166,7 +166,7 @@ pub fn build(install: &GccInstall, options: &BuildOptions) -> Result<CachedPlugi
     verify(install, &output, work.path())?;
 
     let meta = PluginMeta {
-        gnumonic_version: env!("CARGO_PKG_VERSION").to_owned(),
+        gnumonic_version: env!("GNUMONIC_VERSION").to_owned(),
         gcc_version: install.version.clone(),
         target: install.target.clone(),
         cc1: install.cc1.clone(),

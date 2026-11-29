@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Builds the HTML report's page (web/) with npm, for the CLI to embed.
+// Builds the HTML report's page (web/) with npm, for the CLI to embed; and
+// sets the version the CLI tells (GNUMONIC_VERSION).
 
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() {
+    version();
     let web = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../web");
     for source in [
         "src",
@@ -46,4 +48,20 @@ fn npm(web: &Path, args: &[&str]) {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+/// The version the CLI tells, as GNUMONIC_VERSION: Cargo.toml's, or that of a
+/// pre-release given in GNUMONIC_VERSION when it is built
+/// (scripts/prerelease-version.sh): Cargo.toml's with a pre-release part
+/// ("26.2.0-dev.12+4f0b1d0"), so that it is before the release it leads to.
+fn version() {
+    println!("cargo::rerun-if-env-changed=GNUMONIC_VERSION");
+    let release = env::var("CARGO_PKG_VERSION").unwrap();
+    let version = env::var("GNUMONIC_VERSION").unwrap_or_else(|_| release.clone());
+    if version != release && !version.starts_with(&format!("{release}-")) {
+        panic!(
+            "GNUMONIC_VERSION {version:?} is not Cargo.toml's version {release:?} or a pre-release of it"
+        );
+    }
+    println!("cargo::rustc-env=GNUMONIC_VERSION={version}");
 }

@@ -157,7 +157,7 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
     };
     let mut session = Session {
         schema: SESSION_SCHEMA,
-        gnumonic_version: env!("CARGO_PKG_VERSION"),
+        gnumonic_version: env!("GNUMONIC_VERSION"),
         command: args
             .command
             .iter()

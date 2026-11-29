@@ -17,7 +17,7 @@ use clap::{Parser, Subcommand};
 /// Usage: gnumonic [OPTIONS] [--] <BUILD-COMMAND>...
 ///        gnumonic <SUBCOMMAND>
 #[derive(Parser)]
-#[command(version, args_conflicts_with_subcommands = true)]
+#[command(version = env!("GNUMONIC_VERSION"), args_conflicts_with_subcommands = true)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Cmd>,
