@@ -113,6 +113,12 @@ export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
               onMouseEnter={() => onHover(n)}
             >
               <rect x={x0} y={n.depth * ROW - shownTop} width={Math.max(w - 1, 0.5)} height={ROW - 1} fill={n.kind === "rest" ? "url(#fl-hatch)" : undefined} />
+              {/* Of the front end and optimization together: optimization's part in its color, on the right. */}
+              {n.parts && n.kind !== "rest" && (() => {
+                const back = n.parts.find((q) => q.tone === "back")?.value ?? 0;
+                const bw = n.value > 0 ? ((w - 1) * back) / n.value : 0;
+                return bw >= 0.5 && <rect x={x0 + w - 1 - bw} y={n.depth * ROW - shownTop} width={bw} height={ROW - 1} style={{ fill: `var(--fl-c${hash(n.label) % 3})` }} />;
+              })()}
               {text && (
                 <text x={x0 + 4} y={n.depth * ROW - shownTop + 14}>
                   {text}
@@ -179,7 +185,7 @@ export function colorClass(n: FlameNode): string {
     case "group":
     case "fn": return "fl-c" + (hash(n.label) % 3);
     case "request":
-    case "place": return (inBack(n) ? "fl-c" : "fl-h") + (hash(n.label) % 3);
+    case "place": return (inBack(n) && !n.parts ? "fl-c" : "fl-h") + (hash(n.label) % 3);
     case "source":
     case "unit": return "fl-unit";
     case "pass": return "fl-p" + (hash(n.label) % 3);

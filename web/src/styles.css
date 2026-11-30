@@ -76,6 +76,8 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .page-head.with-views h1, .page-head.with-views .page-sub { padding-right: 170px; }
 .page-views { position: absolute; right: 0; top: 20px; }
 .page-head.detail + .section { margin-top: 14px; }
+.line-text { margin: 12px 0 0; padding: 8px 12px; background: var(--bg-2); border: 1px solid var(--line-2); border-radius: 6px; font-size: 13px; overflow-x: auto; white-space: pre; }
+.line-text + .section { margin-top: 14px; }
 .page-head.detail h1 { height: 30px; line-height: 30px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
 /* What the page is of stands out of what it is in and its arguments. */
 .page-head h1 .nm-pre, .page-head h1 .nm-post { font-weight: 400; }

@@ -105,8 +105,41 @@ export interface OnDemand {
   [pass: `pass-functions-${number}`]: PassFunctionRows;
   "front-end": UnitFrontEnd;
   "header-trees": { files: Sid[]; trees: UnitFrontEnd[] };
+  "request-lines": RequestLines;
+  /** What lines request, in parts of 64 lines in the order of "request-lines". */
+  [trees: `line-trees-${number}`]: LineTrees;
   /** By row of `sources`. */
   [source: `source-${number}`]: SourcePart;
+}
+
+/**
+ * The lines that request instances of templates first, over all units, with what that brings in: the front end's
+ * time for the instances and all they request in turn (in part estimated from samples), and optimizing those that are
+ * functions. Not the line's own parsing, nor what including files reads or declares; what a line of a function in it
+ * (a lambda) requests is that line's, so that rows do not overlap. The largest first.
+ */
+export interface RequestLines {
+  file: Sid[];
+  line: number[];
+  /** The function the line is in, or -1. */
+  function: Sid[];
+  /** What is written there, or -1. */
+  text: Sid[];
+  front_ns: number[];
+  estimated_ns: number[];
+  samples: number[];
+  back_ns: number[];
+  /** The units in which it requests any. */
+  units: number[];
+}
+
+/**
+ * What lines request over all units: instances (what 0; 2 what is left out), and what they request in turn, as a
+ * unit's tree is below a line; the front end's and optimization's, of the same shape.
+ */
+export interface LineTrees {
+  front: RequestRows[];
+  back: RequestRows[];
 }
 
 /** The files of the project the units read, and why what is in one is not in the report ("" when it is). */
@@ -170,6 +203,8 @@ export interface Main {
   schema: string;
   /** How many parts the strings are in. */
   string_parts: number;
+  /** How many parts "line-trees-N" are. */
+  line_tree_parts: number;
   build: Build;
   /** In the order of `units.phases` rows. */
   phases: Phase[];

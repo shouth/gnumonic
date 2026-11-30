@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useMemo, useState } from "react";
-import { buildModel, type Model, type TemplateEntry } from "./data/model";
+import { buildModel, LINE_CHUNK, type Model, type TemplateEntry } from "./data/model";
 import type { OnDemand } from "./data/types";
 import { loadOnDemand, loadRequests, loadTemplate, loadUnit, loadView } from "./data/load";
 import { WithDetails } from "./components/hooks";
@@ -9,10 +9,11 @@ import { Icon } from "./components/ui";
 import { dur } from "./format";
 import { href, usePage, type Page } from "./route";
 import { Overview } from "./pages/Overview";
-import { FunctionsPage, HeadersPage, PassesPage, TemplatesPage, UnitsPage } from "./pages/Lists";
+import { FunctionsPage, HeadersPage, PassesPage, RequestsPage, TemplatesPage, UnitsPage } from "./pages/Lists";
 import { FunctionPage, HeaderPage, TemplatePage, UnitPage } from "./pages/Details";
 import { PassPage } from "./pages/PassPage";
 import { SourcePage } from "./pages/Source";
+import { RequestLinePage } from "./pages/RequestLine";
 
 export function App() {
   const [m, setM] = useState<Model | null>(null);
@@ -34,6 +35,7 @@ const NAV: { id: Page["page"]; label: string; href: string; owns: Page["page"][]
   { id: "units", label: "Units", href: href.units, owns: ["unit"] },
   { id: "headers", label: "Headers", href: href.headers, owns: ["header"] },
   { id: "templates", label: "Templates", href: href.templates, owns: ["template"] },
+  { id: "requests", label: "Requests", href: href.requests, owns: ["requestLine"] },
   { id: "functions", label: "Functions", href: href.functions, owns: ["function"] },
   { id: "passes", label: "Passes", href: href.passes, owns: [] },
 ];
@@ -134,6 +136,11 @@ export function detailsOf(m: Model, page: Page): number[] {
 export function partsOf(m: Model, page: Page): (keyof OnDemand)[] {
   if (page.page === "pass" && page.unit === null) return page.node < m.view.pass_tree.parent.length ? [`pass-functions-${page.node}`] : [];
   if (page.page === "header") return ["header-trees"];
+  if (page.page === "requests") return ["request-lines"];
+  if (page.page === "requestLine") {
+    const part = Math.floor(page.line / LINE_CHUNK);
+    return part < m.view.line_tree_parts ? ["request-lines", `line-trees-${part}`] : ["request-lines"];
+  }
   if (page.page === "source") {
     if (m.view.sources.kept[page.row] !== "" || page.unit !== null && page.unit >= m.nUnits) return [];
     return page.unit === null ? ["front-end", `source-${page.row}`] : [`source-${page.row}`];
@@ -156,6 +163,8 @@ function Body({ m, page }: { m: Model; page: Page }) {
     case "functions": return <FunctionsPage m={m} by={page.by} />;
     case "templates": return <TemplatesPage m={m} />;
     case "headers": return <HeadersPage m={m} />;
+    case "requests": return <RequestsPage m={m} />;
+    case "requestLine": return <RequestLinePage key={page.line} m={m} line={page.line} />;
     case "unit": return <UnitPage key={page.unit} m={m} u={page.unit} />;
     case "function": return <FunctionPage key={page.key} m={m} k={page.key} />;
     case "template": return <TemplatePage key={page.name} m={m} name={page.name} />;

@@ -4,7 +4,7 @@
 // defined as in the text reports (cli/src/summary.rs, functions.rs, headers.rs);
 // nothing here depends on GCC's details.
 
-import type { OnDemand, UnitTimes, BodyRows, FunctionOrigins, FunctionRequestChunk, FunctionRequested, FunctionPasses, PassFunctionRows, Sid, SourcePart, TemplateDetails, UnitDetails, UnitFrontEnd, View } from "./types";
+import type { OnDemand, UnitTimes, BodyRows, FunctionOrigins, FunctionRequestChunk, FunctionRequested, FunctionPasses, PassFunctionRows, Sid, SourcePart, TemplateDetails, UnitDetails, UnitFrontEnd, View, RequestLines, RequestRows } from "./types";
 
 /** Time per unit (unit index → ns). */
 export type PerUnit = Map<number, number>;
@@ -212,6 +212,10 @@ export interface Model {
   frontEndOf(unit: number | null): UnitFrontEnd | null;
   /** That of a header with a page: what is done for it, but reading it. */
   frontEndOfFile(file: Sid): UnitFrontEnd | null;
+  /** The lines that request instances (read with the part "request-lines"). */
+  requestLines(): RequestLines;
+  /** What a line of "request-lines" requests (read with its part of "line-trees"). */
+  lineTrees(line: number): { front: RequestRows; back: RequestRows };
   /** A unit's front end without garbage collection and gnumonic's own time. */
   frontEndWork(unit: number): number;
   /** The time of a unit's compiler run, but garbage collection and gnumonic's own; and of its optimization phases. */
@@ -352,6 +356,9 @@ function passFunctionsOf(t: FunctionPasses, parent: number[]): PassFunctionRows 
   }
   return out;
 }
+
+/** How many lines' trees a part of "line-trees" has (cli/src/requests.rs). */
+export const LINE_CHUNK = 64;
 
 /** The parts that only some pages show, as they are read. */
 function onDemandParts(load: <K extends keyof OnDemand>(name: K) => Promise<OnDemand[K]>) {
@@ -610,6 +617,11 @@ export function buildModel(
       return (unit: number | null) => (unit === null ? all() : details.of(unit).bodies());
     })(),
     frontEndOf: (unit) => (unit === null ? onDemand.of("front-end") : details.of(unit).frontEnd),
+    requestLines: () => onDemand.of("request-lines"),
+    lineTrees: (line) => {
+      const part = onDemand.of(`line-trees-${Math.floor(line / LINE_CHUNK)}`);
+      return { front: part.front[line % LINE_CHUNK], back: part.back[line % LINE_CHUNK] };
+    },
     frontEndOfFile: (() => {
       const index = lazy(() => {
         const F = onDemand.of("header-trees");

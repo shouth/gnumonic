@@ -11,6 +11,10 @@ export type Page =
   | { page: "functions"; by: "time" | "code" }
   | { page: "templates" }
   | { page: "headers" }
+  /** The lines that request instances of templates. */
+  | { page: "requests" }
+  /** One of them (its row in "request-lines"). */
+  | { page: "requestLine"; line: number }
   | { page: "passes" }
   | { page: "unit"; unit: number }
   | { page: "function"; key: number }
@@ -41,6 +45,8 @@ export function parse(hash: string): Page {
       return parts.length === 2 && ok ? { page: "template", name: n[0] } : { page: "templates" };
     case "headers":
       return parts.length === 2 && ok ? { page: "header", file: n[0] } : { page: "headers" };
+    case "requests":
+      return parts.length === 2 && ok ? { page: "requestLine", line: n[0] } : { page: "requests" };
     case "passes":
       if (parts.length === 4 && parts[2] === "units") {
         const [node, unit] = [index(parts[1]), index(parts[3])];
@@ -64,6 +70,8 @@ export const href = {
   functionsByCode: "#/functions/code",
   templates: "#/templates",
   headers: "#/headers",
+  requests: "#/requests",
+  requestLine: (line: number) => `#/requests/${line}`,
   passes: "#/passes",
   unit: (u: number) => `#/units/${u}`,
   fn: (key: number) => `#/functions/${key}`,

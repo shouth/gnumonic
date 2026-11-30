@@ -241,6 +241,52 @@ export function HeadersPage({ m }: { m: Model }) {
   );
 }
 
+/**
+ * The lines of the sources that request instances of templates first, by what that brings in over all units: the
+ * instances and all they request in turn, and their optimization.
+ */
+export function RequestsPage({ m }: { m: Model }) {
+  const L = m.requestLines();
+  const all = useMemo(() => L.file.map((_, i) => i), [L]);
+  const brings = (i: number) => L.front_ns[i] + L.back_ns[i];
+  const { rows, control } = useFileFilter(m, all, (i) => L.file[i], { of: "brings", value: brings, format: dur });
+  const place = (i: number) => `${m.str(L.file[i])}:${L.line[i]}`;
+  return (
+    <div className="page">
+      <PageHead title="Requests" />
+      <Table<number>
+        inUrl
+        rows={rows}
+        rowKey={(i) => place(i)}
+        href={href.requestLine}
+        noun="lines"
+        filter={control}
+        sort="brings"
+        search={(i) => place(i) + (L.text[i] >= 0 ? " " + m.str(L.text[i]) : "") + (L.function[i] >= 0 ? " " + m.str(L.function[i]) : "")}
+        columns={[
+          {
+            id: "name", label: "Line", value: place,
+            render: (i) => (
+              <span className="mono" title={place(i) + (L.function[i] >= 0 ? "\nin " + m.str(L.function[i]) : "")}>
+                <Name parts={pathParts(`${m.fileName(L.file[i])}:${L.line[i]}`)} />
+                {L.text[i] >= 0 && <span className="muted"> {m.str(L.text[i]).trim()}</span>}
+              </span>
+            ),
+          },
+          {
+            id: "brings", label: "Brings in", num: true, bar: true,
+            title: "The instances of templates this line requests first, and all they request in turn: the front end's time for them (blue, in part estimated from samples) and optimizing those that are functions (orange), summed over units; not the line's own parsing; rows do not overlap",
+            value: brings,
+            parts: (i) => [{ value: L.front_ns[i], tone: "front" }, { value: L.back_ns[i], tone: "back" }],
+            render: (i) => partlyEstimated(brings(i), L.estimated_ns[i], L.samples[i]),
+          },
+          { id: "units", label: "Units", num: true, title: "Units in which it requests any", value: (i) => L.units[i] },
+        ]}
+      />
+    </div>
+  );
+}
+
 interface PassRow {
   node: number;
   name: string;

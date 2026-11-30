@@ -615,7 +615,155 @@ fn together_from_outside(part: &mut Part<Here>, files: &[String], project: &Proj
 #[derive(Debug, Default)]
 pub struct FrontEnds {
     pub all: UnitFrontEnd,
+    /// The lines that request instances, with what they bring in.
+    pub lines: RequestLines,
+    /// What they request, in parts of LINE_CHUNK lines in their order.
+    pub line_trees: Vec<LineTrees>,
     of_files: HeaderTrees,
+}
+
+/// The lines of the sources that request instances of templates first, over
+/// all units, with what that brings in: the front end's time for the
+/// instances and all they request in turn (in part estimated from samples),
+/// and optimizing the functions among them. Not the line's own parsing, nor
+/// what was read or declared by including files; what a line of a function in
+/// it (a lambda) requests is that line's. The largest first.
+#[derive(Debug, Default, Serialize)]
+pub struct RequestLines {
+    /// Of the report's strings.
+    pub file: Vec<Sid>,
+    pub line: Vec<i64>,
+    /// The function the line is in (of the report's strings), or -1.
+    pub function: Vec<Sid>,
+    /// What is written there, or -1.
+    pub text: Vec<Sid>,
+    pub front_ns: Vec<u64>,
+    pub estimated_ns: Vec<u64>,
+    pub samples: Vec<u64>,
+    pub back_ns: Vec<u64>,
+    /// The units in which it requests any.
+    pub units: Vec<u32>,
+}
+
+/// How many lines' trees a part has.
+pub const LINE_CHUNK: usize = 64;
+
+/// What lines (of `RequestLines`, in its order) request, over all units: the
+/// instances and what they request in turn, as far as the limit of front-end
+/// trees keeps; the front end's (as a unit's tree is below a line) and
+/// optimization's, which has the same shape.
+#[derive(Debug, Default, Serialize)]
+pub struct LineTrees {
+    pub front: Vec<TreeColumns>,
+    pub back: Vec<TreeColumns>,
+}
+
+/// What a line requests in one unit or over several.
+#[derive(Debug, Default, Clone)]
+struct LineTimes {
+    front_ns: u64,
+    estimated_ns: u64,
+    samples: u64,
+    back_ns: u64,
+}
+
+impl LineTimes {
+    fn add(&mut self, other: &LineTimes) {
+        self.front_ns += other.front_ns;
+        self.estimated_ns += other.estimated_ns;
+        self.samples += other.samples;
+        self.back_ns += other.back_ns;
+    }
+}
+
+#[derive(Default)]
+struct LineTotal {
+    times: LineTimes,
+    /// What it requests, of the front end and of optimization.
+    front: Part<Here>,
+    back: Part<Here>,
+    units: u32,
+    function: Option<String>,
+}
+
+impl std::ops::Deref for LineTotal {
+    type Target = LineTimes;
+    fn deref(&self) -> &LineTimes {
+        &self.times
+    }
+}
+
+impl LineTotal {
+    fn add(&mut self, times: &LineTimes) {
+        self.times.add(times);
+    }
+}
+
+/// What a line requests in one unit: its times, the function it is in (a row
+/// of the unit's bodies), and the trees of what it requests, of the front end
+/// and of optimization, without what lines of functions in it (lambdas) do.
+struct UnitLine {
+    times: LineTimes,
+    around: Option<u32>,
+    front: Part<Here>,
+    back: Part<Here>,
+}
+
+/// The lines of a unit's trees (its front end's and its optimization's, by
+/// files) that request instances, by (file of the unit's table, line).
+fn request_lines(front: &Part<Here>, back: &Part<Here>) -> Vec<((u32, i64), UnitLine)> {
+    let mut found: HashMap<(u32, i64), UnitLine> = HashMap::new();
+    fn walk(
+        part: &Part<Here>,
+        file: Option<u32>,
+        around: Option<u32>,
+        back: bool,
+        found: &mut HashMap<(u32, i64), UnitLine>,
+    ) {
+        for (here, child) in &part.children {
+            match *here {
+                Here::File(f) => walk(child, Some(f), None, back, found),
+                Here::Within(w) => walk(child, file, w.or(around), back, found),
+                Here::Line(line) => {
+                    let Some(file) = file else { continue };
+                    let e = found.entry((file, line)).or_insert_with(|| UnitLine {
+                        times: LineTimes::default(),
+                        around,
+                        front: Part::default(),
+                        back: Part::default(),
+                    });
+                    // Less what lines of functions in it request: theirs.
+                    let tree = if back { &mut e.back } else { &mut e.front };
+                    tree.add_time(child.ns, child.estimated_ns, child.samples);
+                    for (h, c) in &child.children {
+                        match h {
+                            Here::Within(_) => {
+                                tree.ns -= c.ns;
+                                tree.estimated_ns -= c.estimated_ns;
+                                tree.samples -= c.samples;
+                            }
+                            _ => tree.children.entry(*h).or_default().merge(
+                                c,
+                                &|h| h,
+                                &Units::default(),
+                            ),
+                        }
+                    }
+                    walk(child, Some(file), around, back, found);
+                }
+                _ => {}
+            }
+        }
+    }
+    walk(front, None, None, false, &mut found);
+    walk(back, None, None, true, &mut found);
+    for line in found.values_mut() {
+        line.times.front_ns = line.front.ns;
+        line.times.estimated_ns = line.front.estimated_ns;
+        line.times.samples = line.front.samples;
+        line.times.back_ns = line.back.ns;
+    }
+    found.into_iter().collect()
 }
 
 /// The front end of each file that has a page, as that of a unit is: read
@@ -1753,6 +1901,7 @@ impl Analysis<'_> {
                     .collect(),
                 placed_line,
             };
+            let lines = request_lines(&part, &back);
             let trees = match make_trees {
                 false => [(Part::default(), Vec::new()), (Part::default(), Vec::new())],
                 true => [part, back].map(|mut part| {
@@ -1769,6 +1918,7 @@ impl Analysis<'_> {
                 bodies.rows,
                 of_files,
                 of_functions,
+                lines,
             )
         };
         let mut by_file = vec![UnitFiles::default(); records.len()];
@@ -1779,6 +1929,7 @@ impl Analysis<'_> {
         let mut all_within: Vec<(u32, Sid, i64, u32)> = Vec::new();
         let mut within_index: HashMap<(u32, Sid, i64, u32), u32> = HashMap::new();
         let mut all_rest = 0;
+        let mut all_lines: HashMap<(String, i64), LineTotal> = HashMap::new();
         let mut by_function: HashMap<Sid, Requests> = HashMap::new();
         // In batches, so that what units' trees need is not all kept at once.
         for batch in numbered.chunks(BATCH) {
@@ -1791,9 +1942,35 @@ impl Analysis<'_> {
                 within,
                 of_files,
                 of_functions,
+                lines,
             ) in trees
             {
                 let unit = &self.units[n];
+                // What each line requests, over all units.
+                for ((file, line), of) in lines {
+                    let UnitLine {
+                        times,
+                        around,
+                        front,
+                        back,
+                    } = of;
+                    let path = &files[file as usize];
+                    if path == "?" {
+                        continue;
+                    }
+                    let function = around.map(|w| match within[w as usize] {
+                        (name, SEVERAL, _, _) => functions.group_names[name as usize].as_str(),
+                        (name, _, _, _) => functions.names[name as usize].as_str(),
+                    });
+                    let all = all_lines.entry((path.clone(), line)).or_default();
+                    all.add(&times);
+                    all.units += 1;
+                    all.front.merge(&front, &|h| h, &unit.unit);
+                    all.back.merge(&back, &|h| h, &unit.unit);
+                    if all.function.is_none() {
+                        all.function = function.map(str::to_owned);
+                    }
+                }
                 by_file[unit.record] = of_files;
                 all_rest += rest;
                 for (key, of) in of_functions {
@@ -1924,8 +2101,11 @@ impl Analysis<'_> {
             units: true,
         };
         let all = self.front_end_columns(tree, functions, sources, strings);
+        let (lines, line_trees) = self.request_line_columns(all_lines, limit, sources, strings);
         let fronts = FrontEnds {
             all,
+            lines,
+            line_trees,
             of_files: HeaderTrees {
                 files: headers.iter().map(|h| h.0).collect(),
                 trees: headers.into_iter().map(|h| h.1).collect(),
@@ -2332,6 +2512,72 @@ impl Analysis<'_> {
             tree,
             back,
         }
+    }
+
+    /// The lines that request instances, the largest first, as columns.
+    fn request_line_columns(
+        &self,
+        lines: HashMap<(String, i64), LineTotal>,
+        limit: Limit,
+        sources: &mut Sources<'_>,
+        strings: &mut Strings,
+    ) -> (RequestLines, Vec<LineTrees>) {
+        let mut list: Vec<_> = lines
+            .into_iter()
+            .filter(|(_, t)| t.front_ns + t.back_ns > 0)
+            .collect();
+        list.sort_by(|a, b| {
+            (b.1.front_ns + b.1.back_ns)
+                .cmp(&(a.1.front_ns + a.1.back_ns))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        let mut c = RequestLines::default();
+        let mut trees: Vec<LineTrees> = Vec::new();
+        for (n, ((path, line), t)) in list.into_iter().enumerate() {
+            if n % LINE_CHUNK == 0 {
+                trees.push(LineTrees::default());
+            }
+            let chunk = trees.last_mut().unwrap();
+            chunk
+                .front
+                .push(self.instance_columns(t.front.rows(limit, limit, false), strings));
+            chunk
+                .back
+                .push(self.instance_columns(t.back.rows(limit, limit, false), strings));
+            c.file.push(strings.id(&path));
+            c.line.push(line);
+            c.function.push(strings.opt(t.function.as_deref()));
+            c.text
+                .push(sources.line(&path, line).map_or(-1, |t| strings.id(&t)));
+            c.front_ns.push(t.front_ns);
+            c.estimated_ns.push(t.estimated_ns);
+            c.samples.push(t.samples);
+            c.back_ns.push(t.back_ns);
+            c.units.push(t.units);
+        }
+        (c, trees)
+    }
+
+    /// A tree of instances, as columns.
+    fn instance_columns(&self, rows: Vec<Row<Here>>, strings: &mut Strings) -> TreeColumns {
+        let mut c = TreeColumns::default();
+        for row in rows {
+            let (what, name, key) = match row.item {
+                Some(Here::Instance(i)) => {
+                    let instance = &self.instances[i as usize];
+                    let name = strings.id(self.instance_names.of(instance.key.name));
+                    (INSTANCE, name, instance.key())
+                }
+                None => {
+                    let (what, name) = unnamed(&row);
+                    (what, name, -1)
+                }
+                // Not below a line.
+                Some(_) => (UNDIVIDED, -1, -1),
+            };
+            c.push(&row, what, name, key, Some(row.units));
+        }
+        c
     }
 
     /// Where a node of a unit's requests is: the file and line its way starts

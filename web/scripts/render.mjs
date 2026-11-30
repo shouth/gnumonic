@@ -28,6 +28,14 @@ async function checkTrees(server, m, wrong) {
   const total = (what, n, value) => {
     if (n.value !== value) wrong(`${what}: ${n.value} instead of ${value}`);
   };
+  // What a line requests: all of it, divided down the chain.
+  const L = m.requestLines();
+  for (let i = 0; i < Math.min(L.file.length, 64); i++) {
+    const t = m.lineTrees(i);
+    const n = F.lineTree(m, "line", t.front, t.back);
+    total(`line ${i}`, n, L.front_ns[i] + L.back_ns[i]);
+    walk(`line ${i}`, n);
+  }
   const units = [...m.units];
   const inPhase = (u, ref) => sum(V.phases.map((p, i) => ((p.optimization ? "backend" : p.name) === ref ? m.phase(i, u) : 0)));
   for (const u of units) {
@@ -124,6 +132,7 @@ async function checkRoutes(server, wrong) {
   const { parse } = await server.ssrLoadModule("/src/route.ts");
   for (const [hash, page] of [
     ["#/units/3", "unit"], ["#/units/-1", "units"], ["#/units/1.5", "units"], ["#/functions/1", "function"], ["#/functions/x", "functions"], ["#/functions/1/2", "functions"], ["#/templates/3", "template"], ["#/templates/x", "templates"],
+    ["#/requests/3", "requestLine"], ["#/requests/x", "requests"],
     ["#/passes/3/units/2", "pass"], ["#/passes/-1/units/0", "passes"], ["#/passes/3/units/-1", "passes"], ["#/passes/3/units/x", "passes"], ["#/nowhere", "overview"],
     ["#/sources/2", "source"], ["#/sources/2/units/1", "source"], ["#/sources/2?line=4", "source"], ["#/sources/x", "overview"],
   ])
@@ -163,7 +172,7 @@ try {
       console.log("RENDER ERROR", hash, String(e.stack).split("\n").slice(0, 4).join(" | "));
     }
   };
-  for (const tab of ["", "units", "functions", "functions/code", "templates", "headers", "passes"]) await render("#/" + tab);
+  for (const tab of ["", "units", "functions", "functions/code", "templates", "requests", "headers", "passes"]) await render("#/" + tab);
   for (const u of m.units) await render(`#/units/${u}`);
   for (const f of m.fns.slice(0, 60)) await render(`#/functions/${f.key}`);
   for (const t of m.templates.slice(0, 60)) await render(`#/templates/${t.name}`);
@@ -177,8 +186,11 @@ try {
     const unit = m.unitsReading(view.sources.file[row])[0];
     if (unit !== undefined) await render(`#/sources/${row}/units/${unit}`);
   }
-  for (const page of ["units", "functions", "templates", "headers", "passes", "sources"]) await render(`#/${page}/999999999`, false);
-  await m.readDetails(m.units, undefined, undefined, ["front-end", "header-trees"]);
+  await m.readDetails([], undefined, undefined, ["request-lines"]);
+  const lines = m.requestLines().file.length;
+  for (const line of [...Array(Math.min(lines, 40)).keys(), ...(lines > 70 ? [70, lines - 1] : [])]) await render(`#/requests/${line}`);
+  for (const page of ["units", "functions", "templates", "requests", "headers", "passes", "sources"]) await render(`#/${page}/999999999`, false);
+  await m.readDetails(m.units, undefined, undefined, ["front-end", "header-trees", "request-lines", ...(lines > 0 ? ["line-trees-0"] : [])]);
   await checkTrees(server, m, (what) => {
     failures++;
     console.log("WRONG", what);

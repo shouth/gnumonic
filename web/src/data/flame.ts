@@ -6,7 +6,7 @@
 // chart never suggests more is known than was measured.
 
 import { at, limitNote, once, rowsOf, timeOfFn, type BodyNode, type FnEntry, type FnPasses, type GroupEntry, type Model, type PerUnit, type TemplateEntry } from "./model";
-import type { Sid, TemplateDetails, UnitFrontEnd } from "./types";
+import type { RequestRows, Sid, TemplateDetails, UnitFrontEnd } from "./types";
 import { plural } from "../format";
 import { href } from "../route";
 
@@ -257,6 +257,73 @@ export function functionTree(m: Model, f: FnEntry): FlameNode {
   const back = unitsTogether(node("optimization", "phase", f.total, "backend", passesOver(m, f)), f.units.size);
   withRest(back, "not attributed to passes");
   return frontAndBack(m.str(f.name), front, back);
+}
+
+/**
+ * What a line requests over all units, the front end's time (blue) and optimization's (orange) of each instance
+ * together: the instances it requests first, and what they request in turn, each with all below it.
+ */
+export function lineTree(m: Model, label: string, front: RequestRows, back: RequestRows): FlameNode {
+  interface Acc { id: string; what: number; name: Sid; key: number; front: number; back: number; estimated: number; samples: number; units: number; children: Map<string, Acc> }
+  const make = (id: string, what: number, name: Sid, key: number): Acc => ({ id, what, name, key, front: 0, back: 0, estimated: 0, samples: 0, units: 0, children: new Map() });
+  const top = make("", 0, -1, -1);
+  for (const [t, isBack] of [[front, false], [back, true]] as const) {
+    const at: Acc[] = [];
+    t.parent.forEach((p, i) => {
+      let a = top;
+      if (i > 0) {
+        const what = t.what[i];
+        const id = what === 2 ? "other" : t.key[i] >= 0 ? `k${t.key[i]}` : `n${t.name[i]}`;
+        const up = at[p];
+        a = up.children.get(id) ?? make(id, what, t.name[i], t.key[i]);
+        up.children.set(id, a);
+        // Of what is left out, the count of the larger.
+        if (what === 2) a.name = Math.max(a.name, t.name[i]);
+      }
+      if (isBack) a.back += t.ns[i];
+      else {
+        a.front += t.ns[i];
+        a.estimated += t.estimated_ns[i];
+        a.samples += t.samples[i];
+      }
+      a.units = Math.max(a.units, t.units[i]);
+      at.push(a);
+    });
+  }
+  const parted = (n: FlameNode, f: number, b: number) => {
+    n.parts = [{ value: f, tone: "front" }, { value: b, tone: "back" }];
+    return n;
+  };
+  const build = (a: Acc, root: boolean): FlameNode => {
+    const value = a.front + a.back;
+    let n: FlameNode;
+    if (root) n = node(label, "place", value);
+    else if (a.what === 2) {
+      n = node(plural(a.name, "other"), "omitted", value);
+      n.title = "Each small, or more than this report keeps; " + limitNote(m.view, "front-end", "under each, the largest first");
+    } else {
+      n = node(m.str(a.name), "request", value, a.key >= 0 ? a.key : undefined);
+      n.title = "Its front end's time and optimization, with all it requests in turn";
+    }
+    parted(n, a.front, a.back);
+    if (a.estimated * 2 > value) n.samples = a.samples;
+    if (a.units > 0) n.unitCount = a.units;
+    const kids = [...a.children.values()].map((c) => build(c, false)).sort(byValue);
+    if (kids.length > 0) {
+      n.children = kids;
+      const f = a.front - [...a.children.values()].reduce((x, c) => x + c.front, 0);
+      const b = a.back - [...a.children.values()].reduce((x, c) => x + c.back, 0);
+      if (f + b > 0) {
+        const itself = parted(node("itself", "rest", f + b), f, b);
+        itself.title = root ? "What the line needs but no instance it requests: estimated from samples" : "Processing and optimizing it, without the instances it requests";
+        n.children.push(itself);
+      }
+    }
+    return n;
+  };
+  const root = build(top, true);
+  root.inOrder = false;
+  return layout(root);
 }
 
 /** The same by unit: its body in each, and its optimization in each with the passes there. */

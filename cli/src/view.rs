@@ -30,7 +30,7 @@ use crate::scope;
 use crate::strings::{Sid, Strings};
 use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/38";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/39";
 
 /// The parts of the view.
 pub struct View<'a> {
@@ -48,6 +48,10 @@ pub struct View<'a> {
     /// each header with a page, read when it shows it.
     front_end: requests::UnitFrontEnd,
     header_trees: requests::HeaderTrees,
+    /// The lines that request instances, read when their list shows them.
+    request_lines: requests::RequestLines,
+    /// What they request, in parts of requests::LINE_CHUNK.
+    line_trees: Vec<requests::LineTrees>,
     /// What a text report lists of the same.
     pub facts: Facts,
 }
@@ -122,6 +126,10 @@ impl View<'_> {
         }
         parts.push(("front-end".to_owned(), Box::new(&self.front_end)));
         parts.push(("header-trees".to_owned(), Box::new(&self.header_trees)));
+        parts.push(("request-lines".to_owned(), Box::new(&self.request_lines)));
+        for (c, trees) in self.line_trees.iter().enumerate() {
+            parts.push((format!("line-trees-{c}"), Box::new(trees)));
+        }
         parts
     }
 }
@@ -144,6 +152,9 @@ fn string_parts(strings: &[String]) -> Vec<&[String]> {
 struct Main<'a> {
     schema: &'static str,
     string_parts: usize,
+    /// How many parts what the lines that request instances request is in
+    /// ("line-trees-N").
+    line_tree_parts: usize,
     build: BuildView<'a>,
     /// In the order of `units.phases` rows.
     phases: Vec<PhaseView>,
@@ -780,6 +791,7 @@ pub fn build<'a>(
         units: units(session, summary, &mut strings),
         others: other_runs(session, summary, &mut strings),
         string_parts: 0,
+        line_tree_parts: 0,
         groups: groups(functions, &mut strings),
         body_tree,
         passes,
@@ -865,8 +877,13 @@ pub fn build<'a>(
     let pass_functions = std::mem::take(&mut main.passes.pass_functions);
     let header_trees = functions.front_ends.take_files();
     let front_end = std::mem::take(&mut functions.front_ends.all);
+    let request_lines = std::mem::take(&mut functions.front_ends.lines);
+    let line_trees = std::mem::take(&mut functions.front_ends.line_trees);
+    main.line_tree_parts = line_trees.len();
     View {
         main,
+        request_lines,
+        line_trees,
         pass_functions,
         front_end,
         header_trees,
