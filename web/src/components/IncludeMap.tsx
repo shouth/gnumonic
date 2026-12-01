@@ -9,12 +9,12 @@
 // moving the map only moves, drawn anew when it zooms.
 // Boxes are filled by their time, the more the stronger, by phase as elsewhere
 // (the front end, then optimization); their ground tells the kind of file.
-// Those of headers are hatched: they overlap, as headers include the same files. A file or an
-// include that is selected shows the paths through it.
+// Those of headers are hatched: they overlap, as headers include the same files. A file that is
+// selected shows the paths through it; on a file's page, a second one how it comes in through that file or leads to it.
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
 import type { Model } from "../data/model";
-import { arrange, highlightEdge, highlightNode, pairOf, type Highlight, type IncludeMap as Graph, type MapEdge, type MapNode } from "../data/includeMap";
+import { arrange, highlightNode, pairOf, type Highlight, type IncludeMap as Graph, type MapEdge, type MapNode } from "../data/includeMap";
 import type { Sid } from "../data/types";
 import { dur, pathParts, plural } from "../format";
 import { href } from "../route";
@@ -67,14 +67,13 @@ interface View {
 
 
 
-/** Two files selected together, and the paths from one to the other (none when neither leads to the other). */
+/** Two files selected together, and how one comes in through the other (none when neither leads to the other). */
 interface Pair {
   a: MapNode;
   b: MapNode;
   paths: ReturnType<typeof pairOf>;
 }
-type Target = MapNode | MapEdge | Pair;
-const isEdge = (t: Target): t is MapEdge => "id" in t;
+type Target = MapNode | Pair;
 const isPair = (t: Target): t is Pair => "paths" in t;
 
 const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
@@ -172,8 +171,7 @@ function overlapping(a: Rect, b: Rect): [number, number] {
 
 
 const same = (a: Target | null, b: Target) => {
-  if (!a || isEdge(a) !== isEdge(b) || isPair(a) !== isPair(b)) return false;
-  if (isEdge(a)) return a.id === (b as MapEdge).id;
+  if (!a || isPair(a) !== isPair(b)) return false;
   if (isPair(a)) return a.a === (b as Pair).a && a.b === (b as Pair).b;
   return a.file === (b as MapNode).file;
 };
@@ -290,7 +288,6 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
 
   const show = (t: Target | null): Highlight | null => {
     if (!t) return null;
-    if (isEdge(t)) return highlightEdge(graph, t);
     if (isPair(t)) return t.paths?.light ?? { nodes: new Set([t.a.file, t.b.file]), edges: new Set() };
     return highlightNode(graph, t);
   };
@@ -303,8 +300,9 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
   const select = (t: Target | null) => setSelected(t);
   const connected = useMemo(() => (first ? highlightNode(graph, first).nodes : null), [graph, first]);
   const pairs = (n: MapNode) => !!first && n !== first && !!connected?.has(n.file);
-  const pairWith = (a: MapNode, b: MapNode): Target =>
-    graph.edges.find((e) => e.from === a && e.to === b) ?? graph.edges.find((e) => e.from === b && e.to === a) ?? { a, b, paths: pairOf(graph, a, b) };
+  // How one comes in through the other, whether an include joins them or files between.
+  // As of the page's file: its map has all paths through it.
+  const pairWith = (a: MapNode, b: MapNode): Target => ({ a, b, paths: pairOf(graph, a, b, first ?? undefined) });
   const hovered = useMemo((): Target | null => {
     if (!under) return null;
     if (!pairing) return under;
@@ -314,13 +312,13 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
   const light = useMemo(() => show(active), [graph, active]);
   const fixed = useMemo(() => show(selected), [graph, selected]);
 
-  // What shift-clicking a file would select.
+  // What clicking a file would select, and its time.
   const pairTip = (n: MapNode) => {
     if (!pairs(n)) return { title: fileLabel(m, n.file, true), text: `Not connected to ${fileLabel(m, first!.file, true)}` };
     const t = pairWith(first!, n);
-    if (isEdge(t)) return { title: `${fileLabel(m, t.from.file, true)} includes ${fileLabel(m, t.to.file, true)}`, text: "Click to select this include" };
     const [a, b] = isPair(t) && t.paths ? [t.paths.above, t.paths.below] : [first!, n];
-    return { title: `${fileLabel(m, a.file, true)} leads to ${fileLabel(m, b.file, true)}`, text: "Click to select the paths between them" };
+    const verb = graph.edges.some((e) => e.from === a && e.to === b) ? "includes" : "leads to";
+    return { title: `${fileLabel(m, a.file, true)} ${verb} ${fileLabel(m, b.file, true)}`, text: what(n) };
   };
   const leave = () => {
     setUnder(null);
@@ -347,7 +345,7 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
       const d = e.to.column > e.from.column ? Math.max((x1 - x0) / 2, 12) : 40;
       return [x0, y0, x0 + d, y0, x1 - d, y1, x1, y1];
     };
-    return graph.edges.map((edge) => ({ edge, curve: curve(edge), dash: edge.read.size === 0 ? [3, 3] : [] }));
+    return graph.edges.map((edge) => ({ edge, curve: curve(edge), dash: edge.read.size === 0 ? [6, 3] : [] }));
   }, [graph, layout]);
   const part = single || focus !== undefined;
   // The lines, drawn with WebGL below the boxes for every view: faint, the
@@ -376,18 +374,16 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
   }, [lines]);
   useLayoutEffect(() => {
     const of = (pick: (e: MapEdge) => boolean) => lines.filter(({ edge }) => pick(edge)).map(({ curve, dash }) => ({ curve, dashed: dash.length > 0 }));
-    const sel = (e: MapEdge) => !!active && same(active, e);
-    layer.current?.set("on", light ? of((e) => !sel(e) && light.edges.has(e.id)) : []);
-    layer.current?.set("other", light ? of((e) => !sel(e) && !light.edges.has(e.id) && !!light.other?.has(e.id)) : []);
-    layer.current?.set("sel", light ? of(sel) : []);
+    layer.current?.set("on", light ? of((e) => light.edges.has(e.id)) : []);
+    layer.current?.set("other", light ? of((e) => !light.edges.has(e.id) && !!light.other?.has(e.id)) : []);
     const [strong, middle] = part ? [0.6, 0.15] : [0.3, 0.075];
     looks.current = [
       // While something is lit, the rest far back, so that what is lit stands out.
       ["all", { color: "var(--muted)", alpha: light ? (part ? 0.06 : 0.08) : 1, fade: [strong, middle], width: 1.2 }],
       // In a color of their own, not of the phases that fill the boxes.
-      ["on", { color: "var(--path)", alpha: part ? 0.5 : 0.42, width: 1.1 }],
-      ["other", { color: "var(--path-other)", alpha: 0.6, width: 1.1 }],
-      ["sel", { color: "var(--path)", alpha: 0.85, width: 1.8 }],
+      // The paths through what is selected wider than the others.
+      ["on", { color: "var(--path)", alpha: part ? 0.5 : 0.42, width: 1.7 }],
+      ["other", { color: "var(--path-other)", alpha: 0.6, width: 1 }],
     ];
     paint(current());
   }, [lines, light, active, part, room, height]);
@@ -481,7 +477,7 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
   const inBoxes = v.k >= ALL_NAMED;
   // The files selected, as a pin on a map: named at any zoom (but the page's, which is where one is).
   const chosen = useMemo(() => {
-    const files = !selected ? [] : isEdge(selected) ? [selected.from, selected.to] : isPair(selected) ? [selected.a, selected.b] : [selected];
+    const files = !selected ? [] : isPair(selected) ? [selected.a, selected.b] : [selected];
     return new Set(files.map((n) => n.file).filter((f) => f !== focus));
   }, [selected, focus]);
   const labeled = useMemo(
@@ -520,7 +516,7 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
         <g
           key={n.file}
           transform={`translate(${x(n.column)} ${layout.y.get(n)})`}
-          className={"im-node " + n.kind + (!light || light.nodes.has(n.file) ? "" : " dim") + (active && same(active, n) ? " sel" : "") + (n.file === focus ? " focus" : chosen.has(n.file) ? " chosen" : "") + (!inBoxes && labeled.has(n) ? " named" : "") + (pairing && !pairs(n) ? " inert" : "")}
+          className={"im-node " + n.kind + (!light ? "" : light.nodes.has(n.file) ? " lit" : " dim") + (active && same(active, n) ? " sel" : "") + (n.file === focus ? " focus" : chosen.has(n.file) ? " chosen" : "") + (!inBoxes && labeled.has(n) ? " named" : "") + (pairing && !pairs(n) ? " inert" : "")}
           onMouseEnter={() => !from.current?.moved && setUnder(n)}
           onMouseLeave={leave}
           onMouseMove={(ev) => !from.current?.moved && pointer.point(ev, pairing ? pairTip(n) : { title: name(n), text: what(n) })}
@@ -528,6 +524,7 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
         >
           {n.file === focus && <rect className="here" x={-6} y={-6} width={WIDE + 12} height={BOX + 12} rx={8} />}
           {chosen.has(n.file) && <rect className="pin" x={-6} y={-6} width={WIDE + 12} height={BOX + 12} rx={8} />}
+          {light && light.nodes.has(n.file) && n.file !== focus && !chosen.has(n.file) && <rect className={"on-path" + (light.otherNodes?.has(n.file) ? " other" : "")} x={-4} y={-4} width={WIDE + 8} height={BOX + 8} rx={6} />}
           <rect className="ground" x={-1} y={-1} width={WIDE + 2} height={BOX + 2} rx={4} />
           <rect className="box" width={WIDE} height={BOX} rx={3} />
           <rect className="fill" width={Math.max(WIDE * share(n), 2)} height={BOX} rx={3} style={{ "--strength": `${FAINT + (100 - FAINT) * share(n)}%` } as CSSProperties} />
@@ -596,7 +593,6 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
           </Tooltip>
         )}
       </div>
-      <p className="im-hint muted">Drag to move; zoom with the wheel, a pinch or the buttons. The nearer, the more names; the heaviest show first.{" "}{focus === undefined ? "Click a file to select it." : `Click a file connected to ${fileLabel(m, focus, true)} for the include between them, or the paths from one to the other.`}</p>
     </div>
   );
 }
@@ -681,10 +677,10 @@ function Legend({ single, pairs }: { single: boolean; pairs: boolean }) {
         </span>
         {pairs && (
           <>
-            <span title="With a file selected: the include between them, or the paths from one to the other">
-              <i className="im-sample path" /> selected
+            <span title="With a file above it selected: the paths from the units' sources through that one to this page's file. With a file below it: the paths from this page's file through that one, and what that one leads to">
+              <i className="im-sample path" /> through it
             </span>
-            <span title="With a file selected: the paths to the one below that do not go through the include, or the file above">
+            <span title="With a file above it selected: the paths from the units' sources to this page's file that do not go through that one. With a file below it: the paths from this page's file to what that one leads to that do not go through it">
               <i className="im-sample other" /> other paths
             </span>
           </>
@@ -729,43 +725,13 @@ function Selected(p: {
           </a>
         ));
       });
-  if (isEdge(target)) {
-    const other = light.otherUnits ?? 0;
-    const outside = target.to.kind === "external" ? "; headers from outside can lead to it as well, which is not shown" : "";
-    const others = "Other includes of the project lead to the file too, in these units" + outside;
-    const none = "No other include of the project leads to the file, in these units" + outside;
-    const name = (
-      <>
-        {named(target.from, fileLabel(m, target.from.file, true))} <span className="muted">includes</span> {named(target.to, fileLabel(m, target.to.file, true))}
-      </>
-    );
-    return (
-      <SelectionBar kind="include" name={name} mono links={pages([target.from, target.to])} onClose={onClose}>
-        {single ? (
-          <>
-            <Fact value={target.read.size ? "read" : "already read"} label={target.read.size ? "the file" : ""} />
-            <Fact value={other ? "other" : "no other"} label="paths to it" title={other ? others : none} kind={other ? "other" : undefined} />
-          </>
-        ) : (
-          <>
-            <Fact value={target.units.size} label="units" title="Units with this include" />
-            <Fact value={target.read.size} label="reading it" title="Units in which it read the file; in the others that was already read" />
-            <Fact value={other} label="other paths" title={others} kind="other" />
-            <Fact value={target.units.size - other} label="no other path" title={none} />
-          </>
-        )}
-      </SelectionBar>
-    );
-  }
   if (isPair(target)) {
     const { a, b, paths } = target;
     const [above, below] = paths ? [paths.above, paths.below] : [a, b];
-    const outside = below.kind === "external" ? "; headers from outside can lead to it as well, which is not shown" : "";
-    const pairOthers = `Includes that do not go through ${fileLabel(m, above.file, true)} lead to ${fileLabel(m, below.file, true)} too, in these units` + outside;
-    const pairNone = `Only through ${fileLabel(m, above.file, true)} does ${fileLabel(m, below.file, true)} come in, in these units` + outside;
+    const direct = paths ? edges.find((e) => e.from === above && e.to === below) : undefined;
     const name = (
       <>
-        {named(above, fileLabel(m, above.file, true))} <span className="muted">{paths ? "leads to" : "and"}</span> {named(below, fileLabel(m, below.file, true))}
+        {named(above, fileLabel(m, above.file, true))} <span className="muted">{!paths ? "and" : direct ? "includes" : "leads to"}</span> {named(below, fileLabel(m, below.file, true))}
       </>
     );
     return (
@@ -773,15 +739,32 @@ function Selected(p: {
         {paths ? (
           <>
             {!single && <Fact value={paths.units} label={paths.units === 1 ? "unit" : "units"} title={`Units in which ${m.str(above.file)} leads to ${m.str(below.file)} along includes`} />}
-            <Fact value={light.edges.size} label={light.edges.size === 1 ? "include" : "includes"} title="Includes on the paths from one to the other" />
-            {single ? (
-              <Fact value={light.otherUnits ? "other" : "no other"} label="paths to it" title={light.otherUnits ? pairOthers : pairNone} kind={light.otherUnits ? "other" : undefined} />
-            ) : (
-              <>
-                <Fact value={light.otherUnits ?? 0} label="other paths" title={pairOthers} kind="other" />
-                <Fact value={paths.units - (light.otherUnits ?? 0)} label="no other path" title={pairNone} />
-              </>
-            )}
+            <Fact value={light.edges.size} label={light.edges.size === 1 ? "include" : "includes"} title={below.file === focus ? `Includes on the paths from the units' sources through ${fileLabel(m, above.file, true)} to ${fileLabel(m, below.file, true)}` : `Includes on the paths from ${fileLabel(m, above.file, true)} through ${fileLabel(m, below.file, true)}, and from that on`} />
+            {light.other && below.file === focus && (() => {
+              const outside = below.kind === "external" ? "; headers from outside can lead to it as well, which is not shown" : "";
+              const others = `Includes that do not go through ${fileLabel(m, above.file, true)} lead to ${fileLabel(m, below.file, true)} too, in these units` + outside;
+              const none = `Only through ${fileLabel(m, above.file, true)} does ${fileLabel(m, below.file, true)} come in, in these units` + outside;
+              const other = light.otherUnits ?? 0;
+              return single ? (
+                <Fact value={other ? "other" : "no other"} label="paths to it" title={other ? others : none} kind={other ? "other" : undefined} />
+              ) : (
+                <>
+                  <Fact value={other} label="other paths" title={others} kind="other" />
+                  <Fact value={paths.units - other} label="no other path" title={none} />
+                </>
+              );
+            })()}
+            {light.other && above.file === focus && (() => {
+              const through = [...light.nodes].filter((f) => f !== above.file && !light.otherNodes?.has(f)).length;
+              const also = light.alsoOtherwise?.size ?? 0;
+              return (
+                <>
+                  <Fact value={through} label={through === 1 ? "file through it" : "files through it"} title={`Files ${fileLabel(m, above.file, true)} brings in through ${fileLabel(m, below.file, true)}, itself among them, in these units`} />
+                  <Fact value={also} label="of them also otherwise" title={`Of those, files ${fileLabel(m, above.file, true)} brings in otherwise too, not through ${fileLabel(m, below.file, true)}, in some of these units`} kind="other" />
+                </>
+              );
+            })()}
+            {direct && (single ? <Fact value={direct.read.size ? "read" : "already read"} label={direct.read.size ? "by the include" : ""} title="Whether the include between them read the file, or it was read before" /> : <Fact value={direct.read.size} label="reading it" title="Units in which the include between them read the file; in the others that was already read" />)}
           </>
         ) : (
           <span className="im-fact">Neither leads to the other{single ? "" : " in any unit"}.</span>

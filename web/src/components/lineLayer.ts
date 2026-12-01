@@ -5,7 +5,8 @@
 // for many thousands of lines at once. A curve is one instance: the vertex
 // shader puts a strip along it, from its points and the tangent there, as
 // wide on the screen at any zoom; the fragment shader fades it along its
-// length (strong at the ends), dashes it and smooths its edges.
+// length (strong at the ends), dashes it (by its length as drawn) and smooths
+// its edges.
 
 /** A cubic Bézier curve on the map: its ends and the points between that bend it. */
 export type Curve = [number, number, number, number, number, number, number, number];
@@ -30,6 +31,13 @@ export interface Line {
   dashed: boolean;
 }
 
+/** Pieces a curve's strip has: straight, each from one point of the curve to the next. */
+const PIECES = 32;
+
+// Dashes are measured along the pieces as drawn, from the curve's start: the
+// curve's parameter goes at an uneven pace along it (slowly at the ends of
+// an include's S, fast in its middle), so dashes by it would be crushed and
+// stretched.
 const VERTEX = `#version 300 es
 in vec2 along;
 in vec4 ends;
@@ -38,10 +46,15 @@ in vec2 meta;
 uniform vec2 size;
 uniform vec3 view;
 uniform float reach;
+const int PIECES = ${PIECES};
 out float vAlong;
 out float vDist;
 out float vSide;
 out float vDashed;
+vec2 point(float t) {
+  float s = 1.0 - t;
+  return s * s * s * ends.xy + 3.0 * s * s * t * bends.xy + 3.0 * s * t * t * bends.zw + t * t * t * ends.zw;
+}
 void main() {
   float t = along.x;
   float s = 1.0 - t;
@@ -49,7 +62,17 @@ void main() {
   vec2 p1 = bends.xy;
   vec2 p2 = bends.zw;
   vec2 p3 = ends.zw;
-  vec2 at = s * s * s * p0 + 3.0 * s * s * t * p1 + 3.0 * s * t * t * p2 + t * t * t * p3;
+  vec2 at = point(t);
+  // The length of the pieces before this point.
+  int here = int(round(t * float(PIECES)));
+  float dist = 0.0;
+  vec2 was = p0;
+  for (int i = 1; i <= PIECES; i++) {
+    if (i > here) break;
+    vec2 next = point(float(i) / float(PIECES));
+    dist += length(next - was);
+    was = next;
+  }
   vec2 d = 3.0 * s * s * (p1 - p0) + 6.0 * s * t * (p2 - p1) + 3.0 * t * t * (p3 - p2);
   float len = length(d);
   vec2 dir = len > 0.0 ? d / len : normalize(p3 - p0 + vec2(1e-6, 0.0));
@@ -57,7 +80,7 @@ void main() {
   vec2 clip = p / size * 2.0 - 1.0;
   gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
   vAlong = t;
-  vDist = t * meta.y * view.z;
+  vDist = dist * view.z;
   vSide = along.y * reach;
   vDashed = meta.x;
 }`;
@@ -79,20 +102,16 @@ void main() {
     a *= s;
   }
   a *= clamp(width * 0.5 + 0.5 - abs(vSide), 0.0, 1.0);
-  if (vDashed > 0.5 && mod(vDist, 6.0) >= 3.0) discard;
+  if (vDashed > 0.5 && mod(vDist, 9.0) >= 6.0) discard;
   outColor = vec4(color.rgb * a, a);
 }`;
 
-/** Floats per curve: its ends, the points that bend it, whether it is dashed and its length about. */
+/** Floats per curve: its ends, the points that bend it, whether it is dashed, and a float left over. */
 const CURVE = 10;
-/** Pieces a curve's strip has. */
-const PIECES = 32;
-
 function curves(lines: Line[]): Float32Array {
   const out = new Float32Array(lines.length * CURVE);
   lines.forEach(({ curve: [x0, y0, x1, y1, x2, y2, x3, y3], dashed }, i) => {
-    const length = (Math.hypot(x3 - x0, y3 - y0) + Math.hypot(x1 - x0, y1 - y0) + Math.hypot(x2 - x1, y2 - y1) + Math.hypot(x3 - x2, y3 - y2)) / 2;
-    out.set([x0, y0, x3, y3, x1, y1, x2, y2, dashed ? 1 : 0, length], i * CURVE);
+    out.set([x0, y0, x3, y3, x1, y1, x2, y2, dashed ? 1 : 0, 0], i * CURVE);
   });
   return out;
 }

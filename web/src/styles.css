@@ -263,11 +263,10 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .im-zoom svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .im-zoom button:hover { border-color: var(--fg); }
 .im-zoom button.on { background: var(--bg-2); border-color: var(--muted); }
-.im-hint { margin: 6px 0 0; font-size: 12px; }
 .im-place { fill: var(--fg); pointer-events: none; paint-order: stroke; stroke: var(--bg); stroke-linejoin: round; }
 .im-place.major { font-weight: 700; }
 .im-place.middle { font-weight: 600; }
-.im-place.dim { fill: var(--muted); opacity: 0.5; }
+.im-place.dim { fill: var(--muted); opacity: 0.5; font-weight: 400; }
 .im-node { cursor: pointer; transition: opacity 0.12s; }
 .im-node .ground { fill: var(--bg); }
 /*
@@ -291,7 +290,6 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .im-node.dim .ground, .im-node.dim .fill, .im-node.dim .over { fill: none; }
 .im-node.dim .box { fill: none; stroke: var(--line); pointer-events: all; }
 .im-node.dim .mark { fill: color-mix(in oklab, var(--mark) 30%, var(--bg)); }
-.im-node.named .box { stroke: color-mix(in oklab, var(--fg) 70%, var(--bg)); stroke-width: 1.4; vector-effect: non-scaling-stroke; }
 .im-node:hover .box { stroke: var(--fg); }
 /* While a second file is chosen (shift), those not connected to the first. */
 .im-node.inert { cursor: default; }
@@ -299,6 +297,8 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .im-node.focus .box { stroke: var(--here); stroke-width: 2.5; vector-effect: non-scaling-stroke; }
 .im-node .here { fill: color-mix(in oklab, var(--here) 30%, transparent); stroke: var(--here); stroke-width: 1.5; vector-effect: non-scaling-stroke; pointer-events: none; }
 .im-node.chosen.chosen .box { stroke: var(--pin); stroke-width: 2.5; vector-effect: non-scaling-stroke; }
+.im-node .on-path { fill: color-mix(in oklab, var(--path) 8%, transparent); stroke: color-mix(in oklab, var(--path) 40%, transparent); stroke-width: 1; vector-effect: non-scaling-stroke; pointer-events: none; }
+.im-node .on-path.other { fill: color-mix(in oklab, var(--path-other) 10%, transparent); stroke: color-mix(in oklab, var(--path-other) 60%, transparent); }
 .im-node .pin { fill: color-mix(in oklab, var(--pin) 30%, transparent); stroke: var(--pin); stroke-width: 1.5; vector-effect: non-scaling-stroke; pointer-events: none; }
 .im-place.here { fill: var(--here); stroke: #000; }
 /* A file selected: as a pin on a map. */
@@ -321,8 +321,8 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .im-close:hover { background: var(--line); color: var(--fg); }
 .im-facts { display: flex; flex-wrap: wrap; gap: 2px 20px; color: var(--muted); font-size: 12px; }
 .im-fact b { color: var(--fg); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.im-fact.other b { color: var(--path-other); }
 /* Apart from the whole the others are of. */
+.im-fact.other b { color: var(--path-other); }
 .im-fact.aside b { color: var(--muted); }
 .im-legend { position: absolute; right: 8px; top: 38px; z-index: 1; display: grid; grid-auto-flow: column; gap: 14px; padding: 6px 9px; border-radius: 3px; background: color-mix(in srgb, var(--bg-2) 72%, transparent); color: var(--muted); font-size: 10.5px; cursor: default; }
 /* A group: its name, then its items one under another. */

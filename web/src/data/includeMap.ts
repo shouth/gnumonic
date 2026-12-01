@@ -49,9 +49,15 @@ export interface IncludeMap {
 export interface Highlight {
   nodes: Set<Sid>;
   edges: Set<number>;
-  /** For an include: edges on other paths to the file, in its units; and the units with such. */
+  /**
+   * Of two files: the other paths to the one below, that do not go through the one above, or from the one above to
+   * what the one below leads to that do not go through that; the files only on them; and the units with such. Of the
+   * latter, also the files the one below leads to that come in otherwise too.
+   */
   other?: Set<number>;
+  otherNodes?: Set<Sid>;
   otherUnits?: number;
+  alsoOtherwise?: Set<Sid>;
 }
 
 export const buildIncludeMap = once((m: Model): IncludeMap | null => {
@@ -239,29 +245,6 @@ export function highlightNode(map: IncludeMap, n: MapNode): Highlight {
   return highlight([n], throughNode(map, n).keys());
 }
 
-/** The paths through an include, and the others to the file it names, in the units it is in. */
-export function highlightEdge(map: IncludeMap, edge: MapEdge): Highlight {
-  const units = bitsOf(edge.units, indexOf(map).units);
-  const through = new Map<MapEdge, Bits[]>([[edge, [units]]]);
-  for (const part of [follow(map, edge.from, units, true, edge), follow(map, edge.to, units, false)]) {
-    for (const [e, bits] of part) at(through, e, () => []).push(bits);
-  }
-  const h = highlight([edge.from, edge.to], through.keys());
-  h.other = new Set();
-  // Includes that lead to the file without this one, from the source.
-  const otherUnits = new Uint32Array(units.length);
-  for (const [e, bits] of follow(map, edge.to, units, true, edge)) {
-    if (e.from.kind === "source") bits.forEach((word, i) => (otherUnits[i] |= word));
-    const on = through.get(e) ?? [];
-    if (bits.some((word, i) => on.reduce((left, b) => left & ~b[i], word) !== 0)) {
-      h.other.add(e.id);
-      h.nodes.add(e.from.file);
-    }
-  }
-  h.otherUnits = unitsIn(otherUnits).size;
-  return h;
-}
-
 type Times = Pick<MapNode, "value" | "own" | "back" | "backOwn">;
 const NO_TIME: Times = { value: 0, own: 0, back: 0, backOwn: 0 };
 
@@ -404,11 +387,44 @@ export interface MapPair {
 }
 
 /**
- * The paths from one file down to another, in the units that have both: the edges on them, and the units with such a
- * path; and, as of an include, the other paths to the one below that do not go through the one above, in those units.
- * Null when neither leads to the other.
+ * The paths from one file (`from`) to what another below it (`not`) leads to that do not go through that one, in
+ * units.
  */
-export function pairOf(map: IncludeMap, a: MapNode, b: MapNode): (MapPair & { light: Highlight; units: number }) | null {
+function toWhat(map: IncludeMap, from: MapNode, not: MapNode, units: Bits): Map<MapEdge, Bits> {
+  const down = follow(map, from, units, false, undefined, not);
+  // What the other leads to, in which units: the ends of the paths through it below it.
+  const below = new Map<MapNode, Bits>();
+  const up = new Map<MapEdge, Bits>();
+  const beyond = follow(map, not, units, false);
+  for (const [e, bits] of beyond) {
+    const was = below.get(e.to);
+    below.set(e.to, was ? was.map((word, i) => word | bits[i]) : bits.slice());
+  }
+  for (const [n, bits] of below) {
+    for (const [e, b] of follow(map, n, bits, true, undefined, not)) {
+      const was = up.get(e);
+      up.set(e, was ? was.map((word, i) => word | b[i]) : b.slice());
+    }
+  }
+  const out = new Map<MapEdge, Bits>();
+  for (const [e, bits] of down) {
+    const there = up.get(e);
+    if (!there) continue;
+    const both = bits.map((word, i) => word & there[i]);
+    if (both.some((word) => word !== 0)) out.set(e, both);
+  }
+  return out;
+}
+
+/**
+ * How one file comes into units through another, in the units where one leads down to the other: the paths from the
+ * one above to the one below (an include between them is such a path), and the units with such. With the file a page
+ * is of (`page`), what of its map that tells, as the page's map has all paths through that file. When it is the one
+ * below: also how the one above comes in from the units' sources, and the other paths from those to it that do not go
+ * through the one above. When it is the one above: also what the one below leads to, and the other paths from it to
+ * that which do not go through the one below. Null when neither leads to the other.
+ */
+export function pairOf(map: IncludeMap, a: MapNode, b: MapNode, page?: MapNode): (MapPair & { light: Highlight; units: number }) | null {
   const units = bitsOf([...a.units].filter((u) => b.units.has(u)), indexOf(map).units);
   for (const [above, below] of [[a, b], [b, a]]) {
     const down = follow(map, above, units, false);
@@ -424,19 +440,38 @@ export function pairOf(map: IncludeMap, a: MapNode, b: MapNode): (MapPair & { li
       if (e.to === below) both.forEach((word, i) => (reached[i] |= word));
     }
     if (on.size === 0) continue;
-    const light = highlight([above, below], on.keys());
-    light.other = new Set();
-    // Includes that lead to the one below without the one above, from a unit's source.
-    const otherUnits = new Uint32Array(units.length);
-    for (const [e, bits] of follow(map, below, reached, true, undefined, above)) {
-      if (e.from.kind === "source") bits.forEach((word, i) => (otherUnits[i] |= word));
-      const path = on.get(e);
-      if (!path || bits.some((word, i) => (word & ~path[i]) !== 0)) {
-        light.other.add(e.id);
-        light.nodes.add(e.from.file);
+    const add = (edges: Map<MapEdge, Bits>) => {
+      for (const [e, bits] of edges) {
+        const was = on.get(e);
+        on.set(e, was ? was.map((word, i) => word | bits[i]) : bits);
       }
+    };
+    // Upwards from the one above, or downwards from the one below: away from the page's file.
+    const upwards = page !== above;
+    add(upwards ? follow(map, above, reached, true) : follow(map, below, reached, false));
+    const light = highlight([above, below], on.keys());
+    if (page === below || page === above) {
+      light.other = new Set();
+      light.otherNodes = new Set();
+      const otherUnits = new Uint32Array(units.length);
+      // The files the other paths lead to (from the page's file).
+      const ends = new Set<Sid>();
+      // To the page's file without the one above, or from it without the one below to what that leads to.
+      const others = page === below ? follow(map, below, reached, true, undefined, above) : toWhat(map, above, below, reached);
+      for (const [e, bits] of others) {
+        if (e.from.kind === "source") bits.forEach((word, i) => (otherUnits[i] |= word));
+        const path = on.get(e);
+        if (!path || bits.some((word, i) => (word & ~path[i]) !== 0)) {
+          light.other.add(e.id);
+          const end = page === below ? e.from : e.to;
+          if (!light.nodes.has(end.file)) light.otherNodes.add(end.file);
+          ends.add(e.to.file);
+        }
+      }
+      for (const f of light.otherNodes) light.nodes.add(f);
+      if (page === below) light.otherUnits = unitsIn(otherUnits).size;
+      else light.alsoOtherwise = new Set([...ends].filter((f) => light.nodes.has(f) && !light.otherNodes!.has(f)));
     }
-    light.otherUnits = unitsIn(otherUnits).size;
     return { above, below, light, units: unitsIn(reached).size };
   }
   return null;
