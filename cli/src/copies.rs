@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The project's files as the compilers read them, kept in the session when
-// the build ends, so that a report shows them with the lines its records
-// tell of, also after the files change or elsewhere.
+// The files as the compilers read them, kept in the session when the build
+// ends, so that a report shows them with the lines its records tell of, also
+// after the files change or elsewhere. All that they read are kept, those from
+// outside of the project too (the system's headers, say): which a report has
+// is its choice.
 //
 // A file is kept when it has not changed since the first compiler that read
 // it started: then every compiler read it as it is. One changed later (a
 // header the build itself writes again, an edit during the build) is told as
-// changed and not kept. Those of the project are those below the directory of
-// the sources and those found outside of system directories (by -I, say),
-// which a report may take as the project's; others are not kept.
+// changed and not kept.
 //
 // sources.json lists the files; their contents are in sources/, gzip, named
 // by the digest of what is in them.
@@ -24,7 +24,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 
-use crate::paths::{is_pseudo_file, normalize, source_path, sources_root};
+use crate::paths::{is_pseudo_file, normalize, source_path};
 use crate::records::in_parallel;
 
 const DIR: &str = "sources";
@@ -63,12 +63,6 @@ struct ReadIncludes {
 #[derive(Debug, Deserialize)]
 struct ReadFile {
     path: String,
-    /// Where the preprocessor found it, when known, and whether in a system
-    /// directory.
-    #[serde(default)]
-    found_in: Option<String>,
-    #[serde(default)]
-    system: bool,
 }
 
 impl Read {
@@ -81,21 +75,17 @@ impl Read {
         source_path(&self.process.cwd, self.unit.main_input.as_deref())
     }
 
-    /// The files it read, absolute: its source and what it included; with
-    /// whether the preprocessor found each outside of system directories.
-    fn files(&self) -> impl Iterator<Item = (PathBuf, bool)> + '_ {
+    /// The files it read, absolute: its source and what it included.
+    fn files(&self) -> impl Iterator<Item = PathBuf> + '_ {
         let included = self.includes.iter().flat_map(|i| &i.files);
         included
             .filter(|f| !f.path.is_empty() && !is_pseudo_file(&f.path))
-            .map(|f| {
-                let path = normalize(&Path::new(&self.process.cwd).join(&f.path));
-                (path, f.found_in.is_some() && !f.system)
-            })
-            .chain(self.source().map(|s| (s, true)))
+            .map(|f| normalize(&Path::new(&self.process.cwd).join(&f.path)))
+            .chain(self.source())
     }
 }
 
-/// A file of the project, as sources.json has it.
+/// A file read, as sources.json has it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Entry {
     path: PathBuf,
@@ -130,24 +120,17 @@ pub struct Kept {
     pub bytes: u64,
 }
 
-/// Keeps the files of the project that the compilers whose records `reads`
-/// are read, in the session at `session`: those below the directory of the
-/// sources (`cwd` when they share none), and those found outside of system
-/// directories. Of configure checks none.
-pub fn keep(session: &Path, cwd: &Path, reads: &[Read]) -> Result<Kept> {
+/// Keeps the files that the compilers whose records `reads` are read, in the
+/// session at `session`. Of configure checks none.
+pub fn keep(session: &Path, reads: &[Read]) -> Result<Kept> {
     let reads: Vec<&Read> = reads
         .iter()
         .filter(|r| !crate::checks::is_check(&r.process.cwd))
         .collect();
-    let sources: Vec<PathBuf> = reads.iter().filter_map(|r| r.source()).collect();
-    let root = sources_root(sources.iter().map(PathBuf::as_path)).unwrap_or_else(|| cwd.to_owned());
     // Each file, and when the first compiler that read it started.
     let mut first: BTreeMap<PathBuf, u64> = BTreeMap::new();
     for r in &reads {
-        let project = r
-            .files()
-            .filter(|(path, found)| *found || path.starts_with(&root));
-        for (path, _) in project {
+        for path in r.files() {
             let start = first.entry(path).or_insert(u64::MAX);
             *start = (*start).min(r.time.start_ns);
         }
@@ -299,12 +282,9 @@ mod tests {
     use super::*;
 
     fn read(cwd: &str, input: &str, start_ns: u64, files: &[&str]) -> Read {
-        // Those in /usr in a system directory, the others by -I.
         let files: Vec<_> = files
             .iter()
-            .map(
-                |f| serde_json::json!({"path": f, "found_in": "", "system": f.starts_with("/usr")}),
-            )
+            .map(|f| serde_json::json!({"path": f, "found_in": "", "system": false}))
             .collect();
         let json = serde_json::json!({
             "process": {"cwd": cwd, "pid": 1},
@@ -316,7 +296,7 @@ mod tests {
     }
 
     #[test]
-    fn files_of_the_project_are_kept_as_read() {
+    fn files_are_kept_as_read() {
         let tmp = tempfile::tempdir().unwrap();
         let p = tmp.path().join("p");
         fs::create_dir_all(p.join("src/build")).unwrap();
@@ -326,6 +306,11 @@ mod tests {
         fs::write(p.join("src/gen.h"), "int g;\n").unwrap();
         fs::create_dir_all(p.join("include")).unwrap();
         fs::write(p.join("include/i.h"), "int i;\n").unwrap();
+        // From outside of the project, as the system's headers are.
+        let sys = tmp.path().join("usr/include");
+        fs::create_dir_all(&sys).unwrap();
+        fs::write(sys.join("s.h"), "int s;\n").unwrap();
+        let s_h = sys.join("s.h");
         let session = tmp.path().join("s");
         fs::create_dir_all(&session).unwrap();
         let cwd = p.join("src/build");
@@ -336,7 +321,7 @@ mod tests {
                 cwd,
                 "../a.cc",
                 now,
-                &["../a.cc", "../a.h", "/usr/include/stdio.h", "<built-in>"],
+                &["../a.cc", "../a.h", s_h.to_str().unwrap(), "<built-in>"],
             ),
             read(
                 cwd,
@@ -353,8 +338,8 @@ mod tests {
                 &["../gen.h"],
             ),
         ];
-        let kept = keep(&session, Path::new("/"), &reads).unwrap();
-        assert_eq!((kept.files, kept.changed), (4, 1));
+        let kept = keep(&session, &reads).unwrap();
+        assert_eq!((kept.files, kept.changed), (5, 1));
 
         let copies = Copies::load(&session).unwrap();
         assert_eq!(
@@ -363,12 +348,12 @@ mod tests {
         );
         assert_eq!(copies.of(&p.join("src/gen.h")), Some(&State::Changed));
         assert_eq!(copies.of(&p.join("src/gone.h")), Some(&State::Unreadable));
-        assert_eq!(copies.of(Path::new("/usr/include/stdio.h")), None);
+        assert_eq!(copies.text(&s_h).as_deref(), Some("int s;\n"));
         // The same contents are kept once.
         assert_eq!(
             copies.text(&p.join("include/i.h")).as_deref(),
             Some("int i;\n")
         );
-        assert_eq!(fs::read_dir(session.join(DIR)).unwrap().count(), 3);
+        assert_eq!(fs::read_dir(session.join(DIR)).unwrap().count(), 4);
     }
 }

@@ -30,7 +30,7 @@ use crate::scope;
 use crate::strings::{Sid, Strings};
 use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/40";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/41";
 
 /// The parts of the view.
 pub struct View<'a> {
@@ -489,8 +489,8 @@ struct IncludeColumns {
     project: Vec<bool>,
 }
 
-/// The files of the project that the units read, and whether what is in them
-/// is in the report: then in the part `source-<row>`.
+/// The files that the units read (those of the project, or all), and whether
+/// what is in them is in the report: then in the part `source-<row>`.
 #[derive(Serialize, Default)]
 struct SourceColumns {
     file: Vec<Sid>,
@@ -507,6 +507,9 @@ struct SourcePart {
     /// The bodies of the functions in it: first and last lines, each once.
     bodies: Vec<(i64, i64)>,
     includes: IncludeLines,
+    /// The #include directives of other files that name it, as `includes`
+    /// has them but with the file they are in (in the report's strings).
+    included_from: IncludeLines,
     requested: RequestedLines,
 }
 
@@ -534,16 +537,18 @@ struct IncludeLines {
     skipped: Vec<Vec<u32>>,
 }
 
-/// The files of the project that the units read; with each that is in the
-/// report, its path to read it by, its row, and what its lines are told of.
-fn project_files(
+/// The files that the units read, those of the project or all (`which`);
+/// with each that is in the report, its path to read it by, its row, and what
+/// its lines are told of.
+fn source_files(
     records: &[Invocation],
     summary: &Summary,
     by_file: &[requests::UnitFiles],
     copies: &Copies,
-    with_text: bool,
+    which: SourceFiles,
     strings: &mut Strings,
 ) -> (SourceColumns, Vec<(std::path::PathBuf, usize, SourcePart)>) {
+    let with_text = which != SourceFiles::None;
     let project = &summary.project;
     let functions = &summary.functions;
     let mut files = BTreeSet::new();
@@ -561,7 +566,10 @@ fn project_files(
     }
     let mut c = SourceColumns::default();
     let mut read: HashMap<String, (std::path::PathBuf, usize)> = HashMap::new();
-    for file in files.into_iter().filter(|f| project.contains(f)) {
+    for file in files
+        .into_iter()
+        .filter(|f| which == SourceFiles::All || project.contains(f))
+    {
         let path = project.root().join(&file);
         let kept = match copies.of(&path) {
             Some(State::Copy(_)) if with_text => {
@@ -580,6 +588,8 @@ fn project_files(
     // By (line, file it names): the units that read it there, and those where it read nothing.
     type Reads = BTreeMap<(i64, Sid), (Vec<u32>, Vec<u32>)>;
     let mut includes: HashMap<String, Reads> = HashMap::new();
+    // By file named: (line, file it is in), as `includes`.
+    let mut included_from: HashMap<String, Reads> = HashMap::new();
     let mut requested: HashMap<&str, RequestedLines> = HashMap::new();
     for (unit, r) in records.iter().enumerate() {
         let of = &by_file[unit];
@@ -614,25 +624,35 @@ fn project_files(
         }
         for edge in crate::include_graph::edges(r) {
             let from = project.display("", &edge.from.to_string_lossy());
+            let to = edge.to.map(|to| project.display("", &to.to_string_lossy()));
+            let add = |units: &mut (Vec<u32>, Vec<u32>)| {
+                let units = if edge.read {
+                    &mut units.0
+                } else {
+                    &mut units.1
+                };
+                if units.last() != Some(&(unit as u32)) {
+                    units.push(unit as u32);
+                }
+            };
+            // Of the file it names, where that is in the report.
+            if let Some(to) = to.as_ref().filter(|to| read.contains_key(*to)) {
+                let from = strings.id(&from);
+                add(included_from
+                    .entry(to.clone())
+                    .or_default()
+                    .entry((edge.line, from))
+                    .or_default());
+            }
             if !read.contains_key(&from) {
                 continue;
             }
-            let to = edge.to.map_or(-1, |to| {
-                strings.id(&project.display("", &to.to_string_lossy()))
-            });
-            let units = includes
+            let to = to.map_or(-1, |to| strings.id(&to));
+            add(includes
                 .entry(from)
                 .or_default()
                 .entry((edge.line, to))
-                .or_default();
-            let units = if edge.read {
-                &mut units.0
-            } else {
-                &mut units.1
-            };
-            if units.last() != Some(&(unit as u32)) {
-                units.push(unit as u32);
-            }
+                .or_default());
         }
     }
     let mut parts = Vec::with_capacity(read.len());
@@ -650,6 +670,13 @@ fn project_files(
             let lines = &mut part.includes;
             lines.line.push(line);
             lines.file.push(to);
+            lines.read.push(read);
+            lines.skipped.push(skipped);
+        }
+        for ((line, from), (read, skipped)) in included_from.remove(&file).unwrap_or_default() {
+            let lines = &mut part.included_from;
+            lines.line.push(line);
+            lines.file.push(from);
             lines.read.push(read);
             lines.skipped.push(skipped);
         }
@@ -700,14 +727,26 @@ pub fn facts(session: &Session, summary: &Summary, limits: &Limits) -> Facts {
     }
 }
 
-/// The view of a report; `with_sources` whether it has what is in the files
-/// of the project.
+/// Which files a report has what is written in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum SourceFiles {
+    /// None: the report tells no line's text either.
+    None,
+    /// Those of the project.
+    Project,
+    /// Also those from outside of it, like the system's headers. Mind their
+    /// licenses before passing the report on.
+    All,
+}
+
+/// The view of a report; `files` those it has what is written in.
 pub fn build<'a>(
     session: &Session,
     summary: &'a Summary,
     limits: &Limits,
-    with_sources: bool,
+    files: SourceFiles,
 ) -> View<'a> {
+    let with_sources = files != SourceFiles::None;
     let records = session.records.as_slice();
     let mut strings = Strings::default();
     let functions = &summary.functions;
@@ -810,12 +849,12 @@ pub fn build<'a>(
         sources: SourceColumns::default(),
         limits: limits.resolved(),
     };
-    let (source_columns, source_texts) = project_files(
+    let (source_columns, source_texts) = source_files(
         records,
         summary,
         &by_file,
         &session.copies,
-        with_sources,
+        files,
         &mut strings,
     );
     main.sources = source_columns;

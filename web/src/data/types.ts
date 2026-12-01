@@ -173,6 +173,8 @@ export interface SourcePart {
   bodies: [number, number][];
   /** Its #include directives: the file each names (-1: not known), the units whose compilers read it there, and those where it read nothing, the file being read before. */
   includes: { line: number[]; file: Sid[]; read: number[][]; skipped: number[][] };
+  /** The #include directives of other files that name it: the line, the file it is in, and the units as `includes` has them. */
+  included_from: { line: number[]; file: Sid[]; read: number[][]; skipped: number[][] };
   /** The functions that are instances its lines request first, in each unit, and what each takes there: the front end in its body, and optimizing it. */
   requested: { line: number[]; unit: number[]; key: number[]; body_ns: number[]; back_ns: number[] };
 }

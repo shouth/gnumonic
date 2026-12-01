@@ -3563,7 +3563,7 @@ mod tests {
             .as_bytes(),
         )
         .unwrap()];
-        crate::copies::keep(session.path(), dir.path(), &reads).unwrap();
+        crate::copies::keep(session.path(), &reads).unwrap();
         std::fs::write(dir.path().join("a.cc"), "changed\n").unwrap();
         let copies = Copies::load(session.path()).unwrap();
         let mut sources = Sources::new(dir.path(), &copies, Some(earlier));

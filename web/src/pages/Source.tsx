@@ -10,10 +10,10 @@ import type { SourcePart, Sid, UnitFrontEnd } from "../data/types";
 import { dur, functionParts, headerTime, partlyEstimated, plural } from "../format";
 import { href, query, setQuery } from "../route";
 import { CppName, Fact, Icon, NotFound, PageHead, Section, SelectionBar } from "../components/ui";
-import { Table } from "../components/Table";
 import { FileViews, timesLink } from "./Details";
+import { IncludedFrom, sourceOfFile, useChainPage, type Includer } from "./SourceNav";
 import { LineList, type ListedLine } from "../components/LineList";
-import { SourceView, type BodyRange, type LineNote } from "../components/SourceView";
+import { SourceView, type BodyRange, type LineNote, type MarkKind } from "../components/SourceView";
 
 /**
  * An instance a line requests first, and its own time: of a function, the front end in its body and optimizing it,
@@ -49,7 +49,6 @@ interface LineRequests {
 const noRequests = (): LineRequests => ({ front: 0, estimated: 0, samples: 0, back: 0, instances: new Map(), others: 0, othersNs: 0 });
 const requestTotal = (r: LineRequests) => r.front + r.back;
 const requestTime = (r: LineRequests) => partlyEstimated(r.front + r.back, r.estimated, r.samples);
-const instanceTime = (x: Requested) => partlyEstimated(x.front + x.back, x.estimated, x.samples);
 
 /** A function whose body starts at a line: its front end in it, and its optimization. */
 interface Body {
@@ -178,6 +177,14 @@ function includesOf(part: SourcePart, unit: number | null): Map<number, Include[
   return out;
 }
 
+function includersOf(part: SourcePart, unit: number | null): Includer[] {
+  const I = part.included_from;
+  const of = (us: number[]) => (unit === null ? us : us.filter((u) => u === unit));
+  return I.line
+    .map((line, i) => ({ file: I.file[i], line, read: of(I.read[i]), skipped: of(I.skipped[i]) }))
+    .filter((x) => x.read.length + x.skipped.length > 0);
+}
+
 /** Reading (preprocessing) the file itself, without what it includes, in a unit or all. */
 function readingOf(m: Model, file: Sid, unit: number | null): number {
   const I = m.view.includes;
@@ -275,7 +282,7 @@ export function SourcePage({ m, row, unit }: { m: Model; row: number; unit: numb
     const ends = new Map<number, number>();
     for (const [start, end] of part.bodies) ends.set(start, Math.max(end, ends.get(start) ?? start));
     for (const b of bodies.values()) b.end = ends.get(b.start) ?? b.start;
-    return { part, lines, bodies, declarations, reading: readingOf(m, file, unit), includes: includesOf(part, unit) };
+    return { part, lines, bodies, declarations, reading: readingOf(m, file, unit), includes: includesOf(part, unit), includers: includersOf(part, unit) };
   }, [m, row, file, kept, unit]);
   const view = useMemo(() => {
     if (!data) return null;
@@ -295,9 +302,23 @@ export function SourcePage({ m, row, unit }: { m: Model; row: number; unit: numb
       notes.set(l, { ...n, note: [n.note, words].filter(Boolean).join(" · "), title: [n.title, "Where nothing is read, the file was read before, and an include guard or #pragma once kept it from being read again"].filter(Boolean).join("\n") });
     }
     const bodies: BodyRange[] = [...data.bodies.values()].filter((b) => b.front + b.back > 0).map((b) => ({ start: b.start, end: b.end }));
-    // Lines with something of their own: what they request or include. A body is told on any of its lines.
-    const marked = new Set(notes.keys());
-    return { notes, bodies, marked, rows: annotated(m, data, unit) };
+    // Lines with something of their own: the bodies they start, what they request, the files they include.
+    const marked = new Map<number, MarkKind[]>();
+    const mark = (l: number, kind: MarkKind) => marked.set(l, [...(marked.get(l) ?? []), kind]);
+    for (const [l, b] of data.bodies) if (b.front + b.back > 0) mark(l, "body");
+    for (const [l, r] of data.lines) if (requestTotal(r) > 0) mark(l, "requests");
+    for (const l of data.includes.keys()) mark(l, "include");
+    // The name in an #include line: to the source of the file it names.
+    const links = new Map<number, { href: string; title: string }>();
+    for (const [l, incs] of data.includes) {
+      for (const inc of incs) {
+        const to = inc.file >= 0 ? sourceOfFile(m, inc.file, unit) : undefined;
+        if (!to) continue;
+        links.set(l, { href: to, title: `Open the source of ${m.str(inc.file)}` });
+        break;
+      }
+    }
+    return { notes, bodies, marked, links, rows: annotated(m, data, unit) };
   }, [data, unit]);
   if (file === undefined || (unit !== null && unit >= m.nUnits)) return <NotFound />;
   const path = m.str(file);
@@ -317,7 +338,6 @@ export function SourcePage({ m, row, unit }: { m: Model; row: number; unit: numb
       </select>
     </label>
   );
-  const requested = line !== null ? data?.lines.get(line) : undefined;
   return (
     <div className="page">
       <PageHead kind={m.headerMap.has(file) ? "header" : "source"} title={path} mono sub={sub} views={<FileViews m={m} file={file} unit={unit} shown="source" />} />
@@ -344,38 +364,17 @@ export function SourcePage({ m, row, unit }: { m: Model; row: number; unit: numb
             }
           >
             <div className="source-bar">
-            <LineBar m={m} line={line} data={data} unit={unit} body={chosen} onClose={() => {
+            <LineBar m={m} file={file} line={line} data={data} unit={unit} body={chosen} onClose={() => {
               setLine(null);
               setQuery({ line: null });
             }} />
             </div>
             <div className="source-code">
-              <SourceView text={data.part.text} notes={view.notes} marked={view.marked} line={line} body={chosen} reveal={reveal} onSelect={select} />
+              <SourceView text={data.part.text} notes={view.notes} marked={view.marked} line={line} body={chosen} reveal={reveal} onSelect={select} links={view.links} />
               {listed && <LineList rows={view.rows} line={line} onPick={pick} />}
             </div>
           </Section>
-          {requested && requested.instances.size > 0 && (
-            <Section title={`Requested at line ${line}`} aside={<span className="head-value" title={REQUESTED}>{requestTime(requested)}</span>}>
-              <Table<Requested & { i: number }>
-                rows={[...requested.instances.values()].map((x, i) => ({ ...x, i }))}
-                rowKey={(x) => x.i}
-                href={(x) => (x.key >= 0 && m.fnMap.has(x.key) ? href.fn(x.key) : undefined)}
-                noun="instances"
-                sort="ns"
-                limit={12}
-                columns={[
-                  { id: "name", label: "Instance", value: (x) => x.name, render: (x) => <span className="mono"><CppName parts={functionParts(x.name)} /></span> },
-                  {
-                    id: "ns", label: "Itself", num: true, bar: true, width: "200px",
-                    title: "Its own time, as its page has it: of a function, the front end in its body (blue) and optimizing it (orange); of a class, the front end's time for it but what it requests (hatched where estimated from samples)",
-                    parts: (x) => [{ value: x.front, tone: "front", hatched: x.estimated * 2 > x.front }, { value: x.back, tone: "back" }],
-                    value: (x) => x.front + x.back, render: instanceTime,
-                  },
-                ]}
-              />
-              {requested.others > 0 && <p className="muted">And {plural(requested.others, "other")} this report leaves out ({dur(requested.othersNs)}).</p>}
-            </Section>
-          )}
+          <IncludedFrom m={m} unit={unit} includers={data.includers} />
         </>
       )}
     </div>
@@ -383,8 +382,9 @@ export function SourcePage({ m, row, unit }: { m: Model; row: number; unit: numb
 }
 
 /** The selected line: what it is told of, and the pages of what it is about. While no line is, the file's times. */
-function LineBar({ m, line, data, unit, body, onClose }: {
+function LineBar({ m, file, line, data, unit, body, onClose }: {
   m: Model;
+  file: Sid;
   line: number | null;
   data: { part: SourcePart; lines: Map<number, LineRequests>; bodies: Map<number, Body>; includes: Map<number, Include[]>; declarations: number; reading: number };
   unit: number | null;
@@ -392,6 +392,9 @@ function LineBar({ m, line, data, unit, body, onClose }: {
   onClose: () => void;
 }) {
   const sum = (f: (b: Body) => number) => [...data.bodies.values()].reduce((a, b) => a + f(b), 0);
+  const asked = line !== null ? data.lines.get(line) : undefined;
+  // The page of what the line requests: over all units.
+  const chain = useChainPage(m, file, line, !!asked && requestTotal(asked) > 0);
   if (line === null) {
     return (
       <SelectionBar name={unit === null ? "all units" : m.unitName(unit)} mono={unit !== null}>
@@ -407,19 +410,27 @@ function LineBar({ m, line, data, unit, body, onClose }: {
   const r = data.lines.get(line);
   const incs = data.includes.get(line) ?? [];
   const b = body ? data.bodies.get(body.start) : undefined;
-  // A file alone: the page of its times.
-  const fileLink = (file: Sid) => timesLink(m, file);
+  // A file alone: its source, else the page of its times.
+  const fileLink = (file: Sid) => sourceOfFile(m, file, unit) ?? timesLink(m, file);
   const links = [
+    ...(chain ? [
+      <a key="c" className="source-detail-link" href={chain} title="What this line requests, and all that requests in turn, over all units">
+        <Icon name="requests" />
+        <span className="source-link-name">requests</span>
+      </a>,
+    ] : []),
     ...incs.flatMap((inc, i) => {
       const to = inc.file >= 0 ? fileLink(inc.file) : undefined;
       return to ? [
-        <a key={"i" + i} className="source-detail-link" href={to} title={`Open the page of ${m.str(inc.file)}`}>
+        <a key={"i" + i} className="source-detail-link" href={to} title={`Open ${m.str(inc.file)}`}>
+          <Icon name="include" />
           <span className="source-link-name mono">{m.fileName(inc.file).split("/").pop()}</span>
         </a>,
       ] : [];
     }),
     ...(b && b.key >= 0 && m.fnMap.has(b.key) ? [
       <a key="f" className="source-detail-link" href={href.fn(b.key)} title={`Open the page of ${b.names[0]}`}>
+        <Icon name="body" />
         <span className="source-link-name mono"><CppName parts={functionParts(b.names[0])} /></span>
       </a>,
     ] : []),

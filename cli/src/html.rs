@@ -49,9 +49,9 @@ pub fn write(
     session: &Session,
     summary: &Summary,
     limits: &Limits,
-    with_sources: bool,
+    sources: view::SourceFiles,
 ) -> Result<(u64, PathBuf)> {
-    let view = view::build(session, summary, limits, with_sources);
+    let view = view::build(session, summary, limits, sources);
     // Those put as they were made, and the rest.
     let made = view.made.finish()?;
     let parts = {

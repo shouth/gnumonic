@@ -274,7 +274,7 @@ export function RequestsPage({ m }: { m: Model }) {
             ),
           },
           {
-            id: "brings", label: "Brings in", num: true, bar: true,
+            id: "brings", label: "Requested", num: true, bar: true,
             title: "The instances of templates this line requests first, and all they request in turn: the front end's time for them (blue, in part estimated from samples) and optimizing those that are functions (orange), summed over units; not the line's own parsing; rows do not overlap",
             value: brings,
             parts: (i) => [{ value: L.front_ns[i], tone: "front" }, { value: L.back_ns[i], tone: "back" }],

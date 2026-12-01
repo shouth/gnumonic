@@ -119,11 +119,13 @@ enum Cmd {
         /// --standalone).
         #[arg(long, value_name = "PATH")]
         out: Option<PathBuf>,
-        /// With --html, leave out what is written in the files: the project's
-        /// sources, which the report otherwise shows as the build read them,
-        /// and the lines its trees tell of.
-        #[arg(long, requires = "html")]
-        no_sources: bool,
+        /// With --html, the files whose text the report has, as the build
+        /// read them, with the lines its trees tell of: none, those of the
+        /// project, or all, those from outside of it (like the system's
+        /// headers) too. Mind the licenses of others' files before passing
+        /// a report with them on.
+        #[arg(long, value_enum, value_name = "FILES", default_value_t = view::SourceFiles::Project, requires = "html")]
+        sources: view::SourceFiles,
         /// How much of the session the HTML report keeps (see --help).
         #[arg(long, value_name = "[LIST=]N|all", requires = "html", long_help = limits::help())]
         limit: Vec<String>,
@@ -206,7 +208,7 @@ fn main() -> ExitCode {
             html,
             standalone,
             out,
-            no_sources,
+            sources,
             limit,
         }) => report_command(
             &of,
@@ -214,7 +216,7 @@ fn main() -> ExitCode {
             brief,
             configure_checks,
             html.then_some(standalone),
-            no_sources,
+            sources,
             out,
             &limit,
         ),
@@ -261,7 +263,7 @@ fn report_command(
     configure_checks: bool,
     // Some with --html: whether standalone.
     html: Option<bool>,
-    no_sources: bool,
+    sources: view::SourceFiles,
     out: Option<PathBuf>,
     limit: &[String],
 ) -> anyhow::Result<()> {
@@ -282,7 +284,7 @@ fn report_command(
             html::Form::Directory => limits.otherwise(limits::Limit::All),
             html::Form::Standalone => limits,
         };
-        let (size, page) = html::write(&path, form, &session, &summary, &limits, !no_sources)?;
+        let (size, page) = html::write(&path, form, &session, &summary, &limits, sources)?;
         drop(_shown);
         eprintln!(
             "gnumonic: wrote the HTML report ({:.1} MB)",

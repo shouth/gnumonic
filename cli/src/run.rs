@@ -256,7 +256,7 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
             }
             let plural = if c.runs == 1 { "" } else { "s" };
             note(&format!("{} compiler run{plural} recorded", c.runs));
-            keep_sources(&session_dir, &cwd, &c.reads);
+            keep_sources(&session_dir, &c.reads);
         }
         Err(err) => note(&format!("{err:#}")),
     }
@@ -267,10 +267,9 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
     exit_like(status)
 }
 
-/// Keeps the files of the project that the compilers read, for reports to
-/// show.
-fn keep_sources(session_dir: &Path, cwd: &Path, reads: &[crate::copies::Read]) {
-    match crate::copies::keep(session_dir, cwd, reads) {
+/// Keeps the files that the compilers read, for reports to show.
+fn keep_sources(session_dir: &Path, reads: &[crate::copies::Read]) {
+    match crate::copies::keep(session_dir, reads) {
         Ok(kept) => {
             let plural = |n: usize| if n == 1 { "" } else { "s" };
             let changed = match kept.changed {
@@ -281,13 +280,13 @@ fn keep_sources(session_dir: &Path, cwd: &Path, reads: &[crate::copies::Read]) {
                 ),
             };
             note(&format!(
-                "{} file{} of the project kept ({}){changed}",
+                "{} file{} read kept ({}){changed}",
                 kept.files,
                 plural(kept.files),
                 crate::report::bytes_short(kept.bytes)
             ));
         }
-        Err(err) => note(&format!("the files of the project are not kept: {err:#}")),
+        Err(err) => note(&format!("the files read are not kept: {err:#}")),
     }
 }
 

@@ -30,21 +30,45 @@ export interface BodyRange {
 export interface SourceViewProps {
   text: string;
   notes: Map<number, LineNote>;
-  /** The lines the report tells of, marked. */
-  marked: Set<number>;
+  /** The lines the report tells of, marked by what it tells: what they request, the files they include, the bodies they start. */
+  marked: Map<number, MarkKind[]>;
   /** The line selected, and the body around it (shown as one). */
   line: number | null;
   body: BodyRange | null;
   /** Changed when the line is chosen from elsewhere: the view goes to it. */
   reveal: number;
   onSelect: (line: number) => void;
+  /** Of #include lines: where the file they name is shown, which a click on its name goes to. */
+  links?: Map<number, { href: string; title: string }>;
 }
 
-/** That the report tells of a line. */
+/** Where the name of the file an #include line names is in it, from its start. */
+function includedName(text: string): [number, number] | null {
+  const m = /^\s*#\s*include\s*([<"])([^>"]*)[>"]/.exec(text);
+  if (!m) return null;
+  const from = m.index + m[0].length - m[2].length - 2;
+  return [from, from + m[2].length + 2];
+}
+
+/** What the report tells of a line, as the list of lines has its kinds. */
+export type MarkKind = "requests" | "include" | "body";
+
+/** That the report tells of a line: a bar for each kind, in the colors of the list of lines. */
 class Mark extends GutterMarker {
+  constructor(readonly kinds: MarkKind[]) {
+    super();
+  }
+  eq(other: Mark) {
+    return other.kinds.join() === this.kinds.join();
+  }
   toDOM() {
     const out = document.createElement("span");
-    out.className = "sv-mark";
+    out.className = "sv-mark-group";
+    for (const kind of this.kinds) {
+      const bar = document.createElement("span");
+      bar.className = "sv-mark " + kind;
+      out.append(bar);
+    }
     return out;
   }
 }
@@ -125,7 +149,8 @@ function marks(p: SourceViewProps): Extension {
     class: "sv-marks",
     lineMarker: (view, line) => {
       const number = lineAt(view, line.from);
-      return p.marked.has(number) ? new Mark() : null;
+      const kinds = p.marked.get(number);
+      return kinds ? new Mark(kinds) : null;
     },
     lineMarkerChange: () => false,
     domEventHandlers: {
@@ -140,7 +165,7 @@ function marks(p: SourceViewProps): Extension {
 /** The selected line, the body around it, and what lines are told of at their ends. */
 function decorations(p: SourceViewProps, doc: EditorState["doc"], select: (line: number) => void): Extension {
   const builder = new RangeSetBuilder<Decoration>();
-  const lines = new Set<number>([...p.notes.keys()]);
+  const lines = new Set<number>([...p.notes.keys(), ...(p.links?.keys() ?? [])]);
   if (p.line !== null) lines.add(p.line);
   if (p.body) for (let l = p.body.start; l <= Math.min(p.body.end, doc.lines); l++) lines.add(l);
   for (const number of [...lines].sort((a, b) => a - b)) {
@@ -148,6 +173,9 @@ function decorations(p: SourceViewProps, doc: EditorState["doc"], select: (line:
     const line = doc.line(number);
     const classes = [number === p.line ? "sv-line-chosen" : "", p.body && number >= p.body.start && number <= p.body.end ? "sv-line-body" : ""].filter(Boolean).join(" ");
     if (classes) builder.add(line.from, line.from, Decoration.line({ class: classes }));
+    const link = p.links?.get(number);
+    const name = link && includedName(line.text);
+    if (link && name) builder.add(line.from + name[0], line.from + name[1], Decoration.mark({ class: "sv-link", attributes: { "data-href": link.href, title: link.title } }));
     const note = p.notes.get(number);
     const text = [note?.time, note?.note].filter(Boolean).join(" · ");
     if (text) builder.add(line.to, line.to, Decoration.widget({ widget: new Note(text, note?.title ?? "", number, select), side: 1 }));
@@ -161,10 +189,20 @@ export function SourceView(p: SourceViewProps) {
   const annotations = useRef(new Compartment());
   const props = useRef(p);
   props.current = p;
+  // The view and the reveal it went to its line for.
+  const scrolled = useRef<[EditorView, number] | null>(null);
   // Made again for another text only.
   useEffect(() => {
     const select = EditorView.domEventHandlers({
-      mouseup: (_, v) => {
+      // The name of a file an #include line names: to where it is shown.
+      click: (event) => {
+        const to = (event.target as HTMLElement).closest?.(".sv-link")?.getAttribute("data-href");
+        if (!to) return false;
+        location.hash = to;
+        return true;
+      },
+      mouseup: (event, v) => {
+        if ((event.target as HTMLElement).closest?.(".sv-link")) return false;
         if (!v.state.selection.main.empty) return false;
         props.current.onSelect(v.state.doc.lineAt(v.state.selection.main.head).number);
         return false;
@@ -188,7 +226,21 @@ export function SourceView(p: SourceViewProps) {
     });
     const v = new EditorView({ state, parent: host.current! });
     view.current = v;
+    // Where the code was scrolled to, kept in the history's entry: going back to it, it is there again.
+    const saved = (history.state as { codeTop?: number } | null)?.codeTop;
+    if (saved !== undefined) {
+      scrolled.current = [v, props.current.reveal];
+      v.requestMeasure({ read: () => null, write: () => (v.scrollDOM.scrollTop = saved) });
+    }
+    let frame = 0;
+    const keep = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => history.replaceState({ ...(history.state ?? {}), codeTop: v.scrollDOM.scrollTop }, ""));
+    };
+    v.scrollDOM.addEventListener("scroll", keep);
     return () => {
+      cancelAnimationFrame(frame);
+      v.scrollDOM.removeEventListener("scroll", keep);
       v.destroy();
       view.current = null;
     };
@@ -198,9 +250,8 @@ export function SourceView(p: SourceViewProps) {
     if (!v) return;
     const doc = v.state.doc;
     v.dispatch({ effects: annotations.current.reconfigure([marks(p), decorations(p, doc, (line) => props.current.onSelect(line))]) });
-  }, [p.text, p.notes, p.marked, p.line, p.body]);
+  }, [p.text, p.notes, p.marked, p.line, p.body, p.links]);
   // To the line chosen from elsewhere: when the view is made, and when told.
-  const scrolled = useRef<[EditorView, number] | null>(null);
   useEffect(() => {
     const v = view.current;
     if (!v || p.line === null || (scrolled.current?.[0] === v && scrolled.current[1] === p.reveal)) return;

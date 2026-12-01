@@ -235,9 +235,14 @@ fn check_capture(cxx: &Path) {
         String::from_utf8_lossy(&out.stderr)
     );
 
-    // The sources are kept, and nothing from the system's directories.
+    // The files read are kept, the system's headers (<vector>) too.
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("3 files of the project kept"), "{stderr}");
+    let kept: usize = stderr
+        .lines()
+        .find_map(|l| l.strip_prefix("gnumonic: ")?.split_once(" files read kept"))
+        .and_then(|(n, _)| n.parse().ok())
+        .unwrap_or(0);
+    assert!(kept > 3, "{stderr}");
     let copies = gnumonic::copies::Copies::load(&dir.join("session")).unwrap();
     let dir = fs::canonicalize(dir).unwrap();
     let dir = dir.as_path();

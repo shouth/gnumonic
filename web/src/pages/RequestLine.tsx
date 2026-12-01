@@ -35,7 +35,7 @@ export function RequestLinePage({ m, line }: { m: Model; line: number }) {
       <PageHead kind="line" title={place} mono sub={sub} />
       {L.text[line] >= 0 && <pre className="line-text mono">{m.str(L.text[line]).trim()}</pre>}
       <Section
-        title="What it brings in"
+        title="What it requests"
         aside={<span className="head-value" title="The instances of templates this line requests first, and all they request in turn: the front end's time for them (in part estimated from samples) and optimizing those that are functions, summed over units; not the line's own parsing">{partlyEstimated(all, L.estimated_ns[line], L.samples[line])}</span>}
       >
         <TimeTree

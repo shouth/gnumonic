@@ -110,12 +110,32 @@ export function setQuery(values: Record<string, string | string[] | null>) {
 export function usePage(): Page {
   const [page, setPage] = useState(() => parse(location.hash));
   useEffect(() => {
+    // Where the page was scrolled to, kept in the history's entry: going back to it, it is there again, once the
+    // page is as long (what it shows is read as it opens); a page newly gone to starts at its top.
+    let frame = 0;
+    const keep = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => history.replaceState({ ...(history.state ?? {}), pageTop: window.scrollY }, ""));
+    };
     const on = () => {
       setPage(parse(location.hash));
+      const top = (history.state as { pageTop?: number } | null)?.pageTop ?? 0;
       window.scrollTo(0, 0);
+      if (top === 0) return;
+      const until = performance.now() + 2000;
+      const to = () => {
+        if (document.documentElement.scrollHeight - window.innerHeight >= top) window.scrollTo(0, top);
+        else if (performance.now() < until) requestAnimationFrame(to);
+      };
+      requestAnimationFrame(to);
     };
     window.addEventListener("hashchange", on);
-    return () => window.removeEventListener("hashchange", on);
+    window.addEventListener("scroll", keep, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("hashchange", on);
+      window.removeEventListener("scroll", keep);
+    };
   }, []);
   return page;
 }
