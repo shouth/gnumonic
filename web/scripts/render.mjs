@@ -34,7 +34,9 @@ async function checkTrees(server, m, wrong) {
     const t = m.lineTrees(i);
     const n = F.lineTree(m, "line", t.front, t.back);
     total(`line ${i}`, n, L.front_ns[i] + L.back_ns[i]);
-    walk(`line ${i}`, n);
+    // Its own part is what the children leave.
+    const over = (x) => (x.children.reduce((a, c) => a + c.value, 0) > x.value ? wrong(`line ${i}: the parts of ${x.label} are more than it`) : x.children.forEach(over));
+    over(n);
   }
   const units = [...m.units];
   const inPhase = (u, ref) => sum(V.phases.map((p, i) => ((p.optimization ? "backend" : p.name) === ref ? m.phase(i, u) : 0)));
@@ -175,7 +177,44 @@ try {
   for (const tab of ["", "units", "functions", "functions/code", "templates", "requests", "headers", "passes"]) await render("#/" + tab);
   for (const u of m.units) await render(`#/units/${u}`);
   for (const f of m.fns.slice(0, 60)) await render(`#/functions/${f.key}`);
+  // What a function requests: divided down the chains.
+  {
+    const F = await server.ssrLoadModule("/src/data/flame.ts");
+    for (const f of m.fns.slice(0, 200)) {
+      await m.readDetails([], undefined, f.key);
+      const r = m.requestsOf(f.key);
+      if (!r) continue;
+      const root = F.functionRequestsTree(m, f, r.all.tree, r.all.back);
+      const walk = (n) => {
+        const parts = n.children.reduce((a, c) => a + c.value, 0);
+        // Its own part is what the children leave.
+        if (parts > n.value) {
+          failures++;
+          console.log("WRONG", `chain of ${m.str(f.name)}: the parts of ${n.label} are ${parts} of ${n.value}`);
+        }
+        n.children.forEach(walk);
+      };
+      walk(root);
+    }
+  }
   for (const t of m.templates.slice(0, 60)) await render(`#/templates/${t.name}`);
+  // What a template's instances request: divided down the chains.
+  {
+    const F = await server.ssrLoadModule("/src/data/flame.ts");
+    for (const t of m.templates.slice(0, 200)) {
+      await m.readDetails([], undefined, undefined, [`template-requests-${t.name % 32}`]);
+      const r = m.templateRequestsOf(t.name);
+      if (!r) continue;
+      const over = (n) => {
+        if (n.children.reduce((a, c) => a + c.value, 0) > n.value) {
+          failures++;
+          console.log("WRONG", `requests of ${m.str(t.name)}: the parts of ${n.label} are more than it`);
+        }
+        n.children.forEach(over);
+      };
+      over(F.templateRequestsTree(m, t.name, r.front, r.back));
+    }
+  }
   for (const f of [...m.headerMap.keys()].slice(0, 40)) await render(`#/headers/${f}`);
   for (const n of [...m.passSelf(null).keys()].slice(0, 20)) {
     await render(`#/passes/${n}`);

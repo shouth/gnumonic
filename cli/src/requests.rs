@@ -404,6 +404,8 @@ struct UnitRequestsOf {
     /// The time of its bodies, all of them.
     body_ns: u64,
     tree: Part<Here>,
+    /// Optimizing the same, as `tree` is.
+    back: Part<Here>,
     /// The instances its lines request first, and from which.
     lines: Vec<(u32, i64)>,
     /// Of the unit's files.
@@ -414,6 +416,8 @@ struct UnitRequestsOf {
 #[derive(Default)]
 struct Requests {
     tree: Part<Here>,
+    /// Optimizing the same, as `tree` is.
+    back: Part<Here>,
     /// By instance its lines request first: from which line, in which units.
     lines: HashMap<u32, HashMap<i64, Units>>,
     file: Option<String>,
@@ -509,8 +513,13 @@ impl FunctionsRequests {
 #[derive(Debug, Default, Serialize)]
 pub struct FunctionRequests {
     /// Names are of the report's strings; no rows when what it requests is
-    /// less than SMALL_REQUESTS.
+    /// less than SMALL_REQUESTS. BODY is its own body, an instance's own time
+    /// is that not below it; what is in it and its requests in turn, all of
+    /// it, as far as the limit of front-end trees keeps.
     tree: TreeColumns,
+    /// Optimizing the same, as `tree` is: BODY is optimizing it, of an
+    /// instance what is not below it.
+    back: TreeColumns,
     /// Of what its lines request: from how many other lines (in other units).
     other_lines: Vec<u32>,
     /// The front end's time for it in each unit: its body and what it requests.
@@ -563,9 +572,9 @@ const BATCH: usize = 32;
 /// files, functions in functions, a line and instances requested from it.
 const MERGED_DEPTH: usize = 6;
 
-/// How deep what a function requests is told: what it requests, and what
-/// that does, so far; the rest is on the pages of the templates.
-const FUNCTION_REQUESTS_DEPTH: usize = 3;
+/// How deep what a function requests is kept: the chains of what it requests
+/// in turn, as deep as they go (the limit of front-end trees keeps the large).
+const FUNCTION_REQUESTS_DEPTH: usize = 256;
 
 /// How many parts what functions request is in.
 pub const FUNCTION_CHUNKS: usize = 32;
@@ -619,6 +628,8 @@ pub struct FrontEnds {
     pub lines: RequestLines,
     /// What they request, in parts of LINE_CHUNK lines in their order.
     pub line_trees: Vec<LineTrees>,
+    /// What templates' instances request, in TEMPLATE_CHUNKS parts.
+    pub template_requests: Vec<TemplateRequestChunk>,
     of_files: HeaderTrees,
 }
 
@@ -647,6 +658,24 @@ pub struct RequestLines {
 
 /// How many lines' trees a part has.
 pub const LINE_CHUNK: usize = 64;
+
+/// In how many parts what templates' instances request is: by the number of
+/// a template's name in the report's strings, % TEMPLATE_CHUNKS.
+pub const TEMPLATE_CHUNKS: usize = 32;
+
+/// What templates' instances request, over all units: in each unit, the
+/// instances requested by its outermost instances (one in another of the same
+/// template is it), and what they request in turn; not the template's own
+/// time. Only of those that request at least SMALL_REQUESTS.
+#[derive(Debug, Default, Serialize)]
+pub struct TemplateRequestChunk {
+    /// Of the report's strings.
+    pub name: Vec<Sid>,
+    /// The front end's, as a unit's tree is below an instance.
+    pub front: Vec<TreeColumns>,
+    /// Optimization's, as `front` is.
+    pub back: Vec<TreeColumns>,
+}
 
 /// What lines (of `RequestLines`, in its order) request, over all units: the
 /// instances and what they request in turn, as far as the limit of front-end
@@ -1673,10 +1702,8 @@ impl Analysis<'_> {
         }
     }
 
-    /// The templates a report lists, the slowest first: what `columns` has
-    /// of them, without their trees.
-    pub fn template_facts(&self, limits: &Limits) -> Vec<TemplateFact> {
-        let totals = self.totals();
+    /// The templates a report lists, the slowest first.
+    fn listed_templates(&self, totals: &[Total], limits: &Limits) -> Vec<u32> {
         let mut order: Vec<u32> = (0..totals.len() as u32)
             .filter(|&t| totals[t as usize].samples >= MIN_SAMPLES)
             .collect();
@@ -1685,6 +1712,14 @@ impl Analysis<'_> {
             (std::cmp::Reverse(total.own_ns), &self.names[t as usize])
         });
         order.truncate(limits.get("templates").keep(order.len()));
+        order
+    }
+
+    /// The templates a report lists, the slowest first: what `columns` has
+    /// of them, without their trees.
+    pub fn template_facts(&self, limits: &Limits) -> Vec<TemplateFact> {
+        let totals = self.totals();
+        let order = self.listed_templates(&totals, limits);
         let mut position: Vec<Option<u32>> = vec![None; totals.len()];
         for (i, &t) in order.iter().enumerate() {
             position[t as usize] = Some(i as u32);
@@ -1732,6 +1767,11 @@ impl Analysis<'_> {
         } = files;
         let limit = limits.get("front-end");
         let numbered: Vec<usize> = (0..self.units.len()).collect();
+        // Of the templates the report lists only.
+        let mut listed = vec![false; self.names.len()];
+        for t in self.listed_templates(&self.totals(), limits) {
+            listed[t as usize] = true;
+        }
         let tree_of = |&n: &usize| {
             let unit = &self.units[n];
             let r = &records[unit.record];
@@ -1868,7 +1908,8 @@ impl Analysis<'_> {
                     of_functions.entry(Sid::from(key)).or_default().body_ns += body.self_ns;
                 }
             }
-            self.functions_in(&part, &bodies.rows, -1, &mut of_functions);
+            self.functions_in(&part, &bodies.rows, -1, false, &mut of_functions);
+            self.functions_in(&back, &bodies.rows, -1, true, &mut of_functions);
             let mut of_files: Vec<FileFrontEnd> = itself
                 .into_iter()
                 .map(|(f, (ns, estimated_ns, samples))| FileFrontEnd {
@@ -1902,6 +1943,10 @@ impl Analysis<'_> {
                 placed_line,
             };
             let lines = request_lines(&part, &back);
+            let mut of_templates: HashMap<u32, [Part<Here>; 2]> = HashMap::new();
+            for (n, tree) in [&part, &back].into_iter().enumerate() {
+                self.templates_in(tree, &mut Vec::new(), n, &listed, &mut of_templates);
+            }
             let trees = match make_trees {
                 false => [(Part::default(), Vec::new()), (Part::default(), Vec::new())],
                 true => [part, back].map(|mut part| {
@@ -1919,6 +1964,7 @@ impl Analysis<'_> {
                 of_files,
                 of_functions,
                 lines,
+                of_templates,
             )
         };
         let mut by_file = vec![UnitFiles::default(); records.len()];
@@ -1930,6 +1976,7 @@ impl Analysis<'_> {
         let mut within_index: HashMap<(u32, Sid, i64, u32), u32> = HashMap::new();
         let mut all_rest = 0;
         let mut all_lines: HashMap<(String, i64), LineTotal> = HashMap::new();
+        let mut all_templates: HashMap<u32, [Part<Here>; 2]> = HashMap::new();
         let mut by_function: HashMap<Sid, Requests> = HashMap::new();
         // In batches, so that what units' trees need is not all kept at once.
         for batch in numbered.chunks(BATCH) {
@@ -1943,9 +1990,16 @@ impl Analysis<'_> {
                 of_files,
                 of_functions,
                 lines,
+                of_templates,
             ) in trees
             {
                 let unit = &self.units[n];
+                for (t, trees) in of_templates {
+                    let all = all_templates.entry(t).or_default();
+                    for (all, tree) in all.iter_mut().zip(&trees) {
+                        all.merge(tree, &|h| h, &unit.unit);
+                    }
+                }
                 // What each line requests, over all units.
                 for ((file, line), of) in lines {
                     let UnitLine {
@@ -1979,6 +2033,7 @@ impl Analysis<'_> {
                     all.by_unit
                         .push(unit.record as u32, (of.body_ns + ns, estimated_ns, samples));
                     all.tree.merge(&of.tree, &|here| here, &unit.unit);
+                    all.back.merge(&of.back, &|here| here, &unit.unit);
                     for (instance, line) in of.lines {
                         let units: &mut HashMap<i64, Units> =
                             all.lines.entry(instance).or_default();
@@ -2102,10 +2157,12 @@ impl Analysis<'_> {
         };
         let all = self.front_end_columns(tree, functions, sources, strings);
         let (lines, line_trees) = self.request_line_columns(all_lines, limit, sources, strings);
+        let template_requests = self.template_request_columns(all_templates, limit, strings);
         let fronts = FrontEnds {
             all,
             lines,
             line_trees,
+            template_requests,
             of_files: HeaderTrees {
                 files: headers.iter().map(|h| h.0).collect(),
                 trees: headers.into_iter().map(|h| h.1).collect(),
@@ -2142,30 +2199,18 @@ impl Analysis<'_> {
                 totals.estimated_ns.push(estimated_ns);
                 totals.samples.push(samples);
             }
-            let ns = requested.map_or(0, |r| r.0);
+            // What it requests, of the front end and of optimization.
+            let ns = requested.map_or(0, |r| r.0)
+                + crate::requests::requested(&requests.back).map_or(0, |r| r.0);
             let mut c = TreeColumns::default();
             let mut other_lines = Vec::new();
-            let tree = requests.tree.pruned(FUNCTION_REQUESTS_DEPTH);
-            let rows = match ns < SMALL_REQUESTS {
+            let rows_of = |tree: &Part<Here>| match ns < SMALL_REQUESTS {
                 true => Vec::new(),
                 false => tree.rows(limit, limit, false),
             };
-            for row in rows {
-                let (what, name, key) = match row.item {
-                    Some(Here::Body) => (BODY, -1, -1),
-                    Some(Here::Instance(i)) => {
-                        let instance = &self.instances[i as usize];
-                        (
-                            INSTANCE,
-                            strings.id(self.instance_names.of(instance.key.name)),
-                            instance.key(),
-                        )
-                    }
-                    _ => {
-                        let (what, name) = unnamed(&row);
-                        (what, name, -1)
-                    }
-                };
+            let back = self.request_columns(rows_of(&requests.back), strings);
+            for row in rows_of(&requests.tree) {
+                let (what, name, key) = self.request_item(&row, strings);
                 c.push(&row, what, name, key, Some(row.units));
                 let mut others = 0;
                 // The line that requests it first in most units.
@@ -2188,6 +2233,7 @@ impl Analysis<'_> {
             chunk.key.push(key);
             chunk.requests.push(FunctionRequests {
                 tree: c,
+                back,
                 other_lines,
                 units: requests.by_unit.sorted(),
             });
@@ -2351,6 +2397,7 @@ impl Analysis<'_> {
         part: &Part<Here>,
         within: &[(u32, Sid, i64, u32)],
         above: Sid,
+        back: bool,
         out: &mut HashMap<Sid, UnitRequestsOf>,
     ) {
         for (here, child) in &part.children {
@@ -2362,8 +2409,9 @@ impl Analysis<'_> {
                     for (inner, part) in &child.children {
                         match *inner {
                             Here::Body => {
-                                of.tree.adopt(Here::Body, part, 0);
-                                of.tree.add_time(part.ns, part.estimated_ns, part.samples);
+                                let tree = if back { &mut of.back } else { &mut of.tree };
+                                tree.adopt(Here::Body, part, 0);
+                                tree.add_time(part.ns, part.estimated_ns, part.samples);
                             }
                             Here::Line(line) => {
                                 // A function in the line is apart.
@@ -2372,8 +2420,12 @@ impl Analysis<'_> {
                                 for (h, p) in &part.children {
                                     match *h {
                                         Here::Instance(i) => {
-                                            of.tree.adopt(*h, p, FUNCTION_REQUESTS_DEPTH - 1);
-                                            of.lines.push((i, line));
+                                            let tree =
+                                                if back { &mut of.back } else { &mut of.tree };
+                                            tree.adopt(*h, p, FUNCTION_REQUESTS_DEPTH - 1);
+                                            if !back {
+                                                of.lines.push((i, line));
+                                            }
                                         }
                                         _ => {
                                             ns = ns.saturating_sub(p.ns);
@@ -2383,7 +2435,8 @@ impl Analysis<'_> {
                                         }
                                     }
                                 }
-                                of.tree.add_time(ns, estimated_ns, samples);
+                                let tree = if back { &mut of.back } else { &mut of.tree };
+                                tree.add_time(ns, estimated_ns, samples);
                             }
                             _ => {}
                         }
@@ -2392,16 +2445,17 @@ impl Analysis<'_> {
                 Here::Function(_, key) if key >= 0 => {
                     if let Some(body) = child.children.get(&Here::Body) {
                         let of = out.entry(key).or_default();
-                        of.tree.adopt(Here::Body, body, 0);
-                        of.tree.add_time(body.ns, body.estimated_ns, body.samples);
+                        let tree = if back { &mut of.back } else { &mut of.tree };
+                        tree.adopt(Here::Body, body, 0);
+                        tree.add_time(body.ns, body.estimated_ns, body.samples);
                     }
                 }
                 Here::Instance(i) if ![-1, above].contains(&self.instances[i as usize].key()) => {
                     let key = self.instances[i as usize].key();
                     let of = out.entry(key).or_default();
-                    self.adopt_requests(&mut of.tree, child, key);
-                    of.tree
-                        .add_time(child.ns, child.estimated_ns, child.samples);
+                    let tree = if back { &mut of.back } else { &mut of.tree };
+                    self.adopt_requests(tree, child, key);
+                    tree.add_time(child.ns, child.estimated_ns, child.samples);
                 }
                 _ => {}
             }
@@ -2409,8 +2463,110 @@ impl Analysis<'_> {
                 Here::Instance(i) => self.instances[i as usize].key(),
                 _ => -1,
             };
-            self.functions_in(child, within, above, out);
+            self.functions_in(child, within, above, back, out);
         }
+    }
+
+    /// What a row of what a function requests is.
+    fn request_item(&self, row: &Row<Here>, strings: &mut Strings) -> (u8, Sid, Sid) {
+        match row.item {
+            Some(Here::Body) => (BODY, -1, -1),
+            Some(Here::Instance(i)) => {
+                let instance = &self.instances[i as usize];
+                (
+                    INSTANCE,
+                    strings.id(self.instance_names.of(instance.key.name)),
+                    instance.key(),
+                )
+            }
+            _ => {
+                let (what, name) = unnamed(row);
+                (what, name, -1)
+            }
+        }
+    }
+
+    /// The columns of what a function requests.
+    fn request_columns(&self, rows: Vec<Row<Here>>, strings: &mut Strings) -> TreeColumns {
+        let mut c = TreeColumns::default();
+        for row in rows {
+            let (what, name, key) = self.request_item(&row, strings);
+            c.push(&row, what, name, key, Some(row.units));
+        }
+        c
+    }
+
+    /// What the instances of each template in a unit's tree (its front end's,
+    /// 0, or its optimization's, 1) request, from their outermost: as
+    /// children of the template's tree.
+    fn templates_in(
+        &self,
+        part: &Part<Here>,
+        above: &mut Vec<u32>,
+        which: usize,
+        listed: &[bool],
+        out: &mut HashMap<u32, [Part<Here>; 2]>,
+    ) {
+        for (here, child) in &part.children {
+            let Here::Instance(i) = *here else {
+                self.templates_in(child, above, which, listed, out);
+                continue;
+            };
+            let t = self.instances[i as usize].template;
+            if listed[t as usize] && !above.contains(&t) {
+                let tree = &mut out.entry(t).or_default()[which];
+                self.adopt_template(tree, child, t);
+            }
+            above.push(t);
+            self.templates_in(child, above, which, listed, out);
+            above.pop();
+        }
+    }
+
+    /// What an instance of template `t` requests, as children of `tree`; an
+    /// instance of the same template in it is it.
+    fn adopt_template(&self, tree: &mut Part<Here>, part: &Part<Here>, t: u32) {
+        for (h, p) in &part.children {
+            match *h {
+                Here::Instance(j) if self.instances[j as usize].template == t => {
+                    self.adopt_template(tree, p, t)
+                }
+                Here::Instance(_) => {
+                    tree.adopt(*h, p, FUNCTION_REQUESTS_DEPTH - 1);
+                    tree.add_time(p.ns, p.estimated_ns, p.samples);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// What templates' instances request, as columns, in TEMPLATE_CHUNKS parts.
+    fn template_request_columns(
+        &self,
+        templates: HashMap<u32, [Part<Here>; 2]>,
+        limit: Limit,
+        strings: &mut Strings,
+    ) -> Vec<TemplateRequestChunk> {
+        let mut chunks: Vec<TemplateRequestChunk> = (0..TEMPLATE_CHUNKS)
+            .map(|_| TemplateRequestChunk::default())
+            .collect();
+        let mut list: Vec<_> = templates
+            .into_iter()
+            .filter(|(_, [front, back])| front.ns + back.ns >= SMALL_REQUESTS)
+            .collect();
+        list.sort_by_key(|(t, _)| *t);
+        for (t, [front, back]) in list {
+            let name = strings.id(&self.names[t as usize]);
+            let chunk = &mut chunks[name as usize % TEMPLATE_CHUNKS];
+            chunk.name.push(name);
+            chunk
+                .front
+                .push(self.request_columns(front.rows(limit, limit, false), strings));
+            chunk
+                .back
+                .push(self.request_columns(back.rows(limit, limit, false), strings));
+        }
+        chunks
     }
 
     /// What an instance of function `key` requests, as children of `tree`;

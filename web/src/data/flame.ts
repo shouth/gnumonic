@@ -264,6 +264,34 @@ export function functionTree(m: Model, f: FnEntry): FlameNode {
  * together: the instances it requests first, and what they request in turn, each with all below it.
  */
 export function lineTree(m: Model, label: string, front: RequestRows, back: RequestRows): FlameNode {
+  return chainTree(m, label, "place", front, back);
+}
+
+/**
+ * What a function requests, over all units, the front end's time (blue) and optimization's (orange) together: the
+ * instances it requests first, and what they request in turn; not its own time.
+ */
+export function functionRequestsTree(m: Model, f: FnEntry, front: RequestRows, back: RequestRows): FlameNode {
+  const root = chainTree(m, m.str(f.name), "fn", front, back);
+  // Its own time is not of it: its body, of an instance what is not below it.
+  root.children = root.children.filter((c) => !(c.kind === "part" && c.label === "its body"));
+  const sum = (tone: string) => root.children.reduce((a, c) => a + (c.parts?.find((q) => q.tone === tone)?.value ?? 0), 0);
+  root.value = root.children.reduce((a, c) => a + c.value, 0);
+  root.parts = [{ value: sum("front"), tone: "front" }, { value: sum("back"), tone: "back" }];
+  root.samples = undefined;
+  return layout(root);
+}
+
+/**
+ * What a template's instances request, over all units, the front end's time (blue) and optimization's (orange)
+ * together: from its outermost instances in each unit, and what that requests in turn; not its own time.
+ */
+export function templateRequestsTree(m: Model, name: Sid, front: RequestRows, back: RequestRows): FlameNode {
+  return chainTree(m, m.str(name), "group", front, back);
+}
+
+/** What `lineTree`, `functionRequestsTree` and `templateRequestsTree` are: a tree of the front end and one of optimization, of the same shape, as one. */
+function chainTree(m: Model, label: string, kind: FlameKind, front: RequestRows, back: RequestRows): FlameNode {
   interface Acc { id: string; what: number; name: Sid; key: number; front: number; back: number; estimated: number; samples: number; units: number; children: Map<string, Acc> }
   const make = (id: string, what: number, name: Sid, key: number): Acc => ({ id, what, name, key, front: 0, back: 0, estimated: 0, samples: 0, units: 0, children: new Map() });
   const top = make("", 0, -1, -1);
@@ -273,7 +301,7 @@ export function lineTree(m: Model, label: string, front: RequestRows, back: Requ
       let a = top;
       if (i > 0) {
         const what = t.what[i];
-        const id = what === 2 ? "other" : t.key[i] >= 0 ? `k${t.key[i]}` : `n${t.name[i]}`;
+        const id = what === 2 ? "other" : what === 13 ? "body" : t.key[i] >= 0 ? `k${t.key[i]}` : `n${t.name[i]}`;
         const up = at[p];
         a = up.children.get(id) ?? make(id, what, t.name[i], t.key[i]);
         up.children.set(id, a);
@@ -297,8 +325,11 @@ export function lineTree(m: Model, label: string, front: RequestRows, back: Requ
   const build = (a: Acc, root: boolean): FlameNode => {
     const value = a.front + a.back;
     let n: FlameNode;
-    if (root) n = node(label, "place", value);
-    else if (a.what === 2) {
+    if (root) n = node(label, kind, value);
+    else if (a.what === 13) {
+      n = node("its body", "part", value);
+      n.title = "Parsing its body (blue) and optimizing it (orange), without the functions in it (lambdas) and what its lines request";
+    } else if (a.what === 2) {
       n = node(plural(a.name, "other"), "omitted", value);
       n.title = "Each small, or more than this report keeps; " + limitNote(m.view, "front-end", "under each, the largest first");
     } else {
@@ -309,22 +340,15 @@ export function lineTree(m: Model, label: string, front: RequestRows, back: Requ
     if (a.estimated * 2 > value) n.samples = a.samples;
     if (a.units > 0) n.unitCount = a.units;
     const kids = [...a.children.values()].map((c) => build(c, false)).sort(byValue);
-    if (kids.length > 0) {
-      n.children = kids;
-      const f = a.front - [...a.children.values()].reduce((x, c) => x + c.front, 0);
-      const b = a.back - [...a.children.values()].reduce((x, c) => x + c.back, 0);
-      if (f + b > 0) {
-        const itself = parted(node("itself", "rest", f + b), f, b);
-        itself.title = root ? "What the line needs but no instance it requests: estimated from samples" : "Processing and optimizing it, without the instances it requests";
-        n.children.push(itself);
-      }
-    }
+    // Its own part is what its children leave: not a block of its own, so that the chains stand out.
+    n.children = kids;
     return n;
   };
   const root = build(top, true);
   root.inOrder = false;
   return layout(root);
 }
+
 
 /** The same by unit: its body in each, and its optimization in each with the passes there. */
 export function functionTreeByUnit(m: Model, f: FnEntry): FlameNode {

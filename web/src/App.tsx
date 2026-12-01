@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useMemo, useState } from "react";
-import { buildModel, LINE_CHUNK, type Model, type TemplateEntry } from "./data/model";
+import { buildModel, LINE_CHUNK, TEMPLATE_CHUNKS, type Model, type TemplateEntry } from "./data/model";
 import type { OnDemand } from "./data/types";
 import { loadOnDemand, loadRequests, loadTemplate, loadUnit, loadView } from "./data/load";
 import { WithDetails } from "./components/hooks";
@@ -137,6 +137,7 @@ export function partsOf(m: Model, page: Page): (keyof OnDemand)[] {
   if (page.page === "pass" && page.unit === null) return page.node < m.view.pass_tree.parent.length ? [`pass-functions-${page.node}`] : [];
   if (page.page === "header") return ["header-trees"];
   if (page.page === "requests") return ["request-lines"];
+  if (page.page === "template") return [`template-requests-${page.name % TEMPLATE_CHUNKS}`];
   if (page.page === "requestLine") {
     const part = Math.floor(page.line / LINE_CHUNK);
     return part < m.view.line_tree_parts ? ["request-lines", `line-trees-${part}`] : ["request-lines"];

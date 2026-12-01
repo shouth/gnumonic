@@ -216,6 +216,8 @@ export interface Model {
   requestLines(): RequestLines;
   /** What a line of "request-lines" requests (read with its part of "line-trees"). */
   lineTrees(line: number): { front: RequestRows; back: RequestRows };
+  /** What a template's instances request (read with its part of "template-requests"); null when little. */
+  templateRequestsOf(name: Sid): { front: RequestRows; back: RequestRows } | null;
   /** A unit's front end without garbage collection and gnumonic's own time. */
   frontEndWork(unit: number): number;
   /** The time of a unit's compiler run, but garbage collection and gnumonic's own; and of its optimization phases. */
@@ -356,6 +358,9 @@ function passFunctionsOf(t: FunctionPasses, parent: number[]): PassFunctionRows 
   }
   return out;
 }
+
+/** In how many parts what templates' instances request is (cli/src/requests.rs). */
+export const TEMPLATE_CHUNKS = 32;
 
 /** How many lines' trees a part of "line-trees" has (cli/src/requests.rs). */
 export const LINE_CHUNK = 64;
@@ -618,6 +623,11 @@ export function buildModel(
     })(),
     frontEndOf: (unit) => (unit === null ? onDemand.of("front-end") : details.of(unit).frontEnd),
     requestLines: () => onDemand.of("request-lines"),
+    templateRequestsOf: (name) => {
+      const part = onDemand.of(`template-requests-${name % TEMPLATE_CHUNKS}`);
+      const i = part.name.indexOf(name);
+      return i < 0 ? null : { front: part.front[i], back: part.back[i] };
+    },
     lineTrees: (line) => {
       const part = onDemand.of(`line-trees-${Math.floor(line / LINE_CHUNK)}`);
       return { front: part.front[line % LINE_CHUNK], back: part.back[line % LINE_CHUNK] };

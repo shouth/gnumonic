@@ -46,8 +46,14 @@ export interface FunctionPart {
  * has the line that does first in most units (and its text), and in other_lines from how many others.
  */
 export interface FunctionRequests {
-  /** Names are of the part's strings; no rows when what it requests is less than 10 ms in all. */
+  /**
+   * The front end's time for it with all it requests, as deep as the chains go: 13 its own body (of an instance, its
+   * own time is what is not below it), 0 instances, 2 what is left out. No rows when what it requests is less than
+   * 10 ms in all.
+   */
   tree: RequestRows;
+  /** Optimizing the same, as `tree` is: 13 optimizing it (of an instance, what is not below it). */
+  back: RequestRows;
   other_lines: number[];
   /** The front end's time for it in each unit: its body and what it requests. */
   units: UnitTimes;
@@ -108,6 +114,8 @@ export interface OnDemand {
   "request-lines": RequestLines;
   /** What lines request, in parts of 64 lines in the order of "request-lines". */
   [trees: `line-trees-${number}`]: LineTrees;
+  /** What templates' instances request, by the template's name (a Sid) % 32. */
+  [requests: `template-requests-${number}`]: TemplateRequestChunk;
   /** By row of `sources`. */
   [source: `source-${number}`]: SourcePart;
 }
@@ -137,6 +145,16 @@ export interface RequestLines {
  * What lines request over all units: instances (what 0; 2 what is left out), and what they request in turn, as a
  * unit's tree is below a line; the front end's and optimization's, of the same shape.
  */
+export interface TemplateRequestChunk {
+  name: Sid[];
+  /**
+   * In each unit, the instances requested by its outermost instances (one in another of the same template is it), and
+   * what they request in turn; not the template's own time. Rows as a line's.
+   */
+  front: RequestRows[];
+  back: RequestRows[];
+}
+
 export interface LineTrees {
   front: RequestRows[];
   back: RequestRows[];

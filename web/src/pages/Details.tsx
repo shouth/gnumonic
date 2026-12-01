@@ -18,7 +18,7 @@ import { Timeline } from "../components/Timeline";
 import { Fact, FoldedSection, Icon, CppName, Name, NotFound, PageHead, Section, SelectionBar } from "../components/ui";
 import { UnitBars } from "../components/UnitBars";
 import { TimeTree } from "../components/TimeTree";
-import { fileTree, functionTree, functionTreeByUnit, functionUnits, requestTree, unitTree } from "../data/flame";
+import { fileTree, functionRequestsTree, templateRequestsTree, functionTree, functionTreeByUnit, functionUnits, requestTree, unitTree } from "../data/flame";
 import { Timevars } from "../components/Timevars";
 
 
@@ -143,6 +143,8 @@ export function FunctionPage({ m, k }: { m: Model; k: number }) {
   };
   const tree = useMemo(() => (f ? (byUnit ? functionTreeByUnit : functionTree)(m, f) : null), [m, f, byUnit]);
   const units = useMemo(() => (f ? functionUnits(m, f) : null), [m, f]);
+  const requests = m.requestsOf(k);
+  const requested = useMemo(() => (f && requests ? functionRequestsTree(m, f, requests.all.tree, requests.all.back) : null), [m, f, requests]);
   if (!f) return <NotFound />;
   const origins = m.originsOf(k);
   return (
@@ -175,6 +177,25 @@ export function FunctionPage({ m, k }: { m: Model; k: number }) {
                 {units && <PerUnit m={m} units={units} />}
                 {f.total > 0 && <Fact value={pct(f.total, m.view.build.compiler_wall_ns)} label="optimizing" title="The time optimizing it, of the wall time of all compiler runs" />}
                 {f.main > 0 && <Fact value={dur(f.main)} label="all_passes" title="Optimizing it and generating its code, after GCC looked at the whole unit (GCC's list all_passes)" />}
+              </>
+            }
+          />
+        </Section>
+      )}
+      {requested && requested.value > 0 && (
+        <Section
+          title="What it requests"
+          aside={<span className="head-value" title="The instances of templates it requests first, and all they request in turn: the front end's time for them (in part estimated from samples) and optimizing those that are functions, summed over units; not its own time">{dur(requested.value)}</span>}
+        >
+          <TimeTree
+            m={m}
+            root={requested}
+            initiallyOpen={(n) => n === requested}
+            facts={
+              <>
+                <Fact value={dur(requested.parts![0].value)} label="front end" title="Of it, the front end's time: instantiating, in part estimated from samples" />
+                <Fact value={dur(requested.parts![1].value)} label="optimization" title="Of it, optimizing the instances that are functions" />
+                <Fact value={pct(requested.value, m.view.build.compiler_wall_ns)} label="of compile" title="Of the wall time of all compiler runs" />
               </>
             }
           />
@@ -585,6 +606,8 @@ export function TemplatePage({ m, name }: { m: Model; name: number }) {
   const t = m.templateMap.get(name);
   const details = t && m.templateDetails(t);
   const down = useMemo(() => details && requestTree(m, details, "down", m.str(name)), [m, details, name]);
+  const requests = m.templateRequestsOf(name);
+  const requested = useMemo(() => (requests ? templateRequestsTree(m, name, requests.front, requests.back) : null), [m, name, requests]);
   if (!t || !details || !down) return <NotFound />;
   const g = m.groupMap.get(name);
   const back = g?.total ?? 0;
@@ -640,6 +663,25 @@ export function TemplatePage({ m, name }: { m: Model; name: number }) {
       {details.origins.place.length > 0 && (
         <Section title="Requested from" aside={<span className="head-value" title="Places in the units' sources where what needs its instances that are functions first starts">{plural(details.origins.place.length + details.origins.others, "place")}</span>}>
           <TemplateOrigins m={m} d={details} />
+        </Section>
+      )}
+      {requested && requested.value > 0 && (
+        <Section
+          title="What its instances request"
+          aside={<span className="head-value" title="The instances of other templates its instances request first, and all they request in turn (an instance of it in another of it is that one's): the front end's time for them (in part estimated from samples) and optimizing those that are functions, summed over units; not its own time">{dur(requested.value)}</span>}
+        >
+          <TimeTree
+            m={m}
+            root={requested}
+            initiallyOpen={(n) => n === requested}
+            facts={
+              <>
+                <Fact value={dur(requested.parts![0].value)} label="front end" title="Of it, the front end's time: instantiating, in part estimated from samples" />
+                <Fact value={dur(requested.parts![1].value)} label="optimization" title="Of it, optimizing the instances that are functions" />
+                <Fact value={pct(requested.value, m.view.build.compiler_wall_ns)} label="of compile" title="Of the wall time of all compiler runs" />
+              </>
+            }
+          />
         </Section>
       )}
       <TemplateCode m={m} name={name} />

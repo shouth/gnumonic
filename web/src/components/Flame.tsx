@@ -183,7 +183,7 @@ export function colorClass(n: FlameNode): string {
     case "whole": return "fl-back";
     case "header": return (inBack(n) ? "fl-c" : "fl-h") + (hash(n.label) % 3);
     case "group":
-    case "fn": return "fl-c" + (hash(n.label) % 3);
+    case "fn": return (n.parts ? "fl-h" : "fl-c") + (hash(n.label) % 3);
     case "request":
     case "place": return (inBack(n) && !n.parts ? "fl-c" : "fl-h") + (hash(n.label) % 3);
     case "source":

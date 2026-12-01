@@ -30,7 +30,7 @@ use crate::scope;
 use crate::strings::{Sid, Strings};
 use crate::summary::{LeftOut, Session, SessionExit, Summary, UnmeasuredCompiler};
 
-pub const VIEW_SCHEMA: &str = "gnumonic.view/39";
+pub const VIEW_SCHEMA: &str = "gnumonic.view/40";
 
 /// The parts of the view.
 pub struct View<'a> {
@@ -52,6 +52,9 @@ pub struct View<'a> {
     request_lines: requests::RequestLines,
     /// What they request, in parts of requests::LINE_CHUNK.
     line_trees: Vec<requests::LineTrees>,
+    /// What templates' instances request, in parts of
+    /// requests::TEMPLATE_CHUNKS.
+    template_requests: Vec<requests::TemplateRequestChunk>,
     /// What a text report lists of the same.
     pub facts: Facts,
 }
@@ -129,6 +132,9 @@ impl View<'_> {
         parts.push(("request-lines".to_owned(), Box::new(&self.request_lines)));
         for (c, trees) in self.line_trees.iter().enumerate() {
             parts.push((format!("line-trees-{c}"), Box::new(trees)));
+        }
+        for (c, chunk) in self.template_requests.iter().enumerate() {
+            parts.push((format!("template-requests-{c}"), Box::new(chunk)));
         }
         parts
     }
@@ -880,10 +886,12 @@ pub fn build<'a>(
     let request_lines = std::mem::take(&mut functions.front_ends.lines);
     let line_trees = std::mem::take(&mut functions.front_ends.line_trees);
     main.line_tree_parts = line_trees.len();
+    let template_requests = std::mem::take(&mut functions.front_ends.template_requests);
     View {
         main,
         request_lines,
         line_trees,
+        template_requests,
         pass_functions,
         front_end,
         header_trees,
