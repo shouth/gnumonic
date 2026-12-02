@@ -132,16 +132,16 @@ here as (
   group by c.part, c.function, c.line
 ),
 functions_here as (
-  select c.function, count(distinct c.run) as units
+  select coalesce(c.function, 0) as function, count(distinct c.run) as units
   from caused c join picked k on k.run = c.run
-  where c.phase = $phase and c.file = cast($file as bigint) and c.function is not null
-  group by c.function
+  where c.phase = $phase and c.file = cast($file as bigint) and c.part <> 'declarations'
+  group by coalesce(c.function, 0)
 )
 select h.part, cast(h.function as varchar) as function, d.name as function_name, d.line as function_line,
        coalesce(u.units, 0) as function_units, h.line, l.text, h.ns, h.est_ns, h.samples, h.units
 from here h
 left join functions d on d.function = h.function
-left join functions_here u on u.function = h.function
+left join functions_here u on u.function = coalesce(h.function, 0)
 left join source_lines l on l.file = cast($file as bigint) and l.line = h.line;
 
 -- name: caused_at
@@ -407,3 +407,40 @@ select cast(f.pass as varchar) as pass, sum(f.ns) as ns
 from function_passes f join picked s on s.run = f.run
 where f.function = cast($function as bigint)
 group by f.pass;
+
+-- name: header
+-- A header ($file): what is of it alone over the runs (see headers), the
+-- part of it reading it, the files its includes lead to, and its size.
+with reading as (
+  select sum(i.own_ns) as ns
+  from include_nodes i join scope_runs s on s.run = i.run
+  where i.file = cast($file as bigint)
+),
+leads as (
+  select count(distinct r.below) as files
+  from include_reach r join scope_runs s on s.run = r.run
+  where r.file = cast($file as bigint) and r.below <> r.file
+)
+select cast(h.file as varchar) as file, h.path, sp.spelled, h.front_ns, h.est_ns, h.est_samples, h.passes_ns, h.units,
+       coalesce((select ns from reading), 0) as reading_ns, (select files from leads) as files, h.bytes,
+       (select count(*) from scope_runs) as all_units
+from header_cost h
+left join file_spelled sp on sp.file = h.file
+where h.file = cast($file as bigint);
+
+-- name: header_units
+-- What of a header ($file) alone each run took: reading it, the rest of the
+-- front end for it, and optimizing its functions.
+with own as (
+  select i.run, sum(i.own_ns) as front_ns, cast(0 as bigint) as back_ns
+  from include_nodes i join scope_runs s on s.run = i.run
+  where i.file = cast($file as bigint)
+  group by i.run
+  union all
+  select t.run, t.front_ns, t.passes_ns
+  from file_itself t join scope_runs s on s.run = t.run
+  where t.file = cast($file as bigint)
+)
+select cast(o.run as varchar) as run, n.name, sum(o.front_ns) as front_ns, sum(o.back_ns) as back_ns
+from own o join run_names n on n.run = o.run
+group by o.run, n.name;

@@ -274,6 +274,7 @@ function Headers({ rows, files }: { rows: HeaderRow[]; files: Files }) {
       inUrl
       rows={shown}
       rowKey={(h) => h.file}
+      href={(h) => `#/headers/${h.file}`}
       noun="headers"
       filter={control}
       sort="own"

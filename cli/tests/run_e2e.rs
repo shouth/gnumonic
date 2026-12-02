@@ -538,6 +538,8 @@ fn check_serve(dir: &Path) {
         "run?run=0",
         "include_tree?run=0",
         "pass_tree",
+        "header?file=0",
+        "header_units?file=0",
         "whole_passes?run=",
         "function_passes?run=0&function=0",
     ] {

@@ -175,6 +175,7 @@ async function inFile(run: string, phase: Phase, file: string): Promise<FlameNod
             "In no function's body: what lines in class definitions, default arguments or at namespace scope request",
           )
         : node(first.function_name ?? "?", kind, 0);
+    n.unitCount = run ? undefined : first.function_units;
     if (fn !== null) {
       n.gloss = first.function_line !== null ? `line ${first.function_line}` : undefined;
       n.title =
@@ -183,7 +184,6 @@ async function inFile(run: string, phase: Phase, file: string): Promise<FlameNod
           : "Its body, and what its lines request: instances of templates, and what they need";
       n.listOf = "functions";
       n.link = `#/functions/${fn}`;
-      n.unitCount = run ? undefined : first.function_units;
     }
     let est = 0;
     let samples = 0;
@@ -391,4 +391,36 @@ function Tree({ root, facts }: { root: FlameNode; facts: ReactNode }) {
       <BarTree tree={tree} linkOf={(n) => n.link} facts={facts} />
     </div>
   );
+}
+
+/**
+ * What the code of a file is the cause of, over the report's runs: the front end's time for it but reading it, and
+ * optimizing the functions whose bodies the front end has there.
+ */
+export function FileTree({ file, label, facts }: { file: string; label: string; facts: (root: FlameNode) => ReactNode }) {
+  const [root, setRoot] = useState<FlameNode | null | undefined>(undefined);
+  useEffect(() => {
+    Promise.all([inFile("", "front", file), inFile("", "back", file)]).then(
+      ([front, back]) => {
+        const phase = (name: string, ref: string, children: FlameNode[], title: string) => {
+          const n = node(name, "phase", children.reduce((a, c) => a + c.value, 0), ref, children);
+          n.title = title;
+          listedOf(n);
+          return n;
+        };
+        const kids = [
+          phase("front end", "frontend", front, "The front end's time in the bodies"),
+          phase("optimization", "backend", back, "The time of the optimization passes"),
+        ].filter((n) => n.value > 0);
+        if (kids.length === 0) return setRoot(null);
+        const r = node(label, "root", kids.reduce((a, c) => a + c.value, 0), undefined, kids);
+        r.inOrder = true;
+        setRoot(layout(r));
+      },
+      () => setRoot(null),
+    );
+  }, [file, label]);
+  if (root === undefined) return <div className="splash loading muted">Loading…</div>;
+  if (root === null) return null;
+  return <Tree root={root} facts={facts(root)} />;
 }

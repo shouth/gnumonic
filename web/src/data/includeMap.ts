@@ -210,7 +210,7 @@ export function includeMapOf(edgeRows: EdgeRow[], runRows: EdgeRunRow[], fileRow
   const files: MapFiles = {
     str: (file) => info.get(file)?.name ?? ids[file],
     fileName: (file) => info.get(file)?.spelled ?? info.get(file)?.name ?? ids[file],
-    pages: () => [],
+    pages: (n) => (n.kind === "source" ? [] : [{ label: "Open page", to: `#/headers/${ids[n.file]}` }]),
     all: () => [...nodes.keys()],
   };
   return { map: { nodes, edges, columns: deepest + 2, byUnit }, files, ids };

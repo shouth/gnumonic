@@ -3,11 +3,13 @@
 // Sections that pages of all units and of one show alike: the include map
 // and GCC's own timers.
 
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
+import { BarTree, useTree } from "../components/BarTree";
+import { node, withParents, type FlameNode } from "../data/flame";
 import { IncludeMap } from "../components/IncludeMap";
 import { Table } from "../components/Table";
 import { FoldedSection, Section } from "../components/ui";
-import { includeMapOf, type EdgeRow, type EdgeRunRow, type MapFileRow } from "../data/includeMap";
+import { includeMapOf, mapAround, type EdgeRow, type EdgeRunRow, type MapFileRow } from "../data/includeMap";
 import { bytes, dur, pct } from "../format";
 import { useNamed } from "./hooks";
 
@@ -28,6 +30,55 @@ export function Includes({ run, title, source }: { run: string; title: string; s
       )}
     </Section>
   );
+}
+
+/** The includes that lead to a file and that it leads to, of all the report's runs; null where it has none. */
+export function IncludesAround({ file }: { file: string }) {
+  const run = "";
+  const edges = useNamed<EdgeRow>("include_edges", { run });
+  const runs = useNamed<EdgeRunRow>("include_edge_runs", { run });
+  const files = useNamed<MapFileRow>("include_files", { run });
+  const around = useMemo(() => {
+    if (!edges || !runs || !files) return undefined;
+    const all = includeMapOf(edges, runs, files);
+    const at = all ? all.ids.indexOf(file) : -1;
+    const map = all && at >= 0 ? mapAround(all.map, at) : null;
+    return map ? { map, files: all!.files, at } : null;
+  }, [edges, runs, files, file]);
+  if (around === null) return null;
+  return (
+    <Section title="Includes around it">
+      {around ? <IncludeMap key={file} m={around.files} graph={around.map} focus={around.at} /> : <div className="splash loading muted">Loading…</div>}
+    </Section>
+  );
+}
+
+/** A unit's part of something, with its parts in the front end and optimization. */
+export interface UnitShare {
+  run: string;
+  name: string;
+  front_ns: number;
+  back_ns: number;
+}
+
+/** What each unit takes of something, the largest first, as bars; each leads to its unit's page. */
+export function UnitShares({ rows, label, facts }: { rows: UnitShare[]; label: string; facts: ReactNode }) {
+  const root = useMemo(() => {
+    const children = rows
+      .filter((r) => r.front_ns + r.back_ns > 0)
+      .map((r) => {
+        const n = node(r.name, "unit", r.front_ns + r.back_ns);
+        n.parts = [
+          { value: r.front_ns, tone: "front" },
+          { value: r.back_ns, tone: "back" },
+        ];
+        n.link = `#/units/${r.run}`;
+        return n;
+      });
+    return withParents(node(label, "root", children.reduce((a, c) => a + c.value, 0), undefined, children));
+  }, [rows, label]);
+  const tree = useTree(root);
+  return <BarTree tree={tree} linkOf={(n: FlameNode) => n.link} facts={facts} />;
 }
 
 /** GCC's timers (-ftime-report), of all the report's runs (run '') or of one. */

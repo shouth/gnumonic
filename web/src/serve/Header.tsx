@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// One header: what it alone takes in each unit, the includes around it, and
+// what its code is the cause of.
+
+import { Fact, NotFound, PageHead, Section } from "../components/ui";
+import { dur, partlyEstimated, pct, size } from "../format";
+import { FileTree } from "./CompileTree";
+import { useNamed } from "./hooks";
+import { IncludesAround, UnitShares, type UnitShare } from "./shared";
+
+interface HeaderRow {
+  file: string;
+  path: string;
+  spelled: string | null;
+  front_ns: number;
+  est_ns: number;
+  est_samples: number;
+  passes_ns: number;
+  units: number;
+  reading_ns: number;
+  files: number;
+  bytes: number | null;
+  all_units: number;
+}
+
+export function HeaderPage({ file, compile }: { file: string; compile: number }) {
+  const rows = useNamed<HeaderRow>("header", { file });
+  const units = useNamed<UnitShare>("header_units", { file });
+  if (rows === null) return <div className="splash loading muted">Loading…</div>;
+  const h = rows[0];
+  if (!h) return <NotFound />;
+  const own = h.front_ns + h.passes_ns;
+  return (
+    <div className="page">
+      <PageHead kind="header" title={h.path} mono />
+      <Section
+        title="Front end and optimization"
+        aside={
+          <span className="head-value" title="The front end's time for the file, without the files it includes (reading it, its functions' bodies and what it declares), and optimizing the functions defined in it; summed over units; not the instances of templates its lines request, which are where they are requested first">
+            {partlyEstimated(own, h.est_ns, h.est_samples)}
+          </span>
+        }
+      >
+        {units ? (
+          <UnitShares
+            rows={units}
+            label="all units"
+            facts={
+              <>
+                <Fact value={`${h.units} of ${h.all_units}`} label="units" title="Units whose includes lead to it" />
+                <Fact value={dur(h.reading_ns)} label="reading" title="Of it, preprocessing (and lexing) the file" />
+                {h.passes_ns > 0 && <Fact value={dur(h.passes_ns)} label="optimization" title="Of it, optimizing the functions defined in it, but templates' instances; a function inlined into another is optimized as part of that one" />}
+                <Fact value={h.files} label="files" title="Files its includes lead to, in any unit" />
+                <Fact value={h.bytes !== null ? size(h.bytes) : "unknown"} label="size" title="Size of the file" />
+              </>
+            }
+          />
+        ) : (
+          <div className="splash loading muted">Loading…</div>
+        )}
+      </Section>
+      <IncludesAround file={file} />
+      <Section title="Its code">
+        <FileTree
+          file={file}
+          label={h.spelled ?? h.path}
+          facts={(root) => <Fact value={pct(root.value, compile)} label="of compile" title="Of the wall time of all compiler runs" />}
+        />
+      </Section>
+    </div>
+  );
+}
