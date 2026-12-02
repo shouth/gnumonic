@@ -16,11 +16,40 @@ use std::fmt::Write;
 
 use crate::headers::Time;
 use crate::invocation::Phase;
-use crate::summary::{SessionExit, Summary, UnitStats};
-use crate::view::Facts;
+use crate::summary::{
+    BuildStats, Compiler, Health, LeftOut, PassTotal, SessionExit, TimevarTotal, UnitStats,
+    UnmeasuredCompiler,
+};
+use crate::view::{FunctionFact, HeaderFact};
+
+/// What a text report tells, as the database's views have it.
+pub struct Data {
+    pub scope: Option<crate::scope::Named>,
+    pub exit: Option<SessionExit>,
+    pub build: BuildStats,
+    /// The slowest first.
+    pub units: Vec<UnitStats>,
+    pub phases: Vec<(Phase, u64)>,
+    pub passes: Vec<PassTotal>,
+    pub compilers: Vec<Compiler>,
+    pub timevars: Vec<TimevarTotal>,
+    pub timevar_units: usize,
+    pub unread_timevars: usize,
+    pub in_several_ns: u64,
+    pub functions: Vec<FunctionFact>,
+    pub templates: Vec<crate::requests::TemplateFact>,
+    pub headers: Vec<HeaderFact>,
+    pub unmeasured_compilers: Vec<UnmeasuredCompiler>,
+    pub ccache: bool,
+    pub precompiled: usize,
+    pub others: LeftOut,
+    pub checks: LeftOut,
+    pub unreadable_records: usize,
+    pub health: Health,
+}
 
 /// The overview.
-pub fn render_overview(summary: &Summary, facts: &Facts) -> String {
+pub fn render_overview(summary: &Data) -> String {
     let mut out = String::new();
     build_section(&mut out, summary);
     if summary.build.compiler_runs == 0 {
@@ -28,13 +57,13 @@ pub fn render_overview(summary: &Summary, facts: &Facts) -> String {
         return out;
     }
     units_section(&mut out, summary, 5);
-    functions_section(&mut out, facts, 3);
+    functions_section(&mut out, summary, 3);
     notes(&mut out, summary);
     out
 }
 
 /// Every section, `top` rows each.
-pub fn render_details(summary: &Summary, facts: &Facts, top: usize) -> String {
+pub fn render_details(summary: &Data, top: usize) -> String {
     let mut out = String::new();
     let top = top.max(1);
     build_section(&mut out, summary);
@@ -46,9 +75,9 @@ pub fn render_details(summary: &Summary, facts: &Facts, top: usize) -> String {
     phases_section(&mut out, summary);
     timevars_section(&mut out, summary, top);
     passes_section(&mut out, summary, top);
-    functions_section(&mut out, facts, top);
-    templates_section(&mut out, facts, top);
-    headers_section(&mut out, facts, top);
+    functions_section(&mut out, summary, top);
+    templates_section(&mut out, summary, top);
+    headers_section(&mut out, summary, top);
     notes(&mut out, summary);
     out
 }
@@ -56,7 +85,7 @@ pub fn render_details(summary: &Summary, facts: &Facts, top: usize) -> String {
 // ---------------------------------------------------------------------------
 // Sections
 
-fn build_section(out: &mut String, summary: &Summary) {
+fn build_section(out: &mut String, summary: &Data) {
     let b = &summary.build;
     let exit = match &summary.exit {
         Some(SessionExit::Code(0)) => "succeeded".to_owned(),
@@ -158,12 +187,7 @@ fn build_section(out: &mut String, summary: &Summary) {
             percent(other, b.compiler_wall_ns)
         ),
     ]);
-    let in_several: u64 = summary
-        .functions
-        .groups
-        .iter()
-        .map(|g| g.in_several_ns)
-        .sum();
+    let in_several = summary.in_several_ns;
     rows.push(vec![
         "in several units".into(),
         format!(
@@ -193,7 +217,7 @@ fn build_section(out: &mut String, summary: &Summary) {
     plain_rows(out, &rows);
 }
 
-fn units_section(out: &mut String, summary: &Summary, top: usize) {
+fn units_section(out: &mut String, summary: &Data, top: usize) {
     let b = &summary.build;
     let _ = writeln!(out, "\nSlowest units");
     let rows: Vec<Vec<String>> = summary
@@ -227,7 +251,7 @@ fn units_section(out: &mut String, summary: &Summary, top: usize) {
     );
 }
 
-fn phases_section(out: &mut String, summary: &Summary) {
+fn phases_section(out: &mut String, summary: &Data) {
     let b = &summary.build;
     let _ = writeln!(out, "\nCompile time by phase (all units)");
     let rows: Vec<Vec<String>> = summary
@@ -250,7 +274,7 @@ fn phases_section(out: &mut String, summary: &Summary) {
     );
 }
 
-fn timevars_section(out: &mut String, summary: &Summary, top: usize) {
+fn timevars_section(out: &mut String, summary: &Data, top: usize) {
     let b = &summary.build;
     if summary.timevar_units == 0 && summary.unread_timevars > 0 {
         return;
@@ -288,7 +312,7 @@ fn timevars_section(out: &mut String, summary: &Summary, top: usize) {
     );
 }
 
-fn passes_section(out: &mut String, summary: &Summary, top: usize) {
+fn passes_section(out: &mut String, summary: &Data, top: usize) {
     let b = &summary.build;
     let _ = writeln!(out, "\nOptimization passes (self time, all units)");
     let rows: Vec<Vec<String>> = summary
@@ -312,7 +336,7 @@ fn passes_section(out: &mut String, summary: &Summary, top: usize) {
     );
 }
 
-fn functions_section(out: &mut String, facts: &Facts, top: usize) {
+fn functions_section(out: &mut String, facts: &Data, top: usize) {
     let _ = writeln!(out, "\nFunctions (front end and optimization, all units)");
     let rows: Vec<Vec<String>> = facts
         .functions
@@ -339,7 +363,7 @@ fn functions_section(out: &mut String, facts: &Facts, top: usize) {
     );
 }
 
-fn templates_section(out: &mut String, facts: &Facts, top: usize) {
+fn templates_section(out: &mut String, facts: &Data, top: usize) {
     let _ = writeln!(
         out,
         "\nTemplates (front end and optimization of their instances, all units)"
@@ -387,7 +411,7 @@ fn templates_section(out: &mut String, facts: &Facts, top: usize) {
     );
 }
 
-fn headers_section(out: &mut String, facts: &Facts, top: usize) {
+fn headers_section(out: &mut String, facts: &Data, top: usize) {
     let _ = writeln!(
         out,
         "\nHeaders included by the project (front end and optimization, all units)"
@@ -467,7 +491,7 @@ pub fn estimate(ns: u64, samples: u64) -> String {
     format!("\u{2248} {s:.decimals$} s")
 }
 
-fn notes(out: &mut String, summary: &Summary) {
+fn notes(out: &mut String, summary: &Data) {
     if summary.others.runs > 0 {
         let _ = writeln!(
             out,
@@ -477,7 +501,7 @@ fn notes(out: &mut String, summary: &Summary) {
             duration(summary.others.wall_ns)
         );
     }
-    let checks = summary.checks;
+    let checks = &summary.checks;
     if checks.runs > 0 {
         let _ = writeln!(
             out,
@@ -585,11 +609,11 @@ fn notes(out: &mut String, summary: &Summary) {
             }
         );
     }
-    if !summary.unreadable_records.is_empty() {
+    if summary.unreadable_records > 0 {
         let _ = writeln!(
             out,
             "\n{} record(s) could not be read (compiler crashed or was killed?)",
-            summary.unreadable_records.len()
+            summary.unreadable_records
         );
     }
 }

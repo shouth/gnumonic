@@ -512,6 +512,19 @@ fn variant_labels(
     records: &[Invocation],
     project: &Project,
 ) -> Vec<Option<String>> {
+    let runs: Vec<(&str, &[String])> = records
+        .iter()
+        .map(|r| (r.process.cwd.as_str(), r.process.argv.as_slice()))
+        .collect();
+    variants(sources, &runs, project)
+}
+
+/// The same of runs given by their directory and arguments.
+pub fn variants(
+    sources: &[String],
+    runs: &[(&str, &[String])],
+    project: &Project,
+) -> Vec<Option<String>> {
     let mut out = vec![None; sources.len()];
     let mut by_source: HashMap<&str, Vec<usize>> = HashMap::new();
     for (i, s) in sources.iter().enumerate() {
@@ -520,11 +533,11 @@ fn variant_labels(
     for indices in by_source.values().filter(|v| v.len() > 1) {
         let options: Vec<Vec<String>> = indices
             .iter()
-            .map(|&i| compile_options(&records[i], project))
+            .map(|&i| options_of(runs[i].0, runs[i].1, project))
             .collect();
         let mut labels = not_shared(&options, " ");
         if !all_distinct(&labels) {
-            let dirs: Vec<Vec<String>> = indices.iter().map(|&i| dump_dir(&records[i])).collect();
+            let dirs: Vec<Vec<String>> = indices.iter().map(|&i| dump_dir(runs[i].1)).collect();
             labels = not_shared(&dirs, "/");
         }
         if !all_distinct(&labels) {
@@ -567,8 +580,7 @@ fn all_distinct(labels: &[String]) -> bool {
 
 /// The components of the compile's dump directory (`-dumpdir`), which the
 /// GCC driver derives from the output file.
-fn dump_dir(r: &Invocation) -> Vec<String> {
-    let argv = &r.process.argv;
+fn dump_dir(argv: &[String]) -> Vec<String> {
     argv.iter()
         .position(|a| a == "-dumpdir")
         .and_then(|i| argv.get(i + 1))
@@ -586,6 +598,11 @@ fn dump_dir(r: &Invocation) -> Vec<String> {
 /// whose value is a separate argument are joined with it, and paths are
 /// shown relative to the project root.
 pub fn compile_options(r: &Invocation, project: &Project) -> Vec<String> {
+    options_of(&r.process.cwd, &r.process.argv, project)
+}
+
+/// The same of a run given by its directory and arguments.
+pub fn options_of(cwd: &str, argv: &[String], project: &Project) -> Vec<String> {
     const SKIP_WITH_VALUE: &[&str] = &[
         "-o",
         "-MD",
@@ -611,9 +628,9 @@ pub fn compile_options(r: &Invocation, project: &Project) -> Vec<String> {
         "-iwithprefixbefore",
         "-isysroot",
     ];
-    let path = |p: &str| project.display(&r.process.cwd, p);
+    let path = |p: &str| project.display(cwd, p);
     let mut out = Vec::new();
-    let mut args = r.process.argv.iter().skip(1);
+    let mut args = argv.iter().skip(1);
     while let Some(a) = args.next() {
         let a = a.as_str();
         if SKIP_WITH_VALUE.contains(&a) {

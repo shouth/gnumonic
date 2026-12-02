@@ -24,7 +24,7 @@ pub struct Db {
 
 impl Db {
     /// The database of the session at `session`, of what `scope` is of.
-    pub fn open(session: &Path, scope: &Scope) -> Result<Db> {
+    pub fn open(session: &Path, scope: &Scope, configure_checks: bool) -> Result<Db> {
         let dir = super::ensure(session)?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .build()
@@ -46,7 +46,7 @@ impl Db {
             )
             .with_context(|| format!("cannot read {path}"))?;
         }
-        db.register_scope(scope)?;
+        db.register_scope(scope, configure_checks)?;
         for (name, sql) in views(VIEWS) {
             db.block(async { db.ctx.sql(&sql).await?.collect().await })
                 .with_context(|| format!("in the view {name}"))?;
@@ -58,12 +58,18 @@ impl Db {
         self.runtime.block_on(f)
     }
 
+    /// The schema of a query's result.
+    pub fn schema_of(&self, sql: &str) -> Result<datafusion::arrow::datatypes::SchemaRef> {
+        let df = self.block(self.ctx.sql(sql))?;
+        Ok(std::sync::Arc::new(df.schema().as_arrow().clone()))
+    }
+
     pub fn sql(&self, sql: &str) -> Result<Vec<RecordBatch>> {
         Ok(self.block(async { self.ctx.sql(sql).await?.collect().await })?)
     }
 
     /// The scope as tables: its paths, and what the project is.
-    fn register_scope(&self, scope: &Scope) -> Result<()> {
+    fn register_scope(&self, scope: &Scope, configure_checks: bool) -> Result<()> {
         use datafusion::arrow::array::{BooleanArray, StringArray};
         use datafusion::arrow::datatypes::{DataType, Field, Schema};
         use std::sync::Arc;
@@ -120,11 +126,13 @@ impl Db {
                 Field::new("project_root", DataType::Utf8, false),
                 Field::new("everything", DataType::Boolean, false),
                 Field::new("has_paths", DataType::Boolean, false),
+                Field::new("configure_checks", DataType::Boolean, false),
             ])),
             vec![
                 Arc::new(StringArray::from(vec![root.display().to_string()])),
                 Arc::new(BooleanArray::from(vec![scope.is_everything()])),
                 Arc::new(BooleanArray::from(vec![scope.has_paths()])),
+                Arc::new(BooleanArray::from(vec![configure_checks])),
             ],
         )?;
         self.ctx.register_batch("scope_settings", settings)?;
@@ -214,7 +222,7 @@ pub fn run(session: &Path, scope: &Scope, sql: &str, format: Format) -> Result<(
     if sql.trim().is_empty() {
         bail!("no query");
     }
-    let db = Db::open(session, scope)?;
+    let db = Db::open(session, scope, false)?;
     let batches = db.sql(&sql)?;
     write(&batches, format, &mut std::io::stdout().lock())
 }
@@ -261,7 +269,7 @@ pub fn describe() -> String {
     }
     let _ = writeln!(
         out,
-        "SCOPE\n\nscope_paths (path, exclude) and scope_settings (project_root, everything, has_paths): what `gnumonic query PATH... --exclude PATH` is of.\n"
+        "SCOPE\n\nscope_paths (path, exclude) and scope_settings (project_root, everything, has_paths, configure_checks): what `gnumonic query PATH... --exclude PATH` is of.\n"
     );
     let _ = writeln!(out, "VIEWS\n");
     for (name, sql) in views(VIEWS) {

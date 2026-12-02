@@ -1435,7 +1435,7 @@ pub fn scale(r: &Invocation) -> f64 {
 
 /// What is left of a unit's front end: without preprocessing, function bodies,
 /// garbage collection and gnumonic's own time. As the HTML report's tree has it.
-fn rest_ns(r: &Invocation) -> u64 {
+pub fn rest_ns(r: &Invocation) -> u64 {
     let of = |times: [(Phase, u64); 8]| {
         let found = times.iter().find(|(p, _)| *p == Phase::Frontend);
         found.map_or(0, |t| t.1)

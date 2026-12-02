@@ -10,6 +10,7 @@
 pub mod ingest;
 pub mod key;
 pub mod query;
+pub mod report;
 pub mod table;
 pub mod tables;
 pub mod tree;

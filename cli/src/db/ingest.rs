@@ -68,6 +68,14 @@ pub fn ingest(session: &Path, info: &SessionInfo, out: &Path) -> Result<Ingested
     }
     writer.write(PchUses::NAME, pch_uses.batch())?;
 
+    // What several runs do at once, of all of them.
+    let times: Vec<(u64, u64, u64)> = runs
+        .iter()
+        .map(|(_, h)| (h.time.start_ns, h.time.end_ns, h.peak_rss_bytes))
+        .collect();
+    let sweep = crate::summary::sweep(&times);
+    let end_ns = info.end_ns.or_else(|| times.iter().map(|t| t.1).max());
+
     let build_start = info.start_ns;
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let numbered: Vec<(usize, &Path)> = runs.iter().map(|(p, _)| p.as_path()).enumerate().collect();
@@ -75,7 +83,12 @@ pub fn ingest(session: &Path, info: &SessionInfo, out: &Path) -> Result<Ingested
     for chunk in numbered.chunks(threads * PER_THREAD) {
         let done = in_parallel(chunk, |&(run, path)| -> Result<Rows> {
             let record = records::read_file(path)?;
-            Ok(rows(run as i32, &record, build_start))
+            Ok(rows(
+                run as i32,
+                &record,
+                build_start,
+                ns(sweep.attributed[run]),
+            ))
         });
         for (result, &(_, path)) in done.into_iter().zip(chunk) {
             match result {
@@ -130,6 +143,33 @@ pub fn ingest(session: &Path, info: &SessionInfo, out: &Path) -> Result<Ingested
     writer.write(PassClosure::NAME, pass_closure.batch())?;
     writer.write(Compilers::NAME, dims.compilers.batch())?;
 
+    // Options, and what tells compiles of the same source apart.
+    let root = sources_root(sources.iter().map(PathBuf::as_path));
+    let project = crate::paths::Project::new(
+        root.as_deref().unwrap_or(Path::new(&info.cwd)),
+        Default::default(),
+    );
+    let r = &mut dims.runs;
+    let units: Vec<usize> = (0..r.run.len()).filter(|&i| r.kind[i] == "unit").collect();
+    // Runs without a source are each one of their own.
+    let ids: Vec<String> = units
+        .iter()
+        .map(|&i| r.source[i].map_or_else(|| format!("run {i}"), |s| s.to_string()))
+        .collect();
+    let of: Vec<(&str, &[String])> = units
+        .iter()
+        .map(|&i| (r.cwd[i].as_str(), r.argv[i].as_slice()))
+        .collect();
+    let variants = crate::summary::variants(&ids, &of, &project);
+    r.options = (0..r.run.len())
+        .map(|i| crate::summary::options_of(&r.cwd[i], &r.argv[i], &project))
+        .collect();
+    r.variant = vec![None; r.run.len()];
+    for (&i, v) in units.iter().zip(variants) {
+        r.variant[i] = v;
+    }
+    writer.write(Runs::NAME, dims.runs.batch())?;
+
     let mut unmeasured = UnmeasuredCompilers::default();
     for c in &info.unmeasured_compilers {
         unmeasured.version.push(c.version.clone());
@@ -148,16 +188,19 @@ pub fn ingest(session: &Path, info: &SessionInfo, out: &Path) -> Result<Ingested
     let build = Build {
         command: vec![info.command.clone()],
         cwd: vec![info.cwd.clone()],
-        wall_ns: vec![info.end_ns.map(|e| ns(e.saturating_sub(info.start_ns)))],
+        wall_ns: vec![end_ns.map_or(0, |e| ns(e.saturating_sub(info.start_ns)))],
+        finished: vec![info.end_ns.is_some()],
+        busy_ns: vec![ns(sweep.busy_ns)],
+        max_parallelism: vec![sweep.max_parallelism as i32],
+        max_concurrent_rss_bytes: vec![ns(sweep.max_concurrent_rss)],
+        runs_wall_ns: vec![ns(sweep.total_ns)],
         started_at: vec![info.started_at as i64],
         exit_code: vec![exit_code],
         exit_signal: vec![exit_signal],
         cpus: vec![info.host.cpus as i32],
         ccache: vec![info.ccache],
         timevars: vec![info.timevars.clone()],
-        sources_root: vec![
-            sources_root(sources.iter().map(PathBuf::as_path)).map(|p| p.display().to_string()),
-        ],
+        sources_root: vec![root.map(|p| p.display().to_string())],
         gnumonic_version: vec![env!("GNUMONIC_VERSION").to_owned()],
         schema: vec![super::SCHEMA.to_owned()],
     };
@@ -244,6 +287,8 @@ struct Dims {
     instance_ids: HashSet<i64>,
     compilers: Compilers,
     compiler_ids: HashSet<i64>,
+    /// Written at the end, with what tells compiles of a source apart.
+    runs: Runs,
     passes: PassDims,
 }
 
@@ -338,7 +383,7 @@ impl Rows {
     }
 
     fn write(self, w: &mut Writer, dims: &mut Dims) -> Result<()> {
-        w.write(Runs::NAME, self.runs.batch())?;
+        dims.runs.append(self.runs);
         w.write(RunPhases::NAME, self.phases.batch())?;
         w.write(PluginHooks::NAME, self.hooks.batch())?;
         w.write(GcEvents::NAME, self.gc.batch())?;
@@ -410,7 +455,7 @@ impl Rows {
 }
 
 /// The rows of a record, as run `run`.
-fn rows(run: i32, r: &Invocation, build_start: u64) -> Rows {
+fn rows(run: i32, r: &Invocation, build_start: u64, share_ns: i64) -> Rows {
     let mut rows = Rows {
         check: crate::checks::is_check(&r.process.cwd),
         ..Rows::default()
@@ -457,6 +502,23 @@ fn rows(run: i32, r: &Invocation, build_start: u64) -> Rows {
     w.sys_ns.push(ns(r.time.sys_ns));
     w.peak_rss_bytes.push(ns(r.memory.peak_rss_bytes));
     w.errors.push(r.status.errors);
+    w.share_ns.push(share_ns);
+    w.gc_ns.push(ns(r.gc.wall_ns));
+    w.requests.push(req.is_some());
+    let timevars = r.timevars();
+    w.timevars.push(
+        match &timevars {
+            Err(_) => "unread",
+            Ok(t) if t.is_empty() => "none",
+            Ok(_) => "read",
+        }
+        .to_owned(),
+    );
+    let rest = crate::requests::rest_ns(r);
+    let sampled_outside: u64 = req.map_or(0, |q| q.nodes.iter().map(|n| n.4).sum());
+    w.front_rest_ns.push(ns(rest));
+    w.undivided_ns
+        .push(if sampled_outside == 0 { ns(rest) } else { 0 });
     w.samples.push(req.map_or(0, |q| ns(q.samples)));
     w.samples_lexing_ns.push(req.map_or(0, |q| ns(q.lexing_ns)));
     w.samples_lost_ns.push(req.map_or(0, |q| ns(q.lost_ns)));
@@ -499,15 +561,115 @@ fn rows(run: i32, r: &Invocation, build_start: u64) -> Rows {
     h.bodies_open.push(ns(d.bodies_open));
     h.timer_owned.push(d.timer_owned);
     h.finish_ns.push(ns(d.finish_ns));
-    if let Ok(timevars) = r.timevars() {
+    if let Ok(timevars) = timevars {
         timevar_rows(run, &timevars, None, &mut rows.timevars);
     }
 
     includes(run, r, &mut rows);
     let pass_ids = passes(run, r, &mut rows);
-    functions(run, r, &pass_ids, &mut rows);
-    requests(run, r, scale, &mut rows);
+    let defined = functions(run, r, &pass_ids, &mut rows);
+    let bodies = Bodies::of(r, &defined);
+    let places = requests(run, r, scale, &bodies, &mut rows);
+    placement(r, &defined, &places, &mut rows.functions);
     rows
+}
+
+/// The bodies of a run's functions by file: (first line, last line, function,
+/// whether it is a template's instance).
+struct Bodies(HashMap<i64, Vec<(i64, i64, i64, bool)>>);
+
+impl Bodies {
+    fn of(r: &Invocation, defined: &[(i64, Option<i64>)]) -> Self {
+        let mut by_file: HashMap<i64, Vec<(i64, i64, i64, bool)>> = HashMap::new();
+        for (f, &(id, file)) in r.functions.iter().zip(defined) {
+            let (Some(body), Some(file)) = (f.body, file) else {
+                continue;
+            };
+            if body.end_line >= f.line {
+                let instance = body.kind == BodyKind::Instance;
+                by_file
+                    .entry(file)
+                    .or_default()
+                    .push((f.line, body.end_line, id, instance));
+            }
+        }
+        for list in by_file.values_mut() {
+            list.sort_unstable();
+            list.dedup();
+        }
+        Bodies(by_file)
+    }
+
+    /// The innermost function whose body a line is in; of bodies alike, one
+    /// that is not an instance.
+    fn around(&self, file: i64, line: i64) -> Option<i64> {
+        self.0
+            .get(&file)?
+            .iter()
+            .filter(|b| b.0 <= line && line <= b.1)
+            .min_by_key(|b| (b.1 - b.0, b.3, std::cmp::Reverse(b.0)))
+            .map(|b| b.2)
+    }
+}
+
+/// Of each request node: the place at the top of its way, the function around
+/// it, and whether an instance is on the way.
+#[derive(Default)]
+struct Places {
+    file: Vec<Option<i64>>,
+    line: Vec<Option<i32>>,
+    function: Vec<Option<i64>>,
+    on_instance: Vec<bool>,
+}
+
+/// Where each function's body and optimization are told (see run_functions).
+fn placement(
+    r: &Invocation,
+    defined: &[(i64, Option<i64>)],
+    places: &Places,
+    t: &mut RunFunctions,
+) {
+    let requests = &r.functions.requests;
+    let request = |i: usize| usize::try_from(requests.get(i).copied().unwrap_or(-1)).ok();
+    // Of each function, the row it is placed by: where it is requested, or its
+    // body; a copy GCC made of it, which has neither, is where its function is.
+    let mut main: HashMap<i64, usize> = HashMap::new();
+    for first in [true, false] {
+        for (i, f) in r.functions.iter().enumerate() {
+            let by = match first {
+                true => request(i).is_some(),
+                false => f.body.is_some(),
+            };
+            if by {
+                main.entry(defined[i].0).or_insert(i);
+            }
+        }
+    }
+    for (i, f) in r.functions.iter().enumerate() {
+        let (mut file, mut line, mut function, mut itself) = (None, None, None, false);
+        if f.body.is_some() || f.passes_ns > 0 {
+            let at = main.get(&defined[i].0).copied().unwrap_or(i);
+            match request(at).filter(|&n| n < places.file.len()) {
+                Some(n) => {
+                    file = places.file[n];
+                    itself = !places.on_instance[n];
+                    if places.on_instance[n] {
+                        line = places.line[n];
+                        function = places.function[n];
+                    }
+                }
+                None => {
+                    file = defined[at].1;
+                    function = Some(defined[at].0);
+                    itself = true;
+                }
+            }
+        }
+        t.placed_file.push(file);
+        t.placed_line.push(line);
+        t.placed_function.push(function);
+        t.placed_itself.push(itself && file.is_some());
+    }
 }
 
 fn timevar_rows(run: i32, list: &[Timevar], parent: Option<i32>, out: &mut Timevars) {
@@ -671,9 +833,16 @@ fn passes(run: i32, r: &Invocation, rows: &mut Rows) -> Vec<i64> {
 }
 
 /// The function of each of the record's functions.
-fn functions(run: i32, r: &Invocation, pass_ids: &[i64], rows: &mut Rows) -> Vec<i64> {
+/// The function of each of the record's functions, and the file it is defined in.
+fn functions(
+    run: i32,
+    r: &Invocation,
+    pass_ids: &[i64],
+    rows: &mut Rows,
+) -> Vec<(i64, Option<i64>)> {
     let cwd = r.process.cwd.as_str();
     let mut ids = Vec::with_capacity(r.functions.list.len());
+    let mut defined = Vec::with_capacity(r.functions.list.len());
     let mut paths: HashMap<&str, (String, i64)> = HashMap::new();
     for (row, f) in r.functions.iter().enumerate() {
         let file = f.file.map(|path| {
@@ -698,6 +867,7 @@ fn functions(run: i32, r: &Invocation, pass_ids: &[i64], rows: &mut Rows) -> Vec
         let (template_name, is_template) = group_key(name);
         let template = Key::new().str("template").str(&template_name).id();
         let file_id = file.as_ref().map(|(_, id)| *id);
+        defined.push((id, file_id));
         let d = &mut rows.dim_functions;
         d.function.push(id);
         d.exact.push(f.identity.is_some());
@@ -732,6 +902,7 @@ fn functions(run: i32, r: &Invocation, pass_ids: &[i64], rows: &mut Rows) -> Vec
         t.main_ns.push(ns(main_ns));
         t.body_ns.push(f.body.map(|b| ns(b.self_ns)));
         t.incl_body_ns.push(f.body.map(|b| ns(b.inclusive_ns)));
+        t.body_kind.push(f.body.map(|b| b.kind.name().to_owned()));
         t.body_clone.push(f.body.map(|b| b.clone));
         t.insns.push(ns(f.code.insns));
         t.inlined_copies.push(ns(f.code.inlined_copies));
@@ -770,7 +941,7 @@ fn functions(run: i32, r: &Invocation, pass_ids: &[i64], rows: &mut Rows) -> Vec
             t.insns.push(ns(insns));
         }
     }
-    ids
+    defined
 }
 
 /// What an instance is told by, and what it is.
@@ -778,20 +949,20 @@ struct Instance {
     id: i64,
     kind: &'static str,
     template: i64,
+    /// The template's name, and whether it is one.
+    template_name: String,
+    is_template: bool,
     name: String,
     arguments: String,
     file: Option<i64>,
     line: i64,
 }
 
-fn template_id(name: &str) -> i64 {
-    Key::new().str("template").str(&group_key(name).0).id()
-}
-
 fn instance(
     kind: usize,
     name_key: Key,
-    template: i64,
+    // A name whose template it is of.
+    of: &str,
     name: String,
     arguments: String,
     (file, line): (Option<i64>, i64),
@@ -802,10 +973,13 @@ fn instance(
         1 => (None, 0),
         _ => (file, line),
     };
+    let (template_name, is_template) = group_key(of);
     Instance {
         id: name_key.int(kind as i64).opt(place.0).int(place.1).id(),
         kind: KINDS[kind],
-        template,
+        template: Key::new().str("template").str(&template_name).id(),
+        template_name,
+        is_template,
         name,
         arguments,
         file,
@@ -813,8 +987,16 @@ fn instance(
     }
 }
 
-fn requests(run: i32, r: &Invocation, scale: f64, rows: &mut Rows) {
-    let Some(req) = &r.requests else { return };
+fn requests(run: i32, r: &Invocation, scale: f64, bodies: &Bodies, rows: &mut Rows) -> Places {
+    let Some(req) = &r.requests else {
+        return Places::default();
+    };
+    // What is outside of bodies is a part of the front end's rest.
+    let sampled_outside: u64 = req.nodes.iter().map(|n| n.4).sum();
+    let rest_scale = match sampled_outside {
+        0 => 0.0,
+        sampled => crate::requests::rest_ns(r) as f64 / sampled as f64,
+    };
     let cwd = r.process.cwd.as_str();
     let files: Vec<i64> = req
         .files
@@ -830,12 +1012,12 @@ fn requests(run: i32, r: &Invocation, scale: f64, rows: &mut Rows) {
         })
     };
     // Template and place of each class template.
-    let class_templates: Vec<(i64, (Option<i64>, i64))> = req
+    let class_templates: Vec<(String, (Option<i64>, i64))> = req
         .class_templates
         .iter()
         .map(|(name, file, line)| {
             let file = (!file.is_empty()).then(|| file_id(&absolute(cwd, file)));
-            (template_id(name), (file, *line))
+            (name.to_string(), (file, *line))
         })
         .collect();
     let class_of: HashMap<u64, usize> = req.classes.iter().map(|&(of, id)| (id, of)).collect();
@@ -848,6 +1030,11 @@ fn requests(run: i32, r: &Invocation, scale: f64, rows: &mut Rows) {
         d.arguments.push(i.arguments);
         d.file.push(i.file);
         d.line.push(i.line as i32);
+        let t = &mut rows.dim_templates;
+        t.template.push(i.template);
+        t.name.push(i.template_name);
+        t.is_template.push(i.is_template);
+        t.file.push(i.file);
         i.id
     };
 
@@ -891,9 +1078,9 @@ fn requests(run: i32, r: &Invocation, scale: f64, rows: &mut Rows) {
             }
         };
         let template = match (row, class) {
-            (Some(_), _) => template_id(&name),
-            (None, Some(of)) => class_templates[of].0,
-            _ => template_id(&item.name),
+            (Some(_), _) => name.clone(),
+            (None, Some(of)) => class_templates[of].0.clone(),
+            _ => item.name.to_string(),
         };
         let place = match (row, class) {
             (Some(f), _) => (fn_file(f), r.functions.list[f].line),
@@ -903,7 +1090,7 @@ fn requests(run: i32, r: &Invocation, scale: f64, rows: &mut Rows) {
         let i = instance(
             kind,
             name_key,
-            template,
+            &template,
             name,
             item.arguments.to_string(),
             place,
@@ -929,7 +1116,7 @@ fn requests(run: i32, r: &Invocation, scale: f64, rows: &mut Rows) {
         let i = instance(
             0,
             key,
-            template_id(&name),
+            &name.clone(),
             name,
             String::new(),
             (fn_file(row), f.line),
@@ -937,7 +1124,7 @@ fn requests(run: i32, r: &Invocation, scale: f64, rows: &mut Rows) {
         made.push(add(i, rows));
     }
     for &(of, id) in &req.classes {
-        let (template, place) = class_templates[of];
+        let (template, place) = class_templates[of].clone();
         let name = req
             .class_templates
             .get(of)
@@ -945,7 +1132,7 @@ fn requests(run: i32, r: &Invocation, scale: f64, rows: &mut Rows) {
         let i = instance(
             1,
             Key::new().str("class").int(id as i64),
-            template,
+            &template,
             name,
             String::new(),
             place,
@@ -981,6 +1168,12 @@ fn requests(run: i32, r: &Invocation, scale: f64, rows: &mut Rows) {
     let mut fold = vec![0i32; n];
     // What folds with the same above it: a template, or a place.
     let mut fold_keys: Vec<Option<i64>> = vec![None; n];
+    let mut places = Places {
+        file: vec![None; n],
+        line: vec![None; n],
+        function: vec![None; n],
+        on_instance: vec![false; n],
+    };
     // Parents come first.
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by_key(|&i| walk.pre[i]);
@@ -1014,6 +1207,21 @@ fn requests(run: i32, r: &Invocation, scale: f64, rows: &mut Rows) {
             Some(p) if fold_keys[i].is_some() && fold_keys[p] == fold_keys[i] => fold[p],
             _ => i as i32,
         };
+        match parent {
+            Some(p) => {
+                places.file[i] = places.file[p];
+                places.line[i] = places.line[p];
+                places.function[i] = places.function[p];
+                places.on_instance[i] = places.on_instance[p] || instance.is_some();
+            }
+            None => {
+                // The top of a way is a place, or else not in the source.
+                places.file[i] = file;
+                places.line[i] = file.and(line);
+                places.function[i] = file.and_then(|f| bodies.around(f, it.line));
+                places.on_instance[i] = instance.is_some();
+            }
+        }
         let t = &mut rows.requests;
         t.run.push(run);
         t.node.push(i as i32);
@@ -1027,7 +1235,12 @@ fn requests(run: i32, r: &Invocation, scale: f64, rows: &mut Rows) {
         t.est_ns.push((cpu as f64 * scale) as i64);
         t.outside_samples.push(ns(outside_samples));
         t.outside_cpu_ns.push(ns(outside_cpu));
-        t.outside_est_ns.push((outside_cpu as f64 * scale) as i64);
+        t.outside_est_ns
+            .push((outside_cpu as f64 * rest_scale) as i64);
+        t.place_file.push(places.file[i]);
+        t.place_line.push(places.line[i]);
+        t.place_function.push(places.function[i]);
+        t.on_instance.push(places.on_instance[i]);
         t.depth.push(walk.depth[i]);
         t.pre.push(walk.pre[i]);
         t.post.push(walk.post[i]);
@@ -1042,4 +1255,5 @@ fn requests(run: i32, r: &Invocation, scale: f64, rows: &mut Rows) {
         c.node.push(n as i32);
         c.distance.push(d);
     });
+    places
 }

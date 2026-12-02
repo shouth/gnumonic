@@ -23,14 +23,25 @@ table! {
         command: Vec<String>,
         /// The directory it ran in.
         cwd: String,
-        /// Its wall time; null when it was not seen to end.
-        wall_ns: Option<i64>,
+        /// Its wall time: to when it ended, or, when that was not seen, when the
+        /// last compiler ended.
+        wall_ns: i64,
+        /// Whether it was seen to end.
+        finished: bool,
         /// When it started, in seconds since the Unix epoch.
         started_at: i64,
         exit_code: Option<i32>,
         exit_signal: Option<i32>,
         /// Processors of the machine.
         cpus: i32,
+        /// Of all compiler runs (also those a report leaves out): the time while
+        /// any ran, the most that ran at once, the largest sum of the peak memory
+        /// of runs running at once (an upper bound: peaks need not coincide), and
+        /// their wall times summed.
+        busy_ns: i64,
+        max_parallelism: i32,
+        max_concurrent_rss_bytes: i64,
+        runs_wall_ns: i64,
         /// Whether ccache was in the build.
         ccache: bool,
         /// How GCC's timevars were collected (auto, on, off).
@@ -86,6 +97,12 @@ table! {
         pch_makes: Option<i64>,
         cwd: String,
         argv: Vec<String>,
+        /// The options that describe the compile, without per-file paths (outputs,
+        /// dependency files), paths relative to build.sources_root.
+        options: Vec<String>,
+        /// Of a source compiled more than once: what tells this compile apart (the
+        /// options the others do not have, or else its object's directory).
+        variant: Option<String>,
         compiler: i64,
         /// GCC's name of the language, e.g. "GNU C++17".
         language: Option<String>,
@@ -98,6 +115,23 @@ table! {
         peak_rss_bytes: i64,
         /// Whether it ended with errors.
         errors: bool,
+        /// Garbage collection of GCC's heap in it.
+        gc_ns: i64,
+        /// Whether the plugin recorded how templates came to be processed (C++):
+        /// without, the front end is not told by files and places.
+        requests: bool,
+        /// Its share of the build's wall time: each instant divided among the
+        /// compiler runs running then.
+        share_ns: i64,
+        /// GCC's timevars: "read", "none" (not collected) or "unread" (a format
+        /// gnumonic does not know).
+        timevars: String,
+        /// The front end's time that is in no function body, no preprocessing, no
+        /// garbage collection and not gnumonic's own: what request_nodes'
+        /// outside_est_ns divide. When no samples tell of it, all of it is
+        /// undivided_ns.
+        front_rest_ns: i64,
+        undivided_ns: i64,
         /// Samples taken of the front end, every millisecond of its CPU time.
         samples: i64,
         /// CPU time of the samples taken while preprocessing, and of those not kept.
@@ -341,6 +375,8 @@ table! {
         body_ns: Option<i64>,
         /// With those bodies.
         incl_body_ns: Option<i64>,
+        /// What its body is here, as functions.body_kind.
+        body_kind: Option<String>,
         /// A constructor's or destructor's variant made from another one.
         body_clone: Option<bool>,
         /// Instructions it was compiled to (but debug ones).
@@ -356,6 +392,16 @@ table! {
         /// How its body came to be processed: a node of request_nodes; null when
         /// no template is involved.
         request_node: Option<i32>,
+        /// Where the code is that caused it, where its body and optimization are
+        /// told: an instance where it is requested first (the place at the top of
+        /// its way, the line, the innermost function around), else where it is
+        /// defined (and the function itself). A clone (.isra, .constprop) is where
+        /// its function is. Null for a function with no body and no optimization.
+        placed_file: Option<i64>,
+        placed_line: Option<i32>,
+        placed_function: Option<i64>,
+        /// Whether that is the file itself, not instances its lines request.
+        placed_itself: bool,
     }
 }
 
@@ -476,10 +522,20 @@ table! {
         samples: i64,
         cpu_ns: i64,
         est_ns: i64,
-        /// The part of those taken while no function body was being processed.
+        /// The part of those taken while no function body was being processed, and
+        /// the time estimated from them: of the run's front_rest_ns, so that it
+        /// adds up with the measured bodies.
         outside_samples: i64,
         outside_cpu_ns: i64,
         outside_est_ns: i64,
+        /// Where the way to it starts in the source: the place at the top (its file
+        /// and line), and the innermost function whose body that line is in.
+        place_file: Option<i64>,
+        place_line: Option<i32>,
+        place_function: Option<i64>,
+        /// Whether an instance is on the way from the top to it, itself included:
+        /// else it is of the place's file itself.
+        on_instance: bool,
         depth: i32,
         pre: i32,
         post: i32,

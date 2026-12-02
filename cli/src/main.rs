@@ -265,6 +265,29 @@ fn query_command(
     gnumonic::db::query::run(&of.session.dir()?, &scope, sql, format)
 }
 
+/// The text report, of the session's database.
+fn text_report(
+    of: &OfArgs,
+    configure_checks: bool,
+    brief: bool,
+    top: usize,
+) -> anyhow::Result<String> {
+    let dir = of.session.dir()?;
+    let scope = Scope::new(&std::env::current_dir()?, &of.paths, &of.exclude)?;
+    let db = gnumonic::db::query::Db::open(&dir, &scope, configure_checks)?;
+    gnumonic::db::report::check_scope(&db, &scope)?;
+    let rows = if brief { 5 } else { top.max(1) };
+    let data = gnumonic::db::report::data(&db, scope.named(), rows)?;
+    Ok(match brief {
+        true => report::render_overview(&data),
+        false => format!(
+            "{}\nSession: {}\n",
+            report::render_details(&data, top),
+            dir.display()
+        ),
+    })
+}
+
 fn sources_command(
     path: Option<&std::path::Path>,
     session: &SessionArg,
@@ -289,45 +312,38 @@ fn report_command(
     limit: &[String],
 ) -> anyhow::Result<()> {
     let limits = limits::Limits::parse(limit)?;
-    let _shown = html.map(|_| gnumonic::progress::start("writing the report"));
+    let Some(standalone) = html else {
+        let text = text_report(of, configure_checks, brief, top)?;
+        return match out {
+            Some(path) => std::fs::write(&path, text)
+                .with_context(|| format!("cannot write {}", path.display())),
+            None => {
+                print!("{text}");
+                Ok(())
+            }
+        };
+    };
+    let _shown = gnumonic::progress::start("writing the report");
     gnumonic::progress::stage("reading the records", 0);
     let (dir, session) = of.load(configure_checks)?;
     gnumonic::progress::stage("summarizing", 0);
     let summary = summary::summarize(&session);
-    if let Some(standalone) = html {
-        let (form, default) = match standalone {
-            true => (html::Form::Standalone, "report.html"),
-            false => (html::Form::Directory, "report"),
-        };
-        let path = out.unwrap_or_else(|| dir.join(default));
-        // A directory is read as its pages are opened: it can keep all.
-        let limits = match form {
-            html::Form::Directory => limits.otherwise(limits::Limit::All),
-            html::Form::Standalone => limits,
-        };
-        let (size, page) = html::write(&path, form, &session, &summary, &limits, sources)?;
-        drop(_shown);
-        eprintln!(
-            "gnumonic: wrote the HTML report ({:.1} MB)",
-            size as f64 / 1e6
-        );
-        println!("{}", page.display());
-        return Ok(());
-    }
-    // The lists are those of the HTML report.
-    let facts = view::facts(&session, &summary, &limits);
-    let text = match brief {
-        true => report::render_overview(&summary, &facts),
-        false => format!(
-            "{}\nSession: {}\n",
-            report::render_details(&summary, &facts, top),
-            dir.display()
-        ),
+    let (form, default) = match standalone {
+        true => (html::Form::Standalone, "report.html"),
+        false => (html::Form::Directory, "report"),
     };
-    match out {
-        Some(path) => std::fs::write(&path, text)
-            .with_context(|| format!("cannot write {}", path.display()))?,
-        None => print!("{text}"),
-    }
+    let path = out.unwrap_or_else(|| dir.join(default));
+    // A directory is read as its pages are opened: it can keep all.
+    let limits = match form {
+        html::Form::Directory => limits.otherwise(limits::Limit::All),
+        html::Form::Standalone => limits,
+    };
+    let (size, page) = html::write(&path, form, &session, &summary, &limits, sources)?;
+    drop(_shown);
+    eprintln!(
+        "gnumonic: wrote the HTML report ({:.1} MB)",
+        size as f64 / 1e6
+    );
+    println!("{}", page.display());
     Ok(())
 }
