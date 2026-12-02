@@ -12,18 +12,24 @@ import { Overview, type BuildRow } from "./Overview";
 import { UnitPage } from "./Unit";
 import { HeaderPage } from "./Header";
 import { FunctionPage } from "./Function";
+import { TemplatePage } from "./Template";
+import { LinePage } from "./Line";
+import { PassPage } from "./Pass";
 import { FunctionsPage, HeadersPage, PassesPage, RequestsPage, TemplatesPage, UnitsPage } from "./Lists";
 
-type Page = { page: "overview" | "units" | "headers" | "templates" | "requests" | "functions" | "passes" | "unit" | "header" | "function"; by?: "code"; id?: string };
+type Page = { page: "overview" | "units" | "headers" | "templates" | "requests" | "functions" | "passes" | "unit" | "header" | "function" | "template" | "line" | "pass"; line?: number; run?: string; by?: "code"; id?: string };
 
 const PAGES = new Set<Page["page"]>(["units", "headers", "templates", "requests", "functions", "passes"]);
 
 function parse(hash: string): Page {
-  const [first, second] = hash.replace(/^#\/?/, "").split("?")[0].split("/");
+  const [first, second, ...rest] = hash.replace(/^#\/?/, "").split("?")[0].split("/");
   if (first === "functions" && second === "code") return { page: "functions", by: "code" };
   if (first === "units" && second) return { page: "unit", id: decodeURIComponent(second) };
   if (first === "headers" && second) return { page: "header", id: decodeURIComponent(second) };
   if (first === "functions" && second) return { page: "function", id: decodeURIComponent(second) };
+  if (first === "templates" && second) return { page: "template", id: decodeURIComponent(second) };
+  if (first === "requests" && second && rest[0]) return { page: "line", id: decodeURIComponent(second), line: Number(rest[0]) };
+  if (first === "passes" && second) return { page: "pass", id: decodeURIComponent(second), run: rest[0] === "units" ? rest[1] ?? "" : "" };
   return PAGES.has(first as Page["page"]) ? { page: first as Page["page"] } : { page: "overview" };
 }
 
@@ -75,7 +81,7 @@ export function ServeApp() {
           <a className="brand" href="#/">gnumonic</a>
           <nav className="nav">
             {NAV.map((n) => (
-              <a key={n.id} href={n.href} className={n.id === page.page || (n.id === "units" && page.page === "unit") || (n.id === "headers" && page.page === "header") || (n.id === "functions" && page.page === "function") ? "active" : ""}>
+              <a key={n.id} href={n.href} className={n.id === page.page || (n.id === "units" && page.page === "unit") || (n.id === "headers" && page.page === "header") || (n.id === "functions" && page.page === "function") || (n.id === "templates" && page.page === "template") || (n.id === "requests" && page.page === "line") || (n.id === "passes" && page.page === "pass") ? "active" : ""}>
                 {n.label}
               </a>
             ))}
@@ -103,7 +109,13 @@ export function ServeApp() {
         </div>
       </header>
       <main>
-        {page.page === "function" ? (
+        {page.page === "line" ? (
+          <LinePage key={`${page.id}:${page.line}`} file={page.id!} line={page.line!} compile={build.compile_ns} />
+        ) : page.page === "pass" ? (
+          <PassPage key={`${page.id}/${page.run}`} pass={page.id!} run={page.run ?? ""} compile={build.compile_ns} />
+        ) : page.page === "template" ? (
+          <TemplatePage key={page.id} template={page.id!} compile={build.compile_ns} />
+        ) : page.page === "function" ? (
           <FunctionPage key={page.id} fn={page.id!} compile={build.compile_ns} />
         ) : page.page === "header" ? (
           <HeaderPage key={page.id} file={page.id!} compile={build.compile_ns} />

@@ -219,7 +219,7 @@ function Times({ f, units, compile, time }: { f: FunctionRow; units: UnitShare[]
   );
 }
 
-interface WayRow {
+export interface WayRow {
   path: string;
   parent: string | null;
   instance: string | null;
@@ -239,7 +239,7 @@ interface WayRow {
  * together, wherever it was requested from; each with its front end's time (blue) and optimization's (orange) and all
  * below it.
  */
-export function requestsTree(label: string, kind: FlameNode["kind"], rows: WayRow[]): FlameNode {
+export function requestsTree(label: string, kind: FlameNode["kind"], rows: WayRow[], units?: number): FlameNode {
   interface Acc {
     row?: WayRow;
     front: number;
@@ -289,10 +289,7 @@ export function requestsTree(label: string, kind: FlameNode["kind"], rows: WayRo
       if (est * 2 > n.value) n.samples = samples;
     }
     n.children = kids.map((c) => c.n).sort((x, y) => y.value - x.value);
-    if (root) {
-      const most = Math.max(0, ...n.children.map((c) => c.unitCount ?? 0));
-      if (most > 0) n.unitCount = most;
-    }
+    if (root && units) n.unitCount = units;
     return { n, est, samples };
   };
   return layout(build(top, true).n);
@@ -300,7 +297,7 @@ export function requestsTree(label: string, kind: FlameNode["kind"], rows: WayRo
 
 function Requests({ f, compile }: { f: FunctionRow; compile: number }) {
   const rows = useNamed<WayRow>("function_requests", { function: f.function });
-  const root = useMemo(() => (rows ? requestsTree(f.name, "fn", rows) : null), [rows, f.name]);
+  const root = useMemo(() => (rows ? requestsTree(f.name, "fn", rows, f.units) : null), [rows, f.name]);
   if (!root || root.value === 0) return null;
   return (
     <Section
@@ -387,7 +384,7 @@ function OriginBars({ root, facts }: { root: FlameNode; facts: ReactNode }) {
   return <BarTree tree={tree} linkOf={(n) => n.link} facts={facts} partition />;
 }
 
-interface CodeRow {
+export interface CodeRow {
   function: string;
   name: string;
   insns: number;

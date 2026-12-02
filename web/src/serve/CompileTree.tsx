@@ -209,6 +209,7 @@ async function inFile(run: string, phase: Phase, file: string): Promise<FlameNod
         }
         at.title = phase === "back" ? "Optimizing what this line requests first" : "What this line requests";
         at.listOf = "lines";
+        at.link = `#/requests/${file}/${line}`;
         at.unitCount = run ? undefined : r.units;
         at.load = () =>
           waysFrom(run, phase, file, line).then((ways) => {

@@ -553,3 +553,214 @@ join scope_runs s on s.run = i.run
 join functions d on d.function = case when $way = 'into' then i.from_function else i.into_function end
 where case when $way = 'into' then i.into_function else i.from_function end = cast($function as bigint)
 group by 1, d.name;
+
+-- name: template
+-- A template ($template): what it is (by its instances: 'function',
+-- 'class', 'variable', or 'match' when it is only matched), where, and over
+-- the report's runs its instances' time (see templates).
+with kinds as (
+  select kind, count(*) as n from instances
+  where template = cast($template as bigint)
+  group by kind
+)
+select cast(t.template as varchar) as template, t.name, cast(f.file as varchar) as file, t.file as path,
+       (select min(i.line) from instances i where i.template = t.template and i.file = f.file) as line,
+       coalesce((select kind from kinds where kind <> 'match' order by n desc, kind limit 1), 'match') as kind,
+       t.own_est_ns, t.est_ns, t.samples, t.passes_ns, t.units, t.instances,
+       (select count(*) from scope_runs) as all_units
+from template_cost t
+left join file_names f on f.display = t.file
+where t.template = cast($template as bigint);
+
+-- name: template_instances
+-- A template's ($template) instances over the runs: the front end's time
+-- processing each, without what it requests (estimated from samples), and
+-- optimizing it, with the function it is where it is one.
+with nodes as (
+  select q.run, q.node, q.instance, q.est_ns, q.samples
+  from request_nodes q
+  join scope_runs s on s.run = q.run
+  join instances i on i.instance = q.instance
+  where i.template = cast($template as bigint)
+),
+optimized as (
+  select n.instance, min(f.function) as function, sum(f.passes_ns) as back_ns
+  from nodes n join run_functions f on f.run = n.run and f.request_node = n.node
+  group by n.instance
+)
+select cast(n.instance as varchar) as instance, i.kind, i.name, i.arguments, cast(o.function as varchar) as function,
+       sum(n.est_ns) as front_ns, sum(n.samples) as samples, coalesce(min(o.back_ns), 0) as back_ns,
+       count(distinct n.run) as units
+from nodes n
+join instances i on i.instance = n.instance
+left join optimized o on o.instance = n.instance
+group by n.instance, i.kind, i.name, i.arguments, o.function;
+
+-- name: template_origins
+-- Where in each run what needs a template's ($template) instances that are
+-- functions first starts: the place, the instance, and what the run took
+-- for it (its body and optimizing it).
+select cast(q.place_file as varchar) as file, n.display as path, q.place_line as line, t.text, pf.name as place_function,
+       cast(f.function as varchar) as function, d.name, cast(f.run as varchar) as run, rn.name as run_name,
+       sum(case when f.body_kind <> 'template' then coalesce(f.body_ns, 0) else 0 end + f.passes_ns) as ns
+from run_functions f
+join scope_runs s on s.run = f.run
+join functions d on d.function = f.function
+join request_nodes q on q.run = f.run and q.node = f.request_node
+join run_names rn on rn.run = f.run
+left join file_names n on n.file = q.place_file
+left join source_lines t on t.file = q.place_file and t.line = q.place_line
+left join functions pf on pf.function = q.place_function
+where d.template = cast($template as bigint)
+group by q.place_file, n.display, q.place_line, t.text, pf.name, f.function, d.name, f.run, rn.name;
+
+-- name: template_requests
+-- What a template's ($template) instances request over the runs: below its
+-- outermost instances in each run (an instance of it in another of it is
+-- that one's); as function_requests.
+with mine as (
+  select q.run, q.node
+  from request_nodes q
+  join scope_runs s on s.run = q.run
+  join instances i on i.instance = q.instance
+  where i.template = cast($template as bigint) and q.fold_node = q.node
+),
+nodes as (
+  select q.run, q.node, q.parent, q.path_id, q.instance, q.outside_est_ns, q.outside_samples,
+         q.parent in (select m.node from mine m where m.run = q.run) as top
+  from request_nodes q join request_closure c on c.run = q.run and c.node = q.node
+  join mine m on m.run = c.run and m.node = c.ancestor
+  where c.distance > 0
+),
+bodies as (
+  select f.run, f.request_node as node,
+         sum(case when r.requests then coalesce(f.body_ns, 0) else 0 end) as front_ns, sum(f.passes_ns) as back_ns
+  from run_functions f join runs r on r.run = f.run
+  where f.request_node is not null
+  group by f.run, f.request_node
+),
+ways as (
+  select n.path_id, min(case when n.top then null else p.path_id end) as parent, min(n.instance) as instance,
+         sum(n.outside_est_ns + coalesce(b.front_ns, 0)) as front_ns, sum(n.outside_est_ns) as est_ns,
+         sum(n.outside_samples) as samples, sum(coalesce(b.back_ns, 0)) as back_ns, count(distinct n.run) as units
+  from nodes n
+  left join request_nodes p on p.run = n.run and p.node = n.parent
+  left join bodies b on b.run = n.run and b.node = n.node
+  group by n.path_id
+)
+select cast(w.path_id as varchar) as path, cast(w.parent as varchar) as parent, cast(w.instance as varchar) as instance,
+       i.kind, i.name, i.arguments, cast(i.template as varchar) as template,
+       w.front_ns, w.est_ns, w.samples, w.back_ns, w.units
+from ways w left join instances i on i.instance = w.instance;
+
+-- name: template_code
+-- What a template's ($template) instances that are functions were compiled
+-- to, each over the runs, and what inlining copied of them into others.
+select cast(f.function as varchar) as function, d.name, sum(f.insns) as insns,
+       count(distinct case when f.insns > 0 then f.run end) as units,
+       sum(f.inlined_copies) as copies, sum(f.inlined_insns) as inlined_insns
+from run_functions f
+join scope_runs s on s.run = f.run
+join functions d on d.function = f.function
+where d.template = cast($template as bigint)
+group by f.function, d.name
+having sum(f.insns) + sum(f.inlined_insns) > 0;
+
+-- name: template_inlined
+-- What inlining left in a template's ($template) instances, by the template
+-- (or function) the inlined ones are of.
+select cast(t.template as varchar) as template, t.name, t.is_template, sum(i.insns) as insns, sum(i.copies) as copies,
+       count(distinct i.from_function) as functions, min(cast(i.from_function as varchar)) as function
+from inlinings i
+join scope_runs s on s.run = i.run
+join functions d on d.function = i.into_function
+join functions g on g.function = i.from_function
+join templates t on t.template = g.template
+where d.template = cast($template as bigint)
+group by t.template, t.name, t.is_template;
+
+-- name: request_line
+-- A line ($file, $line) that requests instances: as request_lines has it.
+with lines as (
+  select c.file, c.line,
+         sum(case when c.phase = 'front' then c.ns else 0 end) as front_ns,
+         sum(case when c.phase = 'back' then c.ns else 0 end) as back_ns,
+         sum(c.est_ns) as est_ns, sum(c.samples) as samples, count(distinct c.run) as units,
+         min(c.function) as function
+  from caused c
+  where c.part = 'request' and c.file = cast($file as bigint) and c.line = cast($line as int)
+  group by c.file, c.line
+)
+select cast(l.file as varchar) as file, n.display as path, n.project, l.line, t.text, d.name as function,
+       l.front_ns, l.back_ns, l.est_ns, l.samples, l.units, (select count(*) from scope_runs) as all_units
+from lines l
+join file_names n on n.file = l.file
+left join source_lines t on t.file = l.file and t.line = l.line
+left join functions d on d.function = l.function;
+
+-- name: line_requests
+-- What a line ($file, $line) requests over the runs, by the way to it; as
+-- function_requests.
+with nodes as (
+  select q.run, q.node, q.parent, q.path_id, q.instance, q.outside_est_ns, q.outside_samples,
+         not p.on_instance as top
+  from request_nodes q
+  join scope_runs s on s.run = q.run
+  join request_nodes p on p.run = q.run and p.node = q.parent
+  where q.place_file = cast($file as bigint) and q.place_line = cast($line as int) and q.on_instance
+),
+bodies as (
+  select f.run, f.request_node as node,
+         sum(case when r.requests then coalesce(f.body_ns, 0) else 0 end) as front_ns, sum(f.passes_ns) as back_ns
+  from run_functions f join runs r on r.run = f.run
+  where f.request_node is not null
+  group by f.run, f.request_node
+),
+ways as (
+  select n.path_id, min(case when n.top then null else p.path_id end) as parent, min(n.instance) as instance,
+         sum(n.outside_est_ns + coalesce(b.front_ns, 0)) as front_ns, sum(n.outside_est_ns) as est_ns,
+         sum(n.outside_samples) as samples, sum(coalesce(b.back_ns, 0)) as back_ns, count(distinct n.run) as units
+  from nodes n
+  left join request_nodes p on p.run = n.run and p.node = n.parent
+  left join bodies b on b.run = n.run and b.node = n.node
+  group by n.path_id
+)
+select cast(w.path_id as varchar) as path, cast(w.parent as varchar) as parent, cast(w.instance as varchar) as instance,
+       i.kind, i.name, i.arguments, cast(i.template as varchar) as template,
+       w.front_ns, w.est_ns, w.samples, w.back_ns, w.units
+from ways w left join instances i on i.instance = w.instance;
+
+-- name: pass_units
+-- A pass ($pass) in each run: its time with the passes nested in it
+-- (without garbage collection), and how many times it ran.
+select cast(r.run as varchar) as run, n.name, sum(r.self_ns) as front_ns, cast(0 as bigint) as back_ns,
+       sum(case when r.pass = cast($pass as bigint) then r.count else 0 end) as runs
+from run_passes r
+join scope_runs s on s.run = r.run
+join pass_closure c on c.pass = r.pass
+join run_names n on n.run = r.run
+where c.ancestor = cast($pass as bigint)
+group by r.run, n.name;
+
+-- name: pass_functions
+-- The functions a pass ($pass) and those nested in it spent time on, in one
+-- run ($run) or all ('').
+with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int))
+select cast(f.function as varchar) as function, d.name, sum(f.ns) as ns
+from function_passes f
+join picked s on s.run = f.run
+join pass_closure c on c.pass = f.pass
+join functions d on d.function = f.function
+where c.ancestor = cast($pass as bigint)
+group by f.function, d.name;
+
+-- name: pass_nested
+-- The passes nested in a pass ($pass), itself too: each one's own time, in
+-- one run ($run) or all ('').
+with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int))
+select cast(r.pass as varchar) as pass, sum(r.self_ns) as ns
+from run_passes r
+join picked s on s.run = r.run
+join pass_closure c on c.pass = r.pass
+where c.ancestor = cast($pass as bigint)
+group by r.pass;

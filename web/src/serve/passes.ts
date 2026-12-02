@@ -6,14 +6,24 @@
 import { named } from "../db/api";
 import { node, PASS_GLOSS, type FlameNode } from "../data/flame";
 
-interface PassRow {
+export interface PassRow {
   pass: string;
   parent: string | null;
   name: string;
 }
 
 /** The passes of `own` (pass, its own time) in GCC's pipeline, the largest first. */
-export async function passBlocks(own: { pass: string; ns: number }[]): Promise<FlameNode[]> {
+export async function passBlocks(own: { pass: string; ns: number }[], run = ""): Promise<FlameNode[]> {
+  return (await blocksOf(own, run)).top;
+}
+
+/** The block of a pass, with the passes nested in it, of `own`; null where it has no time. */
+export async function passSubtree(own: { pass: string; ns: number }[], pass: string, run = ""): Promise<FlameNode | null> {
+  const b = (await blocksOf(own, run)).blocks.get(pass);
+  return b && b.value > 0 ? b : null;
+}
+
+async function blocksOf(own: { pass: string; ns: number }[], run: string): Promise<{ top: FlameNode[]; blocks: Map<string, FlameNode> }> {
   const pipeline = await named<PassRow>("pass_tree");
   const of = new Map(pipeline.map((p) => [p.pass, p]));
   const self = new Map(own.filter((p) => p.ns > 0).map((p) => [p.pass, p.ns]));
@@ -25,6 +35,7 @@ export async function passBlocks(own: { pass: string; ns: number }[]): Promise<F
       const p = of.get(pass);
       b = node(p?.name ?? "?", "pass", 0);
       b.gloss = p ? PASS_GLOSS[p.name] : undefined;
+      b.link = run ? `#/passes/${pass}/units/${run}` : `#/passes/${pass}`;
       blocks.set(pass, b);
       const parent = p?.parent ?? null;
       (parent !== null && of.has(parent) ? get(parent).children : top).push(b);
@@ -46,15 +57,15 @@ export async function passBlocks(own: { pass: string; ns: number }[]): Promise<F
   };
   const keyOf = new Map([...blocks].map(([k, b]) => [b, k]));
   top.forEach((b) => settle(keyOf.get(b)!, b));
-  return top.sort((x, y) => y.value - x.value);
+  return { top: top.sort((x, y) => y.value - x.value), blocks };
 }
 
 /** The passes' time on whole units, of a run or all (''). */
 export async function wholePasses(run: string): Promise<FlameNode[]> {
-  return passBlocks(await named<{ pass: string; ns: number }>("whole_passes", { run }));
+  return passBlocks(await named<{ pass: string; ns: number }>("whole_passes", { run }), run);
 }
 
 /** The passes' time on a function, in a run or all (''). */
 export async function functionPasses(run: string, fn: string): Promise<FlameNode[]> {
-  return passBlocks(await named<{ pass: string; ns: number }>("function_passes", { run, function: fn }));
+  return passBlocks(await named<{ pass: string; ns: number }>("function_passes", { run, function: fn }), run);
 }

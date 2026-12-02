@@ -228,6 +228,7 @@ function Templates({ rows, files, time }: { rows: TemplateRow[]; files: Files; t
       inUrl
       rows={shown}
       rowKey={(t) => t.template}
+      href={(t) => `#/templates/${t.template}`}
       noun="templates"
       filter={control}
       sort="own"
@@ -330,6 +331,7 @@ function Requests({ rows, files }: { rows: LineRow[]; files: Files }) {
       inUrl
       rows={shown}
       rowKey={place}
+      href={(l) => `#/requests/${l.file}/${l.line}`}
       noun="lines"
       filter={control}
       sort="brings"
@@ -377,6 +379,7 @@ export function PassesPage() {
           inUrl
           rows={rows}
           rowKey={(r) => r.pass}
+          href={(r) => `#/passes/${r.pass}`}
           noun="passes"
           sort="self"
           search={(r) => r.name + " " + r.within}
