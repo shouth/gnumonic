@@ -11,9 +11,10 @@ import { dur } from "../format";
 import { Overview, type BuildRow } from "./Overview";
 import { UnitPage } from "./Unit";
 import { HeaderPage } from "./Header";
+import { FunctionPage } from "./Function";
 import { FunctionsPage, HeadersPage, PassesPage, RequestsPage, TemplatesPage, UnitsPage } from "./Lists";
 
-type Page = { page: "overview" | "units" | "headers" | "templates" | "requests" | "functions" | "passes" | "unit" | "header"; by?: "code"; id?: string };
+type Page = { page: "overview" | "units" | "headers" | "templates" | "requests" | "functions" | "passes" | "unit" | "header" | "function"; by?: "code"; id?: string };
 
 const PAGES = new Set<Page["page"]>(["units", "headers", "templates", "requests", "functions", "passes"]);
 
@@ -22,6 +23,7 @@ function parse(hash: string): Page {
   if (first === "functions" && second === "code") return { page: "functions", by: "code" };
   if (first === "units" && second) return { page: "unit", id: decodeURIComponent(second) };
   if (first === "headers" && second) return { page: "header", id: decodeURIComponent(second) };
+  if (first === "functions" && second) return { page: "function", id: decodeURIComponent(second) };
   return PAGES.has(first as Page["page"]) ? { page: first as Page["page"] } : { page: "overview" };
 }
 
@@ -73,7 +75,7 @@ export function ServeApp() {
           <a className="brand" href="#/">gnumonic</a>
           <nav className="nav">
             {NAV.map((n) => (
-              <a key={n.id} href={n.href} className={n.id === page.page || (n.id === "units" && page.page === "unit") || (n.id === "headers" && page.page === "header") ? "active" : ""}>
+              <a key={n.id} href={n.href} className={n.id === page.page || (n.id === "units" && page.page === "unit") || (n.id === "headers" && page.page === "header") || (n.id === "functions" && page.page === "function") ? "active" : ""}>
                 {n.label}
               </a>
             ))}
@@ -101,7 +103,9 @@ export function ServeApp() {
         </div>
       </header>
       <main>
-        {page.page === "header" ? (
+        {page.page === "function" ? (
+          <FunctionPage key={page.id} fn={page.id!} compile={build.compile_ns} />
+        ) : page.page === "header" ? (
           <HeaderPage key={page.id} file={page.id!} compile={build.compile_ns} />
         ) : page.page === "unit" ? (
           <UnitPage key={page.id} run={page.id!} wall={build.wall_ns} />

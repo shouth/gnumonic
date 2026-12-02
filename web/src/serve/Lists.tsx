@@ -134,6 +134,7 @@ function FunctionsByTime({ rows, files, modes }: { rows: FunctionRow[]; files: F
       tools={modes}
       rows={shown}
       rowKey={(f) => f.function}
+      href={(f) => `#/functions/${f.function}`}
       noun="functions"
       sort="itself"
       search={(f) => f.name}
@@ -171,6 +172,7 @@ function FunctionsByCode({ rows, files, modes }: { rows: FunctionRow[]; files: F
       tools={modes}
       rows={shown}
       rowKey={(f) => f.function}
+      href={(f) => `#/functions/${f.function}`}
       noun="functions"
       sort="code"
       search={(f) => f.name}

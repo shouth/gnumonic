@@ -86,14 +86,14 @@ function titled(n: FlameNode, title: string): FlameNode {
 }
 
 /** An instance by its name, with its arguments where the name leaves them out. */
-function instanceName(w: WayRow): string {
+export function instanceName(w: { name: string | null; arguments: string | null }): string {
   const name = w.name ?? "?";
   if (!w.arguments) return name;
   const at = name.indexOf("<...>");
   return at < 0 ? `${name}<${w.arguments}>` : `${name.slice(0, at)}<${w.arguments}>${name.slice(at + 5)}`;
 }
 
-const KINDS: Record<string, string> = {
+export const KINDS: Record<string, string> = {
   function: "A function template's instance",
   class: "A class template's instance",
   variable: "A variable template's instance",
@@ -383,8 +383,9 @@ export function CompileTree({ run = "", label = "all units", total, phases, fact
   return <Tree root={root} facts={facts} />;
 }
 
-function Tree({ root, facts }: { root: FlameNode; facts: ReactNode }) {
-  const tree = useTree(root, frontAndBack);
+/** A tree as a flame chart and bars; rows lead where their `link` is. */
+export function Tree({ root, facts, initiallyOpen = frontAndBack }: { root: FlameNode; facts: ReactNode; initiallyOpen?: (n: FlameNode) => boolean }) {
+  const tree = useTree(root, initiallyOpen);
   return (
     <div className="time-tree">
       <Flame root={root} selected={tree.selected} onSelect={(n) => tree.select(n, "chart")} hovered={tree.hovered} onHover={tree.hover} version={tree.version} />

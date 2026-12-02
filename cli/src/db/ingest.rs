@@ -675,10 +675,15 @@ fn placement(
             }
         }
     }
+    let base = t.placed_file.len();
     for (i, f) in r.functions.iter().enumerate() {
         let (mut file, mut line, mut function, mut itself) = (None, None, None, false);
         if f.body.is_some() || f.passes_ns > 0 {
             let at = main.get(&defined[i].0).copied().unwrap_or(i);
+            // A copy came the way its function did.
+            if at != i && f.body.is_none() && request(i).is_none() {
+                t.request_node[base + i] = request(at).and_then(|n| i32::try_from(n).ok());
+            }
             match request(at).filter(|&n| n < places.file.len()) {
                 Some(n) => {
                     file = places.file[n];

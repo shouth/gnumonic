@@ -398,7 +398,8 @@ table! {
         /// Every unit that uses it compiles it (inline, an instance, implicit).
         everywhere: bool,
         /// How its body came to be processed: a node of request_nodes; null when
-        /// no template is involved.
+        /// no template is involved. A copy GCC made of a function (.isra,
+        /// .constprop) has its function's.
         request_node: Option<i32>,
         /// Where the code is that caused it, where its body and optimization are
         /// told: an instance where it is requested first (the place at the top of

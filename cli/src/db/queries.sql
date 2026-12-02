@@ -444,3 +444,112 @@ with own as (
 select cast(o.run as varchar) as run, n.name, sum(o.front_ns) as front_ns, sum(o.back_ns) as back_ns
 from own o join run_names n on n.run = o.run
 group by o.run, n.name;
+
+-- name: function
+-- A function ($function): where it is defined, its template, and over the
+-- report's runs its body in the front end, its optimization and its code.
+with rows as (
+  select f.* from run_functions f join scope_runs s on s.run = f.run
+  where f.function = cast($function as bigint)
+)
+select cast(d.function as varchar) as function, d.name, cast(d.file as varchar) as file, n.display as path, d.line,
+       d.declared_inline, cast(t.template as varchar) as template, t.name as template_name, t.is_template,
+       (select coalesce(sum(case when body_kind <> 'template' then body_ns end), 0) from rows) as body_ns,
+       (select count(distinct case when body_ns > 0 and body_kind <> 'template' then run end) from rows) as body_units,
+       (select coalesce(sum(passes_ns), 0) from rows) as passes_ns,
+       (select count(distinct case when passes_ns > 0 then run end) from rows) as passes_units,
+       (select coalesce(sum(main_ns), 0) from rows) as main_ns,
+       (select coalesce(sum(insns), 0) from rows) as insns,
+       (select count(distinct case when insns > 0 then run end) from rows) as code_units,
+       (select coalesce(sum(inlined_copies), 0) from rows) as inlined_copies,
+       (select coalesce(sum(inlined_insns), 0) from rows) as inlined_insns,
+       (select count(distinct case when inlined_copies > 0 then run end) from rows) as inlined_units,
+       (select count(distinct run) from rows) as units,
+       (select count(*) from scope_runs) as all_units
+from functions d
+left join templates t on t.template = d.template
+left join file_names n on n.file = d.file
+where d.function = cast($function as bigint);
+
+-- name: function_units
+-- What each run took for a function ($function): its body and optimizing it.
+select cast(f.run as varchar) as run, n.name,
+       sum(case when f.body_kind <> 'template' then coalesce(f.body_ns, 0) else 0 end) as front_ns,
+       sum(f.passes_ns) as back_ns
+from run_functions f
+join scope_runs s on s.run = f.run
+join run_names n on n.run = f.run
+where f.function = cast($function as bigint)
+group by f.run, n.name;
+
+-- name: function_requests
+-- What a function ($function) requests over the runs: the instances its
+-- lines request first, and, of an instance, those requested while it was;
+-- each way (path) with the one above it (parent, null at the top), its own
+-- time in the front end (est_ns of it estimated) and optimization.
+with mine as (
+  select f.run, f.request_node as node
+  from run_functions f join scope_runs s on s.run = f.run
+  where f.function = cast($function as bigint) and f.request_node is not null
+),
+nodes as (
+  select q.run, q.node, q.parent, q.path_id, q.instance, q.outside_est_ns, q.outside_samples,
+         q.parent in (select m.node from mine m where m.run = q.run) as top
+  from request_nodes q join request_closure c on c.run = q.run and c.node = q.node
+  join mine m on m.run = c.run and m.node = c.ancestor
+  where c.distance > 0
+  union all
+  select q.run, q.node, q.parent, q.path_id, q.instance, q.outside_est_ns, q.outside_samples,
+         not p.on_instance as top
+  from request_nodes q
+  join scope_runs s on s.run = q.run
+  join request_nodes p on p.run = q.run and p.node = q.parent
+  where q.place_function = cast($function as bigint) and q.on_instance
+),
+bodies as (
+  select f.run, f.request_node as node,
+         sum(case when r.requests then coalesce(f.body_ns, 0) else 0 end) as front_ns, sum(f.passes_ns) as back_ns
+  from run_functions f join runs r on r.run = f.run
+  where f.request_node is not null
+  group by f.run, f.request_node
+),
+ways as (
+  select n.path_id, min(case when n.top then null else p.path_id end) as parent, min(n.instance) as instance,
+         sum(n.outside_est_ns + coalesce(b.front_ns, 0)) as front_ns, sum(n.outside_est_ns) as est_ns,
+         sum(n.outside_samples) as samples, sum(coalesce(b.back_ns, 0)) as back_ns, count(distinct n.run) as units
+  from nodes n
+  left join request_nodes p on p.run = n.run and p.node = n.parent
+  left join bodies b on b.run = n.run and b.node = n.node
+  group by n.path_id
+)
+select cast(w.path_id as varchar) as path, cast(w.parent as varchar) as parent, cast(w.instance as varchar) as instance,
+       i.kind, i.name, i.arguments, cast(i.template as varchar) as template,
+       w.front_ns, w.est_ns, w.samples, w.back_ns, w.units
+from ways w left join instances i on i.instance = w.instance;
+
+-- name: function_origins
+-- Where in each run what needs a function ($function) first starts, as GCC's
+-- "required from here" tells: the place, and what the run took for it.
+select cast(q.place_file as varchar) as file, n.display as path, q.place_line as line, t.text, d.name as function,
+       cast(f.run as varchar) as run, rn.name as run_name,
+       sum(case when f.body_kind <> 'template' then coalesce(f.body_ns, 0) else 0 end + f.passes_ns) as ns
+from run_functions f
+join scope_runs s on s.run = f.run
+join request_nodes q on q.run = f.run and q.node = f.request_node
+join run_names rn on rn.run = f.run
+left join file_names n on n.file = q.place_file
+left join source_lines t on t.file = q.place_file and t.line = q.place_line
+left join functions d on d.function = q.place_function
+where f.function = cast($function as bigint)
+group by q.place_file, n.display, q.place_line, t.text, d.name, f.run, rn.name;
+
+-- name: function_inlined
+-- What inlining left over the runs of other functions in a function
+-- ($function, way 'into' it) or of it in others (way 'from').
+select cast(case when $way = 'into' then i.from_function else i.into_function end as varchar) as function, d.name,
+       sum(i.insns) as insns, sum(i.copies) as copies, count(distinct i.run) as units
+from inlinings i
+join scope_runs s on s.run = i.run
+join functions d on d.function = case when $way = 'into' then i.from_function else i.into_function end
+where case when $way = 'into' then i.into_function else i.from_function end = cast($function as bigint)
+group by 1, d.name;

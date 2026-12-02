@@ -540,6 +540,11 @@ fn check_serve(dir: &Path) {
         "pass_tree",
         "header?file=0",
         "header_units?file=0",
+        "function?function=0",
+        "function_units?function=0",
+        "function_requests?function=0",
+        "function_origins?function=0",
+        "function_inlined?function=0&way=into",
         "whole_passes?run=",
         "function_passes?run=0&function=0",
     ] {
