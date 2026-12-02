@@ -194,8 +194,10 @@ export function includeMapOf(edgeRows: EdgeRow[], runRows: EdgeRunRow[], fileRow
   };
   const edges: MapEdge[] = edgeRows.map((e) => ({ id: e.edge, from: node(e.from_file, true), to: node(e.to_file, e.to_project), units: new Set(), read: new Set() }));
   const byUnit = new Map<number, MapEdge[]>();
+  const byId = new Map(edges.map((e) => [e.id, e]));
   for (const r of runRows) {
-    const e = edges[r.edge];
+    const e = byId.get(r.edge);
+    if (!e) continue;
     e.units.add(r.run);
     if (r.read) e.read.add(r.run);
     e.from.units.add(r.run);

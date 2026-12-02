@@ -48,29 +48,42 @@ left join parts p on p.run = r.run
 order by r.start_ns, n.name;
 
 -- name: phases
-select phase, ns from phase_cost order by phase_order;
+-- Of one run ($run), or of all the report's ('').
+with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int))
+select p.phase, min(p.phase_order) as phase_order, sum(p.ns) as ns
+from run_phases p join picked s on s.run = p.run
+group by p.phase
+order by phase_order;
 
 -- name: timevars
-select name, wall_ns, ggc_bytes from timevar_cost order by wall_ns desc, name;
+-- Of one run ($run), or of all the report's ('').
+with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int))
+select ltrim(t.name, '|') as name, sum(t.incl_wall_ns) as wall_ns, sum(t.ggc_bytes) as ggc_bytes
+from timevars t join picked s on s.run = t.run
+where t.parent is null and t.name <> 'TOTAL' and not starts_with(t.name, 'phase ')
+group by ltrim(t.name, '|')
+order by wall_ns desc, name;
 
 -- name: compile_parts
 -- What of the compile time no file of the source is the cause of, by phase
 -- ('front', 'back'): reading files (preprocessing, of the project's files and
 -- the others), garbage collection, gnumonic's own, what samples do not divide,
 -- and passes on whole units.
-with read as (
+-- Of one run ($run), or of all the report's ('').
+with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int)),
+read as (
   select i.run, i.file, i.own_ns
-  from include_nodes i join scope_runs s on s.run = i.run
+  from include_nodes i join picked s on s.run = i.run
 ),
 phases as (
   select p.run, case when p.phase = 'frontend' then 'front' else 'back' end as phase, p.gc_ns, p.own_ns
-  from run_phases p join scope_runs s on s.run = p.run
+  from run_phases p join picked s on s.run = p.run
   where p.phase in ('frontend', 'lowering', 'ipa', 'late_ipa', 'optimize_codegen')
 ),
 whole as (
   select p.run, p.self_ns - coalesce(f.ns, 0) as ns
   from run_passes p
-  join scope_runs s on s.run = p.run
+  join picked s on s.run = p.run
   left join (select run, pass, sum(ns) as ns from function_passes group by run, pass) f
     on f.run = p.run and f.pass = p.pass
 )
@@ -84,37 +97,43 @@ union all
 select phase, 'gnumonic', sum(own_ns), count(distinct case when own_ns > 0 then run end) from phases group by phase
 union all
 select 'front', 'not divided', sum(r.undivided_ns), count(distinct case when r.undivided_ns > 0 then r.run end)
-from runs r join scope_runs s on s.run = r.run
+from runs r join picked s on s.run = r.run
 union all
 select 'back', 'passes on whole units', sum(ns), count(distinct run) from whole where ns > 0;
 
 -- name: caused_files
 -- What each file of the source is the cause of in a phase ($phase: 'front' or
 -- 'back'): see the view caused.
-select cast(c.file as varchar) as file, n.display as name, n.project, f.path = '?' as nowhere,
+-- Of one run ($run), or of all the report's ('').
+with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int))
+select cast(c.file as varchar) as file, coalesce(sp.spelled, n.display, '?') as name, coalesce(n.project, false) as project,
+       coalesce(f.path, '?') = '?' as nowhere,
        sum(c.ns) as ns, sum(c.est_ns) as est_ns, sum(c.samples) as samples,
        count(distinct c.run) as units
-from caused c
-join file_names n on n.file = c.file
-join files f on f.file = c.file
+from caused c join picked k on k.run = c.run
+left join file_names n on n.file = c.file
+left join files f on f.file = c.file
+left join file_spelled sp on sp.file = c.file
 where c.phase = $phase
-group by c.file, n.display, n.project, f.path;
+group by c.file, sp.spelled, n.display, n.project, f.path;
 
 -- name: caused_in_file
 -- What a file ($file) is the cause of in a phase ($phase), by function and
 -- line: a function's own ('itself'), what a line in it requests ('request',
 -- function null outside of functions), and what it declares; with the text
 -- of the line.
-with here as (
+-- Of one run ($run), or of all the report's ('').
+with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int)),
+here as (
   select c.part, c.function, c.line, sum(c.ns) as ns, sum(c.est_ns) as est_ns, sum(c.samples) as samples,
          count(distinct c.run) as units
-  from caused c
+  from caused c join picked k on k.run = c.run
   where c.phase = $phase and c.file = cast($file as bigint)
   group by c.part, c.function, c.line
 ),
 functions_here as (
   select c.function, count(distinct c.run) as units
-  from caused c
+  from caused c join picked k on k.run = c.run
   where c.phase = $phase and c.file = cast($file as bigint) and c.function is not null
   group by c.function
 )
@@ -129,14 +148,16 @@ left join source_lines l on l.file = cast($file as bigint) and l.line = h.line;
 -- What a line ($file, $line) requests, over the runs, by the way to it
 -- (path; parent, the way above, null at the line): each one's own time in a
 -- phase ($phase), and the runs that took it.
-with nodes as (
+-- Of one run ($run), or of all the report's ('').
+with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int)),
+nodes as (
   select q.run, q.node, q.path_id, q.parent, q.what, q.instance
-  from request_nodes q join scope_runs s on s.run = q.run
+  from request_nodes q join picked s on s.run = q.run
   where q.place_file = cast($file as bigint) and q.place_line = cast($line as int) and q.on_instance
 ),
 own as (
   select c.path, sum(c.ns) as ns, sum(c.est_ns) as est_ns, sum(c.samples) as samples
-  from caused c
+  from caused c join picked k on k.run = c.run
   where c.phase = $phase and c.file = cast($file as bigint) and c.line = cast($line as int) and c.path is not null
   group by c.path
 ),
@@ -157,16 +178,25 @@ left join instances i on i.instance = w.instance;
 -- name: include_edges
 -- The includes the project's files have (see the view include_edges), and
 -- whether the file included is of the project.
+-- Of one run ($run), or of all the report's ('').
+with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int))
 select e.edge, cast(e.from_file as varchar) as from_file, cast(e.to_file as varchar) as to_file,
        n.project as to_project
 from include_edges e join file_names n on n.file = e.to_file
+where e.edge in (
+  select e.edge from include_directives d
+  join picked s on s.run = d.run
+  join include_edges e on e.from_file = d.from_file and e.to_file = d.to_file
+)
 order by e.edge;
 
 -- name: include_edge_runs
 -- In which runs each include is, and whether there it read the file.
+-- Of one run ($run), or of all the report's ('').
+with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int))
 select d.run, e.edge, bool_or(d.read) as read
 from include_directives d
-join scope_runs s on s.run = d.run
+join picked s on s.run = d.run
 join include_edges e on e.from_file = d.from_file and e.to_file = d.to_file
 group by d.run, e.edge;
 
@@ -177,14 +207,18 @@ group by d.run, e.edge;
 -- end's for it (but the instances its lines request) and optimizing its
 -- functions, itself (own) and with what is below it (value). back_* are
 -- optimization's part.
-with map as (
-  select from_file as file from include_edges union select to_file from include_edges
+-- Of one run ($run), or of all the report's ('').
+with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int)),
+map as (
+  select e.from_file as file from include_edges e join include_directives d on d.from_file = e.from_file and d.to_file = e.to_file join picked s on s.run = d.run
+  union
+  select e.to_file from include_edges e join include_directives d on d.from_file = e.from_file and d.to_file = e.to_file join picked s on s.run = d.run
 ),
 own as (
   select run, file, sum(front_ns) as front_ns, sum(back_ns) as back_ns from (
-    select i.run, i.file, i.own_ns as front_ns, 0 as back_ns from include_nodes i join scope_runs s on s.run = i.run
+    select i.run, i.file, i.own_ns as front_ns, 0 as back_ns from include_nodes i join picked s on s.run = i.run
     union all
-    select t.run, t.file, t.front_ns, t.passes_ns from file_itself t join scope_runs s on s.run = t.run
+    select t.run, t.file, t.front_ns, t.passes_ns from file_itself t join picked s on s.run = t.run
   ) x group by run, file
 ),
 itself as (
@@ -194,7 +228,7 @@ below as (
   select r.file, sum(o.front_ns) as front_ns, sum(o.back_ns) as back_ns
   from include_reach r
   join own o on o.run = r.run and o.file = r.below
-  where r.file in (select file from map)
+  where r.file in (select file from map) and r.run in (select run from picked)
   group by r.file
 ),
 runs_of as (
@@ -202,7 +236,7 @@ runs_of as (
          sum(p.ns - p.gc_ns - p.own_ns) as ns,
          sum(case when p.phase in ('lowering', 'ipa', 'late_ipa', 'optimize_codegen') then p.ns - p.gc_ns - p.own_ns else 0 end) as back_ns,
          count(distinct r.run) as units
-  from runs r join scope_runs s on s.run = r.run join run_phases p on p.run = r.run
+  from runs r join picked s on s.run = r.run join run_phases p on p.run = r.run
   where r.source is not null
   group by r.source
 )
@@ -321,3 +355,55 @@ join named n on n.pass = r.pass
 join named p on p.pass = n.parent
 join within w on w.pass = r.pass
 where r.runs > 0 or d.incl_ns > 0;
+
+-- name: run
+-- One run ($run): what it compiled and how, with the other compiles of its
+-- source in the report.
+select cast(r.run as varchar) as run, n.name, cast(r.source as varchar) as source, f.display as source_name,
+       r.variant, r.argv, r.start_ns, r.end_ns, r.share_ns, r.user_ns + r.sys_ns as cpu_ns, r.peak_rss_bytes,
+       r.errors, r.run in (select run from scope_runs) as in_report,
+       (select count(*) from runs o join scope_runs s on s.run = o.run where o.source = r.source) as compiles
+from runs r
+join run_names n on n.run = r.run
+left join file_names f on f.file = r.source
+where r.run = cast($run as int);
+
+-- name: include_tree
+-- What a run ($run) read by #include, in the order it read them: each read
+-- of a file below the one whose directive read it, with what it includes.
+select i.node, i.parent, cast(i.file as varchar) as file, n.display as name, n.project, i.incl_ns
+from include_nodes i
+join file_names n on n.file = i.file
+where i.run = cast($run as int)
+order by i.node;
+
+-- name: pass_tree
+-- GCC's pass pipeline: each pass with the one it is in, named as it is shown
+-- (a name that comes again under one parent with its occurrence).
+select cast(pass as varchar) as pass, cast(parent as varchar) as parent,
+       name || case when occurrence > 1 then ' #' || cast(occurrence as varchar) else '' end as name
+from pass_nodes;
+
+-- name: whole_passes
+-- The passes' time on whole units, not on one function: of a pass, its own
+-- time but what it took on functions. Of one run ($run), or of all ('').
+with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int)),
+on_functions as (
+  select f.run, f.pass, sum(f.ns) as ns
+  from function_passes f join picked s on s.run = f.run
+  group by f.run, f.pass
+)
+select cast(p.pass as varchar) as pass, sum(p.self_ns - coalesce(f.ns, 0)) as ns
+from run_passes p
+join picked s on s.run = p.run
+left join on_functions f on f.run = p.run and f.pass = p.pass
+group by p.pass
+having sum(p.self_ns - coalesce(f.ns, 0)) > 0;
+
+-- name: function_passes
+-- The passes' time on a function ($function) in one run ($run), or in all ('').
+with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int))
+select cast(f.pass as varchar) as pass, sum(f.ns) as ns
+from function_passes f join picked s on s.run = f.run
+where f.function = cast($function as bigint)
+group by f.pass;

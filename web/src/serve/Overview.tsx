@@ -5,13 +5,14 @@
 
 import { useMemo } from "react";
 import { BarTree, useTree } from "../components/BarTree";
-import { Table } from "../components/Table";
 import { CompileTree } from "./CompileTree";
 import { useNamed } from "./hooks";
-import { IncludeMap } from "../components/IncludeMap";
-import { includeMapOf, type EdgeRow, type EdgeRunRow, type MapFileRow } from "../data/includeMap";
+import { Includes, Timers } from "./shared";
+
+/** Of all the report's runs. */
+const ALL = { run: "" };
 import { Timeline, type TimelineRun } from "../components/Timeline";
-import { Fact, FoldedSection, Section } from "../components/ui";
+import { Fact, Section } from "../components/ui";
 import { node, withParents, type FlameNode } from "../data/flame";
 import { bytes, dur, pct, plural } from "../format";
 
@@ -68,8 +69,7 @@ interface RunRow {
 
 export function Overview({ b }: { b: BuildRow }) {
   const runs = useNamed<RunRow>("runs");
-  const phases = useNamed<{ phase: string; ns: number }>("phases");
-  const timevars = useNamed<{ name: string; wall_ns: number; ggc_bytes: number }>("timevars");
+  const phases = useNamed<{ phase: string; ns: number }>("phases", ALL);
   const scoped = b.other_runs > 0;
   return (
     <div className="page">
@@ -106,43 +106,12 @@ export function Overview({ b }: { b: BuildRow }) {
         )}
       </Section>
 
-      <Includes />
+      <Includes run="" title="Includes of the project" />
 
-      {timevars && timevars.length > 0 && (
-        <FoldedSection title="GCC's own timers">
-          <Table
-            rows={timevars}
-            rowKey={(t) => t.name}
-            noun="timers"
-            sort="time"
-            limit={15}
-            search={(t) => t.name}
-            columns={[
-              { id: "name", label: "Timer", value: (t) => t.name, render: (t) => <span className="mono">{t.name}</span> },
-              { id: "time", label: "Wall", num: true, bar: true, tone: "timer", overlaps: true, title: "As GCC reported it with -ftime-report; timers overlap", value: (t) => t.wall_ns, render: (t) => dur(t.wall_ns) },
-              { id: "share", label: "Of compile", num: true, value: (t) => t.wall_ns, render: (t) => pct(t.wall_ns, b.compile_ns) },
-              { id: "memory", label: "Allocated", num: true, title: "What GCC allocated in its collected heap (GGC) under it", value: (t) => t.ggc_bytes, render: (t) => (t.ggc_bytes ? bytes(t.ggc_bytes) : "–") },
-            ]}
-          />
-        </FoldedSection>
-      )}
+      <Timers run="" total={b.compile_ns} />
 
       <Notes b={b} />
     </div>
-  );
-}
-
-/** The includes of the project's files, as a map. */
-function Includes() {
-  const edges = useNamed<EdgeRow>("include_edges");
-  const runs = useNamed<EdgeRunRow>("include_edge_runs");
-  const files = useNamed<MapFileRow>("include_files");
-  const map = useMemo(() => (edges && runs && files ? includeMapOf(edges, runs, files) : undefined), [edges, runs, files]);
-  if (map === null) return null;
-  return (
-    <Section title="Includes of the project">
-      {map ? <IncludeMap m={map.files} graph={map.map} /> : <div className="splash loading muted">Loading…</div>}
-    </Section>
   );
 }
 
@@ -151,7 +120,7 @@ function Runs({ runs, wall, facts }: { runs: RunRow[]; wall: number; facts: Reac
   // Those of the report first: their numbers select them.
   const ordered = useMemo(() => [...runs.filter((r) => r.in_report), ...runs.filter((r) => !r.in_report)], [runs]);
   const timeline: TimelineRun[] = useMemo(
-    () => ordered.map((r) => ({ name: r.name, start: r.start_ns, end: r.end_ns, inReport: r.in_report, errors: r.errors })),
+    () => ordered.map((r) => ({ name: r.name, start: r.start_ns, end: r.end_ns, inReport: r.in_report, errors: r.errors, link: r.in_report ? `#/units/${r.run}` : undefined })),
     [ordered],
   );
   const root = useMemo(() => runsTree(ordered.filter((r) => r.in_report), wall), [ordered, wall]);
@@ -173,7 +142,7 @@ function Runs({ runs, wall, facts }: { runs: RunRow[]; wall: number; facts: Reac
         hovered={tree.hovered && tree.hovered !== root ? unitsIn(tree.hovered) : new Set()}
         onHover={(u) => tree.hover(u !== null ? byIndex.get(u) ?? null : null)}
       />
-      <BarTree tree={tree} linkOf={() => undefined} partition={false} facts={facts} />
+      <BarTree tree={tree} linkOf={(n) => n.link} partition={false} facts={facts} />
     </div>
   );
 }
@@ -182,6 +151,7 @@ function Runs({ runs, wall, facts }: { runs: RunRow[]; wall: number; facts: Reac
 function runsTree(runs: RunRow[], wall: number): FlameNode {
   const run = (r: RunRow, i: number) => {
     const n = node(r.name, "unit", r.end_ns - r.start_ns, i);
+    n.link = `#/units/${r.run}`;
     n.parts = [
       { value: r.front_ns, tone: "front" },
       { value: r.back_ns, tone: "back" },

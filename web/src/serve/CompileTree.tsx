@@ -11,6 +11,7 @@ import { named } from "../db/api";
 import { BarTree, useTree } from "../components/BarTree";
 import { Flame } from "../components/Flame";
 import { layout, listedOf, node, withRest, type FlameNode } from "../data/flame";
+import { functionPasses, wholePasses } from "./passes";
 
 type Phase = "front" | "back";
 
@@ -24,7 +25,7 @@ interface PartRow {
 
 /** The query "caused_files". */
 interface FileRow {
-  file: string;
+  file: string | null;
   name: string;
   project: boolean;
   nowhere: boolean;
@@ -57,6 +58,7 @@ interface WayRow {
   kind: string | null;
   name: string | null;
   arguments: string | null;
+  template: string | null;
   ns: number;
   est_ns: number;
   samples: number;
@@ -108,15 +110,16 @@ interface Way {
 }
 
 /** What a line requests, over the runs, by the way to it. */
-async function waysFrom(phase: Phase, file: string, line: number): Promise<FlameNode[]> {
-  const rows = await named<WayRow>("caused_at", { phase, file, line });
+async function waysFrom(run: string, phase: Phase, file: string, line: number): Promise<FlameNode[]> {
+  const rows = await named<WayRow>("caused_at", { phase, file, line, run });
   const kind = phase === "back" ? "fn" : "request";
   const ways = new Map<string, Way>();
   for (const row of rows) {
     const n = node(instanceName(row), kind, 0);
-    n.unitCount = row.units;
+    n.unitCount = run ? undefined : row.units;
     n.listOf = "instances";
     n.title = KINDS[row.kind ?? row.what];
+    if (row.template) n.link = `#/templates/${row.template}`;
     ways.set(row.path, { row, n, below: [], est: 0, samples: 0 });
   }
   const top: Way[] = [];
@@ -144,15 +147,15 @@ async function waysFrom(phase: Phase, file: string, line: number): Promise<Flame
 }
 
 /** What a file is the cause of in a phase: what it declares, its functions with their lines, and lines outside of functions. */
-async function inFile(phase: Phase, file: string): Promise<FlameNode[]> {
-  const rows = await named<InFileRow>("caused_in_file", { phase, file });
+async function inFile(run: string, phase: Phase, file: string): Promise<FlameNode[]> {
+  const rows = await named<InFileRow>("caused_in_file", { phase, file, run });
   const out: FlameNode[] = [];
   const declared = rows.filter((r) => r.part === "declarations");
   if (declared.length > 0) {
     const sum = (f: (r: InFileRow) => number) => declared.reduce((a, r) => a + f(r), 0);
     const n = node("declarations", "part", sum((r) => r.ns));
     n.title = "Parsing what the file declares and defines, outside of function bodies";
-    n.unitCount = Math.max(...declared.map((r) => r.units));
+    n.unitCount = run ? undefined : Math.max(...declared.map((r) => r.units));
     out.push(estimated(n, sum((r) => r.est_ns), sum((r) => r.samples)));
   }
   const kind = phase === "back" ? "fn" : "request";
@@ -179,7 +182,8 @@ async function inFile(phase: Phase, file: string): Promise<FlameNode[]> {
           ? "Optimizing it, and the instances its lines request first"
           : "Its body, and what its lines request: instances of templates, and what they need";
       n.listOf = "functions";
-      n.unitCount = first.function_units;
+      n.link = `#/functions/${fn}`;
+      n.unitCount = run ? undefined : first.function_units;
     }
     let est = 0;
     let samples = 0;
@@ -193,7 +197,8 @@ async function inFile(phase: Phase, file: string): Promise<FlameNode[]> {
           phase === "back"
             ? "Optimizing the function itself, without the instances its lines request"
             : "Parsing the function's body, without what its lines request";
-        own.unitCount = r.units;
+        own.unitCount = run ? undefined : r.units;
+        if (phase === "back" && fn !== null) own.load = () => functionPasses(run, fn);
         n.children.push(estimated(own, r.est_ns, r.samples));
       } else if (r.line !== null) {
         const line = r.line;
@@ -204,9 +209,9 @@ async function inFile(phase: Phase, file: string): Promise<FlameNode[]> {
         }
         at.title = phase === "back" ? "Optimizing what this line requests first" : "What this line requests";
         at.listOf = "lines";
-        at.unitCount = r.units;
+        at.unitCount = run ? undefined : r.units;
         at.load = () =>
-          waysFrom(phase, file, line).then((ways) => {
+          waysFrom(run, phase, file, line).then((ways) => {
             const covered = ways.reduce((a, c) => a + c.value, 0);
             if (ways.length > 0 && at.value - covered > 0) {
               const rest = node("itself", "rest", at.value - covered);
@@ -225,30 +230,64 @@ async function inFile(phase: Phase, file: string): Promise<FlameNode[]> {
   return out;
 }
 
+interface IncludeRow {
+  node: number;
+  parent: number | null;
+  file: string;
+  name: string;
+  project: boolean;
+  incl_ns: number;
+}
+
+/** What a run read by #include, in the order it read the files; the reads of a file by the same one together. */
+async function includeTree(run: string): Promise<FlameNode[]> {
+  const rows = await named<IncludeRow>("include_tree", { run });
+  const top: FlameNode[] = [];
+  const index = new Map<FlameNode | null, Map<string, FlameNode>>();
+  const placed = new Map<number, FlameNode>();
+  for (const r of rows) {
+    const parent = r.parent === null ? null : placed.get(r.parent) ?? null;
+    let byFile = index.get(parent);
+    if (!byFile) index.set(parent, (byFile = new Map()));
+    let n = byFile.get(r.file);
+    if (!n) {
+      n = node(r.name, "header", 0);
+      n.name = r.name;
+      if (r.project) n.link = `#/headers/${r.file}`;
+      byFile.set(r.file, n);
+      (parent ? parent.children : top).push(n);
+    }
+    n.value += r.incl_ns;
+    placed.set(r.node, n);
+  }
+  return top;
+}
+
 /** A file of the source as the cause of time in a phase; what it is the cause of comes when it is opened. */
-function fileNode(phase: Phase, f: FileRow): FlameNode {
+function fileNode(run: string, phase: Phase, f: FileRow): FlameNode {
   const n = f.nowhere ? node("no place in the source", "part", f.ns) : node(f.name, "header", f.ns);
   if (f.nowhere) n.title = "Where GCC tells no place: what it does at the end of the unit, say";
   else {
     n.name = f.name;
+    n.link = `#/headers/${f.file}`;
     n.title =
       phase === "back"
         ? "Optimizing the functions whose bodies the front end has here: those defined in it, and the instances its lines request first"
         : "What is done for this file, but reading it: its functions' bodies, what it declares, and what its lines request";
   }
-  n.unitCount = f.units;
+  n.unitCount = run ? undefined : f.units;
   n.listOf = "files of the project";
-  n.load = () => inFile(phase, f.file);
+  if (!f.nowhere && f.file !== null) n.load = () => inFile(run, phase, f.file!);
   return estimated(n, f.est_ns, f.samples);
 }
 
 /** The files a phase's time is caused in: those of the project one by one, the others together. */
-function files(phase: Phase, rows: FileRow[]): FlameNode[] {
-  const out = rows.filter((f) => f.project || f.nowhere).map((f) => fileNode(phase, f));
+function files(run: string, phase: Phase, rows: FileRow[]): FlameNode[] {
+  const out = rows.filter((f) => f.project || f.nowhere).map((f) => fileNode(run, phase, f));
   const outside = rows.filter((f) => !f.project && !f.nowhere);
   if (outside.length > 0) {
     const sum = (g: (f: FileRow) => number) => outside.reduce((a, f) => a + g(f), 0);
-    const list = node("files from outside", "list", sum((f) => f.ns), undefined, outside.map((f) => fileNode(phase, f)));
+    const list = node("files from outside", "list", sum((f) => f.ns), undefined, outside.map((f) => fileNode(run, phase, f)));
     list.title =
       phase === "back"
         ? "Files from outside of the project, like the standard library's: optimizing the functions whose bodies the front end has there"
@@ -258,11 +297,12 @@ function files(phase: Phase, rows: FileRow[]): FlameNode[] {
   return out;
 }
 
-function partNode(p: PartRow): FlameNode {
+function partNode(run: string, p: PartRow): FlameNode {
   const kind = p.part === "garbage collection" || p.part === "gnumonic" ? "gc" : p.part === "not divided" ? "rest" : p.part === "passes on whole units" ? "whole" : "part";
   const n = node(p.part, kind, p.ns);
-  n.unitCount = p.units;
+  n.unitCount = run ? undefined : p.units;
   n.title = PART_TITLES[p.part];
+  if (kind === "whole") n.load = () => wholePasses(run);
   return n;
 }
 
@@ -277,62 +317,68 @@ const PART_TITLES: Record<string, string> = {
   "headers from outside": "Files outside the project's directory, like the standard library's, without the files they include",
 };
 
-function frontEnd(ns: number, parts: PartRow[], rows: FileRow[]): FlameNode {
+function frontEnd(run: string, ns: number, parts: PartRow[], rows: FileRow[]): FlameNode {
   const front = node("front end", "phase", ns, "frontend");
   front.title = PHASES.frontend;
   const read = parts.filter((p) => p.part === "project headers" || p.part === "headers from outside");
   if (read.length > 0) {
-    const pre = node("preprocessing", "part", read.reduce((a, p) => a + p.ns, 0), "preprocessing", read.map(partNode));
+    const pre = node("preprocessing", "part", read.reduce((a, p) => a + p.ns, 0), "preprocessing", run ? [] : read.map((p) => partNode(run, p)));
     pre.title = "Reading the included files: preprocessing and lexing (in C, also parsing them)";
+    if (run) pre.load = () => includeTree(run);
     front.children.push(pre);
   }
-  front.children.push(...files("front", rows));
-  front.children.push(...parts.filter((p) => p.part === "garbage collection" || p.part === "gnumonic" || p.part === "not divided").map(partNode));
+  const byFile = files(run, "front", rows);
+  front.children.push(...byFile);
+  front.children.push(...parts.filter((p) => p.ns > 0 && (p.part === "garbage collection" || p.part === "gnumonic" || p.part === "not divided")).map((p) => partNode(run, p)));
+  // What rounding the samples' parts loses goes to the largest file of the project.
+  const left = front.value - front.children.reduce((a, c) => a + c.value, 0);
+  const largest = byFile.filter((c) => c.kind === "header").reduce((a: FlameNode | undefined, c) => (!a || c.value > a.value ? c : a), undefined);
+  if (largest && Math.abs(left) * 1000 < front.value) largest.value += left;
   listedOf(front);
   return withRest(front, "not attributed", "What is not told apart");
 }
 
-function optimization(ns: number, parts: PartRow[], rows: FileRow[]): FlameNode {
+function optimization(run: string, ns: number, parts: PartRow[], rows: FileRow[]): FlameNode {
   const back = node("optimization and code generation", "phase", ns, "backend");
   back.title = "lowering, interprocedural analysis, optimization and code generation";
-  back.children.push(...files("back", rows), ...parts.map(partNode));
+  back.children.push(...files(run, "back", rows), ...parts.filter((p) => p.ns > 0).map((p) => partNode(run, p)));
   listedOf(back);
   return withRest(back, "outside any pass", "Time in these phases that no pass accounts for");
 }
 
 /** The tree of all units' compile time, its first levels. */
-function compileTree(total: number, phases: { phase: string; ns: number }[], parts: PartRow[], front: FileRow[], back: FileRow[]): FlameNode {
+function compileTree(run: string, label: string, total: number, phases: { phase: string; ns: number }[], parts: PartRow[], front: FileRow[], back: FileRow[]): FlameNode {
   const out: FlameNode[] = [];
   const backNs = phases.filter((p) => OPTIMIZATION.has(p.phase)).reduce((a, p) => a + p.ns, 0);
   let backDone = false;
   for (const p of phases) {
     if (OPTIMIZATION.has(p.phase)) {
-      if (!backDone) out.push(optimization(backNs, parts.filter((q) => q.phase === "back"), back));
+      if (!backDone) out.push(optimization(run, backNs, parts.filter((q) => q.phase === "back"), back));
       backDone = true;
     } else if (p.phase === "frontend") {
-      out.push(frontEnd(p.ns, parts.filter((q) => q.phase === "front"), front));
+      out.push(frontEnd(run, p.ns, parts.filter((q) => q.phase === "front"), front));
     } else {
       const n = node(p.phase, "phase", p.ns, p.phase);
       n.title = PHASES[p.phase];
       out.push(n);
     }
   }
-  const root = node("all units", "root", total, undefined, out.filter((n) => n.value > 0));
+  const root = node(label, "root", total, undefined, out.filter((n) => n.value > 0));
   root.inOrder = true;
   return layout(root);
 }
 
 const frontAndBack = (n: FlameNode) => n.ref === "frontend" || n.ref === "backend";
 
-/** The compile time of all units, as a flame chart and bars. */
-export function CompileTree({ total, phases, facts }: { total: number; phases: { phase: string; ns: number }[]; facts: ReactNode }) {
+/** The compile time of all units (run ''), or of one run, as a flame chart and bars. */
+export function CompileTree({ run = "", label = "all units", total, phases, facts }: { run?: string; label?: string; total: number; phases: { phase: string; ns: number }[]; facts: ReactNode }) {
   const [root, setRoot] = useState<FlameNode | null>(null);
   useEffect(() => {
-    Promise.all([named<PartRow>("compile_parts"), named<FileRow>("caused_files", { phase: "front" }), named<FileRow>("caused_files", { phase: "back" })]).then(
-      ([parts, front, back]) => setRoot(compileTree(total, phases, parts, front, back)),
+    Promise.all([named<PartRow>("compile_parts", { run }), named<FileRow>("caused_files", { phase: "front", run }), named<FileRow>("caused_files", { phase: "back", run })]).then(
+      ([parts, front, back]) => setRoot(compileTree(run, label, total, phases, parts, front, back)),
       () => setRoot(null),
     );
-  }, [total, phases]);
+  }, [run, label, total, phases]);
   if (!root) return <div className="splash loading muted">Loading…</div>;
   return <Tree root={root} facts={facts} />;
 }
@@ -342,7 +388,7 @@ function Tree({ root, facts }: { root: FlameNode; facts: ReactNode }) {
   return (
     <div className="time-tree">
       <Flame root={root} selected={tree.selected} onSelect={(n) => tree.select(n, "chart")} hovered={tree.hovered} onHover={tree.hover} version={tree.version} />
-      <BarTree tree={tree} linkOf={() => undefined} facts={facts} />
+      <BarTree tree={tree} linkOf={(n) => n.link} facts={facts} />
     </div>
   );
 }

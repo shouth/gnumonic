@@ -51,6 +51,7 @@ export function UnitsPage({ wall }: { wall: number }) {
           inUrl
           rows={units}
           rowKey={(u) => u.run}
+          href={(u) => `#/units/${u.run}`}
           noun="units"
           sort="wall"
           search={(u) => u.name}

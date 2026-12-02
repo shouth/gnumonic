@@ -9,15 +9,17 @@ import { named } from "../db/api";
 import { Icon } from "../components/ui";
 import { dur } from "../format";
 import { Overview, type BuildRow } from "./Overview";
+import { UnitPage } from "./Unit";
 import { FunctionsPage, HeadersPage, PassesPage, RequestsPage, TemplatesPage, UnitsPage } from "./Lists";
 
-type Page = { page: "overview" | "units" | "headers" | "templates" | "requests" | "functions" | "passes"; by?: "code" };
+type Page = { page: "overview" | "units" | "headers" | "templates" | "requests" | "functions" | "passes" | "unit"; by?: "code"; id?: string };
 
 const PAGES = new Set<Page["page"]>(["units", "headers", "templates", "requests", "functions", "passes"]);
 
 function parse(hash: string): Page {
   const [first, second] = hash.replace(/^#\/?/, "").split("?")[0].split("/");
   if (first === "functions" && second === "code") return { page: "functions", by: "code" };
+  if (first === "units" && second) return { page: "unit", id: decodeURIComponent(second) };
   return PAGES.has(first as Page["page"]) ? { page: first as Page["page"] } : { page: "overview" };
 }
 
@@ -69,7 +71,7 @@ export function ServeApp() {
           <a className="brand" href="#/">gnumonic</a>
           <nav className="nav">
             {NAV.map((n) => (
-              <a key={n.id} href={n.href} className={n.id === page.page ? "active" : ""}>
+              <a key={n.id} href={n.href} className={n.id === page.page || (n.id === "units" && page.page === "unit") ? "active" : ""}>
                 {n.label}
               </a>
             ))}
@@ -97,7 +99,9 @@ export function ServeApp() {
         </div>
       </header>
       <main>
-        {page.page === "units" ? (
+        {page.page === "unit" ? (
+          <UnitPage key={page.id} run={page.id!} wall={build.wall_ns} />
+        ) : page.page === "units" ? (
           <UnitsPage wall={build.wall_ns} />
         ) : page.page === "headers" ? (
           <HeadersPage />

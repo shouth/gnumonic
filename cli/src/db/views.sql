@@ -341,7 +341,8 @@ where f.kept = 'changed' and n.project;
 -- the passes on each function). Each row is placed: a function's own body or
 -- passes ('itself', the function itself), what a line requests (the way from
 -- it, path, of request_nodes; a line without one is the line's own), or what
--- a file declares outside of bodies ('declarations', no line).
+-- a file declares outside of bodies ('declarations', no line). What GCC
+-- tells no place of (at the end of a unit, say) has no file.
 create view caused as
 select f.run, 'front' as phase, f.placed_file as file, f.placed_function as function,
        f.placed_line as line,
@@ -359,7 +360,7 @@ select q.run, 'front', q.place_file, q.place_function, q.place_line,
        q.outside_est_ns as ns, q.outside_est_ns as est_ns, q.outside_samples as samples
 from request_nodes q
 join scope_runs s on s.run = q.run
-where q.outside_est_ns > 0 and q.place_file is not null
+where q.outside_est_ns > 0
 union all
 select f.run, 'back', f.placed_file, f.placed_function, f.placed_line,
        case when f.placed_itself then 'itself' else 'request' end,

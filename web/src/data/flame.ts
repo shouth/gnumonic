@@ -116,7 +116,7 @@ function apart(m: Model, unit: number | null, phases: number[]): FlameNode[] {
 }
 
 /** What GCC's lists of passes are, and groups in them, whose names do not say so. */
-const PASS_GLOSS: Record<string, string> = {
+export const PASS_GLOSS: Record<string, string> = {
   all_lowering_passes: "builds the control flow",
   all_small_ipa_passes: "early, per function",
   all_regular_ipa_passes: "whole unit",
