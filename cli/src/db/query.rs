@@ -74,6 +74,35 @@ impl Db {
         Ok(db)
     }
 
+    /// Views computed once and kept as tables, for many questions of them;
+    /// in the order given, each of those before it as kept.
+    pub fn materialize(&self, views: &[&str]) -> Result<()> {
+        use datafusion::arrow::datatypes::{Field, Schema};
+        use datafusion::datasource::MemTable;
+        use std::sync::Arc;
+        for &name in views {
+            let df = self.block(self.ctx.table(name))?;
+            let schema = df.schema().as_arrow().clone();
+            let batches = self.block(df.collect())?;
+            let plain = Arc::new(Schema::new(
+                schema
+                    .fields()
+                    .iter()
+                    .map(|f| Field::new(f.name(), f.data_type().clone(), true))
+                    .collect::<Vec<_>>(),
+            ));
+            let batches = batches
+                .into_iter()
+                .map(|b| RecordBatch::try_new(plain.clone(), b.columns().to_vec()))
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            self.ctx.deregister_table(name)?;
+            self.ctx
+                .register_table(name, Arc::new(MemTable::try_new(plain, vec![batches])?))
+                .with_context(|| format!("cannot keep {name}"))?;
+        }
+        Ok(())
+    }
+
     fn block<F: std::future::Future>(&self, f: F) -> F::Output {
         self.runtime.block_on(f)
     }

@@ -613,10 +613,23 @@ fn check_scope(dir: &Path) {
         "a.html",
     ]);
     assert!(ok && path == "a.html\n");
-    let page = run(Command::new("node")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/scripts/render.mjs"))
-        .arg(dir.join("a.html")));
-    assert!(page.status.success(), "{page:?}");
+    // The answers asked ahead: each gzipped Arrow IPC, by its key.
+    let page = fs::read_to_string(dir.join("a.html")).unwrap();
+    assert!(page.contains("<meta name=\"gnumonic-baked\""));
+    let answer = |key: &str| -> Vec<u8> {
+        let start = format!("data-q=\"{key}\">");
+        let at = page.find(&start).unwrap_or_else(|| panic!("no {key}")) + start.len();
+        let text = &page[at..at + page[at..].find('<').unwrap()];
+        use base64::Engine;
+        let packed = base64::engine::general_purpose::STANDARD.decode(text).unwrap();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&packed[..]), &mut bytes).unwrap();
+        bytes
+    };
+    assert!(answer("build").starts_with(&[0xff; 4]));
+    assert!(answer("caused_files?phase=front&amp;run=").starts_with(&[0xff; 4]));
+    // A unit's page.
+    assert!(page.contains("data-q=\"run?run=0\""));
 
     let (ok, units, err) = gnumonic(&[
         "query",

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { baked } from "../db/api";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { PLACEHOLDER, prettyName, reservedParts } from "../names";
@@ -112,7 +113,8 @@ export function PageHead({ title, kind, mono, sub, views }: { title: ReactNode; 
 export function NotFound() {
   return (
     <div className="page">
-      <PageHead title="Not found" />
+      {/* A report in one file keeps the largest of each kind. */}
+      <PageHead title={baked() ? "Not in this report" : "Not found"} />
       <p>
         <a href={href.overview}>Back to the overview</a>
       </p>

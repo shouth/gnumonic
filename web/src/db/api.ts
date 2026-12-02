@@ -4,7 +4,8 @@
 // CLI's (cli/src/db/queries.sql) with the parameters that tell what a page is
 // of, or a query of one's own. Answers are Arrow IPC, read into rows of plain
 // values: integers as numbers (times in ns fit: 2^53 ns is 104 days), ids as
-// the text the queries make of them.
+// the text the queries make of them. A report in one file has the answers
+// asked ahead in it (cli/src/db/bake.rs), gzipped, by the same keys.
 
 import { tableFromIPC, type Table } from "apache-arrow";
 
@@ -12,7 +13,49 @@ export type Value = number | string | boolean | null | Value[];
 export type Row = Record<string, Value>;
 
 /** Whether the page is served (gnumonic serve), so that it can ask what it wants. */
-export const served = () => document.querySelector('meta[name="gnumonic-serve"]') !== null;
+export const served = () => typeof document !== "undefined" && document.querySelector('meta[name="gnumonic-serve"]') !== null;
+
+/** Whether the page has answers asked ahead in it: a report in one file. */
+export const baked = () => typeof document !== "undefined" && document.querySelector('meta[name="gnumonic-baked"]') !== null;
+
+/** An answer a report in one file does not have: it keeps the largest of each kind. */
+export class NotBaked extends Error {
+  constructor(key: string) {
+    super(`not in this report: ${key}`);
+  }
+}
+
+const missing = new Set<() => void>();
+
+/** Called when a page asks for what the report does not have. */
+export function onMissing(f: () => void): () => void {
+  missing.add(f);
+  return () => missing.delete(f);
+}
+
+/** The key of a named query with its parameters: the parameters sorted by name. */
+function keyOf(name: string, params: Record<string, string | number>): string {
+  const sorted = Object.entries(params).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const search = new URLSearchParams(sorted.map(([k, v]) => [k, String(v)])).toString();
+  return search ? `${name}?${search}` : name;
+}
+
+let scripts: Map<string, HTMLScriptElement> | null = null;
+
+/** A baked answer: base64 of gzipped Arrow IPC. */
+async function bakedAnswer(key: string): Promise<Table> {
+  scripts ??= new Map([...document.querySelectorAll<HTMLScriptElement>("script[data-q]")].map((s) => [s.dataset.q!, s]));
+  const script = scripts.get(key);
+  if (!script) {
+    missing.forEach((f) => f());
+    throw new NotBaked(key);
+  }
+  const text = atob(script.textContent!.trim());
+  const packed = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i++) packed[i] = text.charCodeAt(i);
+  const stream = new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return tableFromIPC(new Uint8Array(await new Response(stream).arrayBuffer()));
+}
 
 /** A query's answer: its columns, in order, and its rows. */
 export interface Rows<R = Row> {
@@ -50,11 +93,11 @@ const asked = new Map<string, Promise<Rows<unknown>>>();
 
 /** A named query's rows; the same question is asked once. */
 export function named<R = Row>(name: string, params: Record<string, string | number> = {}): Promise<R[]> {
-  const search = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString();
-  const url = `api/q/${encodeURIComponent(name)}${search ? "?" + search : ""}`;
+  const key = keyOf(name, params);
+  const url = `api/q/${encodeURIComponent(name)}${key.includes("?") ? key.slice(key.indexOf("?")) : ""}`;
   let answered = asked.get(url);
   if (!answered) {
-    answered = fetch(url).then((r) => answer<unknown>(r));
+    answered = served() ? fetch(url).then((r) => answer<unknown>(r)) : bakedAnswer(key).then((t) => rowsOf<unknown>(t));
     asked.set(url, answered);
     answered.catch(() => asked.delete(url));
   }

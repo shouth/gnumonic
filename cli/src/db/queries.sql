@@ -506,20 +506,13 @@ nodes as (
   join request_nodes p on p.run = q.run and p.node = q.parent
   where q.place_function = cast($function as bigint) and q.on_instance
 ),
-bodies as (
-  select f.run, f.request_node as node,
-         sum(case when r.requests then coalesce(f.body_ns, 0) else 0 end) as front_ns, sum(f.passes_ns) as back_ns
-  from run_functions f join runs r on r.run = f.run
-  where f.request_node is not null
-  group by f.run, f.request_node
-),
 ways as (
   select n.path_id, min(case when n.top then null else p.path_id end) as parent, min(n.instance) as instance,
          sum(n.outside_est_ns + coalesce(b.front_ns, 0)) as front_ns, sum(n.outside_est_ns) as est_ns,
          sum(n.outside_samples) as samples, sum(coalesce(b.back_ns, 0)) as back_ns, count(distinct n.run) as units
   from nodes n
   left join request_nodes p on p.run = n.run and p.node = n.parent
-  left join bodies b on b.run = n.run and b.node = n.node
+  left join node_bodies b on b.run = n.run and b.node = n.node
   group by n.path_id
 )
 select cast(w.path_id as varchar) as path, cast(w.parent as varchar) as parent, cast(w.instance as varchar) as instance,
@@ -632,20 +625,13 @@ nodes as (
   join mine m on m.run = c.run and m.node = c.ancestor
   where c.distance > 0
 ),
-bodies as (
-  select f.run, f.request_node as node,
-         sum(case when r.requests then coalesce(f.body_ns, 0) else 0 end) as front_ns, sum(f.passes_ns) as back_ns
-  from run_functions f join runs r on r.run = f.run
-  where f.request_node is not null
-  group by f.run, f.request_node
-),
 ways as (
   select n.path_id, min(case when n.top then null else p.path_id end) as parent, min(n.instance) as instance,
          sum(n.outside_est_ns + coalesce(b.front_ns, 0)) as front_ns, sum(n.outside_est_ns) as est_ns,
          sum(n.outside_samples) as samples, sum(coalesce(b.back_ns, 0)) as back_ns, count(distinct n.run) as units
   from nodes n
   left join request_nodes p on p.run = n.run and p.node = n.parent
-  left join bodies b on b.run = n.run and b.node = n.node
+  left join node_bodies b on b.run = n.run and b.node = n.node
   group by n.path_id
 )
 select cast(w.path_id as varchar) as path, cast(w.parent as varchar) as parent, cast(w.instance as varchar) as instance,
@@ -709,20 +695,13 @@ with nodes as (
   join request_nodes p on p.run = q.run and p.node = q.parent
   where q.place_file = cast($file as bigint) and q.place_line = cast($line as int) and q.on_instance
 ),
-bodies as (
-  select f.run, f.request_node as node,
-         sum(case when r.requests then coalesce(f.body_ns, 0) else 0 end) as front_ns, sum(f.passes_ns) as back_ns
-  from run_functions f join runs r on r.run = f.run
-  where f.request_node is not null
-  group by f.run, f.request_node
-),
 ways as (
   select n.path_id, min(case when n.top then null else p.path_id end) as parent, min(n.instance) as instance,
          sum(n.outside_est_ns + coalesce(b.front_ns, 0)) as front_ns, sum(n.outside_est_ns) as est_ns,
          sum(n.outside_samples) as samples, sum(coalesce(b.back_ns, 0)) as back_ns, count(distinct n.run) as units
   from nodes n
   left join request_nodes p on p.run = n.run and p.node = n.parent
-  left join bodies b on b.run = n.run and b.node = n.node
+  left join node_bodies b on b.run = n.run and b.node = n.node
   group by n.path_id
 )
 select cast(w.path_id as varchar) as path, cast(w.parent as varchar) as parent, cast(w.instance as varchar) as instance,
@@ -744,15 +723,27 @@ group by r.run, n.name;
 
 -- name: pass_functions
 -- The functions a pass ($pass) and those nested in it spent time on, in one
--- run ($run) or all ('').
-with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int))
-select cast(f.function as varchar) as function, d.name, sum(f.ns) as ns
-from function_passes f
-join picked s on s.run = f.run
-join pass_closure c on c.pass = f.pass
-join functions d on d.function = f.function
-where c.ancestor = cast($pass as bigint)
-group by f.function, d.name;
+-- run ($run) or all (''): the 200 largest, and the rest as one row (no
+-- function, its name telling how many).
+with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int)),
+each as (
+  select f.function, sum(f.ns) as ns
+  from function_passes f
+  join picked s on s.run = f.run
+  join pass_closure c on c.pass = f.pass
+  where c.ancestor = cast($pass as bigint)
+  group by f.function
+),
+ranked as (
+  select function, ns, row_number() over (order by ns desc, function) as k from each
+)
+select cast(r.function as varchar) as function, d.name, r.ns
+from ranked r join functions d on d.function = r.function
+where r.k <= 200
+union all
+select cast(null as varchar), cast(count(*) as varchar) || ' other functions', sum(ns)
+from ranked where k > 200
+having count(*) > 0;
 
 -- name: pass_nested
 -- The passes nested in a pass ($pass), itself too: each one's own time, in

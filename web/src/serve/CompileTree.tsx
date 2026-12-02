@@ -115,7 +115,7 @@ async function waysFrom(run: string, phase: Phase, file: string, line: number): 
   const kind = phase === "back" ? "fn" : "request";
   const ways = new Map<string, Way>();
   for (const row of rows) {
-    const n = node(instanceName(row), kind, 0);
+    const n = row.kind === "others" ? node(row.name ?? "others", "omitted", 0) : node(instanceName(row), kind, 0);
     n.unitCount = run ? undefined : row.units;
     n.listOf = "instances";
     n.title = KINDS[row.kind ?? row.what];

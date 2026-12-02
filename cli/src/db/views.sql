@@ -398,3 +398,12 @@ from (
 ) t
 join file_names n on n.file = t.file
 where t.k = 1 and not n.project;
+
+-- Of each node of request_nodes, the bodies of the functions processed for
+-- it (in the front end, of runs that tell requests) and their optimization.
+create view node_bodies as
+select f.run, f.request_node as node,
+       sum(case when r.requests then coalesce(f.body_ns, 0) else 0 end) as front_ns, sum(f.passes_ns) as back_ns
+from run_functions f join runs r on r.run = f.run
+where f.request_node is not null
+group by f.run, f.request_node;

@@ -3,12 +3,12 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { served } from "./db/api";
+import { baked, served } from "./db/api";
 import { ServeApp } from "./serve/App";
 import "./styles.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {served() ? <ServeApp /> : <App />}
+    {served() || baked() ? <ServeApp /> : <App />}
   </StrictMode>,
 );

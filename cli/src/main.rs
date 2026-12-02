@@ -294,6 +294,28 @@ fn serve_command(of: &OfArgs, port: u16, configure_checks: bool) -> anyhow::Resu
     })
 }
 
+/// The HTML report in one file: the pages' answers asked of the session's
+/// database ahead, as a policy tells (db::bake).
+fn baked_report(of: &OfArgs, configure_checks: bool, out: Option<PathBuf>) -> anyhow::Result<()> {
+    let dir = of.session.dir()?;
+    let scope = Scope::new(&std::env::current_dir()?, &of.paths, &of.exclude)?;
+    let _shown = gnumonic::progress::start("writing the report");
+    let db = gnumonic::db::query::Db::open(&dir, &scope, configure_checks)?;
+    gnumonic::db::report::check_scope(&db, &scope)?;
+    let started = std::sync::Once::new();
+    let answers = gnumonic::db::bake::bake(&db, &Default::default(), &|_, all| {
+        started.call_once(|| gnumonic::progress::stage("asking", all));
+        gnumonic::progress::tick();
+    })?;
+    gnumonic::progress::stage("writing", 0);
+    let path = out.unwrap_or_else(|| dir.join("report.html"));
+    let size = gnumonic::html::write_baked(&path, &answers)?;
+    drop(_shown);
+    eprintln!("gnumonic: wrote the HTML report ({:.1} MB)", size as f64 / 1e6);
+    println!("{}", path.display());
+    Ok(())
+}
+
 /// The text report, of the session's database.
 fn text_report(
     of: &OfArgs,
@@ -352,6 +374,9 @@ fn report_command(
             }
         };
     };
+    if standalone {
+        return baked_report(of, configure_checks, out);
+    }
     let _shown = gnumonic::progress::start("writing the report");
     gnumonic::progress::stage("reading the records", 0);
     let (dir, session) = of.load(configure_checks)?;

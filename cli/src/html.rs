@@ -157,6 +157,32 @@ fn report_id() -> String {
     format!("{:x}-{:x}", now.as_nanos(), std::process::id())
 }
 
+/// Writes a report of baked answers to `path`: the page, with each answer
+/// (gzipped Arrow IPC) in a script of its own, by the key the page asks it
+/// by. Returns its size.
+pub fn write_baked(path: &Path, answers: &[(String, Vec<u8>)]) -> Result<u64> {
+    let (before, after) = PAGE
+        .split_once(PLACEHOLDER)
+        .context("the page has no place for the data")?;
+    let tmp = path.with_extension("html.tmp");
+    let file = fs::File::create(&tmp).with_context(|| format!("cannot create {}", tmp.display()))?;
+    let mut out = BufWriter::new(file);
+    out.write_all(before.as_bytes())?;
+    out.write_all(b"<meta name=\"gnumonic-baked\" content=\"1\">\n")?;
+    for (key, data) in answers {
+        writeln!(
+            out,
+            "<script type=\"application/octet-stream\" data-q=\"{}\">{}</script>",
+            key.replace('&', "&amp;").replace('"', "&quot;"),
+            encode(data)
+        )?;
+    }
+    out.write_all(after.as_bytes())?;
+    let size = out.into_inner()?.metadata()?.len();
+    fs::rename(&tmp, path).with_context(|| format!("cannot write {}", path.display()))?;
+    Ok(size)
+}
+
 fn encode(data: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(data)
 }

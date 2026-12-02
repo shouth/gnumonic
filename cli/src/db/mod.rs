@@ -8,6 +8,7 @@
 // again from them, and is when it is of another version of gnumonic.
 
 pub mod ingest;
+pub mod bake;
 pub mod key;
 pub mod query;
 pub mod report;

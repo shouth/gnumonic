@@ -5,7 +5,7 @@
 // of view data one by one.
 
 import { useEffect, useState } from "react";
-import { named } from "../db/api";
+import { named, onMissing } from "../db/api";
 import { Icon } from "../components/ui";
 import { dur } from "../format";
 import { Overview, type BuildRow } from "./Overview";
@@ -54,6 +54,25 @@ const NAV: { id: Page["page"]; label: string; href: string }[] = [
   { id: "functions", label: "Functions", href: "#/functions" },
   { id: "passes", label: "Passes", href: "#/passes" },
 ];
+
+/** A note while a page asks for what a report in one file does not have. */
+function Missing() {
+  const [page, setPage] = useState<string | null>(null);
+  useEffect(() => onMissing(() => setPage(location.hash)), []);
+  useEffect(() => {
+    const on = () => setPage(null);
+    addEventListener("hashchange", on);
+    return () => removeEventListener("hashchange", on);
+  }, []);
+  if (page === null || page !== location.hash) return null;
+  return (
+    <div className="page">
+      <p className="note">
+        This report keeps the largest of each kind: some of what this page shows is not in it. <span className="mono">gnumonic serve</span> shows all of it.
+      </p>
+    </div>
+  );
+}
 
 export function ServeApp() {
   const [build, setBuild] = useState<BuildRow | null>(null);
@@ -111,6 +130,7 @@ export function ServeApp() {
         </div>
       </header>
       <main>
+        <Missing />
         {page.page === "source" ? (
           <SourcePage key={`${page.id}/${page.run}`} file={page.id!} run={page.run ?? ""} />
         ) : page.page === "line" ? (

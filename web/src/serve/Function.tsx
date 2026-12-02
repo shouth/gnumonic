@@ -277,12 +277,18 @@ export function requestsTree(label: string, kind: FlameNode["kind"], rows: WayRo
     const back = a.back + kids.reduce((s, c) => s + (c.n.parts?.[1].value ?? 0), 0);
     const est = a.est + kids.reduce((s, c) => s + c.est, 0);
     const samples = a.samples + kids.reduce((s, c) => s + c.samples, 0);
-    const n = root ? node(label, kind, front + back) : node(instanceName({ name: a.row?.name ?? "?", arguments: a.row?.arguments ?? null }), "request", front + back);
+    const others = a.row?.kind === "others";
+    const n = root
+      ? node(label, kind, front + back)
+      : others
+        ? node(a.row?.name ?? "others", "omitted", front + back)
+        : node(instanceName({ name: a.row?.name ?? "?", arguments: a.row?.arguments ?? null }), "request", front + back);
     n.parts = [
       { value: front, tone: "front" },
       { value: back, tone: "back" },
     ];
-    if (!root) {
+    if (others) n.title = "Each smaller than those shown: this report keeps the largest; gnumonic serve shows all";
+    else if (!root) {
       n.title = KINDS[a.row?.kind ?? ""] ?? "Its front end's time and optimization, with all it requests in turn";
       if (a.row?.template) n.link = `#/templates/${a.row.template}`;
       if (a.units > 0) n.unitCount = a.units;

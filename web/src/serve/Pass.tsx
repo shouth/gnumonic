@@ -22,13 +22,10 @@ interface UnitRow {
   runs: number;
 }
 
-/** The functions shown by name; the rest together. */
-const LISTED = 200;
-
 export function PassPage({ pass, run, compile }: { pass: string; run: string; compile: number }) {
   const pipeline = useNamed<PassRow>("pass_tree");
   const units = useNamed<UnitRow>("pass_units", { pass });
-  const fns = useNamed<{ function: string; name: string; ns: number }>("pass_functions", { pass, run });
+  const fns = useNamed<{ function: string | null; name: string; ns: number }>("pass_functions", { pass, run });
   const nested = useNamed<{ pass: string; ns: number }>("pass_nested", { pass, run });
   const [sub, setSub] = useState<FlameNode | null>(null);
   useEffect(() => {
@@ -45,14 +42,15 @@ export function PassPage({ pass, run, compile }: { pass: string; run: string; co
   const total = units ? (run ? unit?.front_ns ?? 0 : units.reduce((a, u) => a + u.front_ns, 0)) : 0;
   const functions = useMemo(() => {
     if (!fns) return null;
-    const sorted = [...fns].sort((a, b) => b.ns - a.ns);
-    const children = sorted.slice(0, LISTED).map((f) => {
-      const n = node(f.name, "fn", f.ns);
-      n.link = `#/functions/${f.function}`;
-      return n;
-    });
-    const rest = sorted.slice(LISTED);
-    if (rest.length > 0) children.push(node(`${rest.length} other functions`, "omitted", rest.reduce((a, f) => a + f.ns, 0)));
+    // The largest by name; the rest, one row with no function.
+    const children = [...fns]
+      .sort((a, b) => b.ns - a.ns)
+      .map((f) => {
+        if (f.function === null) return node(f.name, "omitted", f.ns);
+        const n = node(f.name, "fn", f.ns);
+        n.link = `#/functions/${f.function}`;
+        return n;
+      });
     const listed = fns.reduce((a, f) => a + f.ns, 0);
     if (total > listed) children.push(node("not attributed to any function", "rest", total - listed));
     return withParents(node(of.get(pass)?.name ?? "?", "pass", total, undefined, children));

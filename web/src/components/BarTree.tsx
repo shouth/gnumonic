@@ -6,7 +6,7 @@
 // hovered is in a state that a chart can share.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { layout, type FlameNode } from "../data/flame";
+import { layout, node, type FlameNode } from "../data/flame";
 import { dur, estimate, functionParts, pathParts, pct, plural } from "../format";
 import { colorClass, unitsOf } from "./Flame";
 import { Fact, Icon, CppName, Name, SelectionBar } from "./ui";
@@ -94,7 +94,15 @@ export function useTree(root: FlameNode, initiallyOpen: (n: FlameNode) => boolea
         layout(root);
         setHeld((h) => ({ ...h, version: h.version + 1 }));
       },
-      () => asked.current.delete(n),
+      () => {
+        // Not to be had (a report that keeps the largest): told so, in place of what is below.
+        const none = node("not in this report", "omitted", n.value);
+        none.title = "This report keeps the largest of each kind; gnumonic serve shows all of it";
+        n.children = [none];
+        n.load = undefined;
+        layout(root);
+        setHeld((h) => ({ ...h, version: h.version + 1 }));
+      },
     );
   };
   const select = (n: FlameNode, from?: "chart") => {
