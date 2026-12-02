@@ -15,6 +15,8 @@ interface Props {
   onSelect: (n: FlameNode) => void;
   hovered: FlameNode | null;
   onHover: (n: FlameNode | null) => void;
+  /** Changes when blocks came below the root since. */
+  version?: number;
 }
 
 const ROW = 20;
@@ -22,7 +24,7 @@ const ROW = 20;
 const ROOM = 15 * ROW;
 const CHAR = 6.6;
 
-export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
+export function Flame({ root, selected, onSelect, hovered, onHover, version = 0 }: Props) {
   const [box, width] = useWidth(800);
   const pointer = usePointer<FlameNode>(box);
   // How far down the blocks are moved, where zooming shows more than there is room for.
@@ -39,7 +41,7 @@ export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
     };
     walk(root);
     return (deepest + 1) * ROW;
-  }, [root]);
+  }, [root, version]);
   // Of a shallower tree, as tall as it: at any zoom all the same.
   const height = Math.min(ROOM, all);
   // Most blocks are too narrow to be drawn, and there can be many of them.
@@ -58,7 +60,7 @@ export function Flame({ root, selected, onSelect, hovered, onHover }: Props) {
     };
     walk(root);
     return wide;
-  }, [root, width, z.view]);
+  }, [root, width, z.view, version]);
   const most = Math.max(0, all - height);
   const shownTop = Math.min(Math.max(0, top), most);
   // Kept within what there is, as zooming changes it.

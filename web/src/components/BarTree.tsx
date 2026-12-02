@@ -6,7 +6,7 @@
 // hovered is in a state that a chart can share.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { FlameNode } from "../data/flame";
+import { layout, type FlameNode } from "../data/flame";
 import { dur, estimate, functionParts, pathParts, pct, plural } from "../format";
 import { colorClass, unitsOf } from "./Flame";
 import { Fact, Icon, CppName, Name, SelectionBar } from "./ui";
@@ -43,6 +43,8 @@ export interface TreeState {
   hovered: FlameNode | null;
   /** The row to bring into view. */
   reveal: FlameNode | null;
+  /** How many times rows' children came: the tree changed. */
+  version: number;
 }
 
 export interface Tree extends TreeState {
@@ -50,6 +52,8 @@ export interface Tree extends TreeState {
   hover: (n: FlameNode | null) => void;
   /** Selects a row, or none when it is selected. From a chart, the rows down to it are opened and brought into view. */
   select: (n: FlameNode, from?: "chart") => void;
+  /** Asks for a row's children, where they come when it is opened. */
+  expand: (n: FlameNode) => void;
 }
 
 /** Whether a row is open: a list is unless closed, as `open` has the lists closed. */
@@ -74,10 +78,25 @@ function openFrom(root: FlameNode, open: (n: FlameNode) => boolean): Set<FlameNo
 
 /** The state of a tree, which starts anew with another root. */
 export function useTree(root: FlameNode, initiallyOpen: (n: FlameNode) => boolean = () => false): Tree {
-  const initial = (): TreeState => ({ root, open: openFrom(root, initiallyOpen), shown: new Map(), selected: root, hovered: null, reveal: null });
+  const initial = (): TreeState => ({ root, open: openFrom(root, initiallyOpen), shown: new Map(), selected: root, hovered: null, reveal: null, version: 0 });
   const [held, setHeld] = useState(initial);
   const state = held.root === root ? held : initial();
   const set = (change: Partial<TreeState>) => setHeld({ ...state, ...change });
+  const asked = useRef(new Set<FlameNode>());
+  const expand = (n: FlameNode) => {
+    const load = n.load;
+    if (!load || asked.current.has(n)) return;
+    asked.current.add(n);
+    load().then(
+      (children) => {
+        n.children = children;
+        n.load = undefined;
+        layout(root);
+        setHeld((h) => ({ ...h, version: h.version + 1 }));
+      },
+      () => asked.current.delete(n),
+    );
+  };
   const select = (n: FlameNode, from?: "chart") => {
     if (n === state.selected) return set({ selected: root });
     if (from === undefined) return set({ selected: n });
@@ -89,9 +108,10 @@ export function useTree(root: FlameNode, initiallyOpen: (n: FlameNode) => boolea
       const index = orderedChildren(p).kids.indexOf(c);
       if (index >= (shown.get(p) ?? STEP)) shown.set(p, index + 1);
     }
+    expand(n);
     set({ selected: n, open, shown, reveal: n });
   };
-  return { ...state, set, select, hover: (hovered) => set({ hovered }) };
+  return { ...state, set, select, expand, hover: (hovered) => set({ hovered }) };
 }
 
 interface Props {
@@ -105,7 +125,7 @@ interface Props {
 }
 
 /** Of a list: how many more it has than are shown, and whether it shows more than at first. */
-type Row = { kind: "node"; n: FlameNode; depth: number } | { kind: "more"; parent: FlameNode; depth: number; count: number; fewer: boolean; value: number; samples: number | undefined };
+type Row = { kind: "node"; n: FlameNode; depth: number } | { kind: "loading"; depth: number } | { kind: "more"; parent: FlameNode; depth: number; count: number; fewer: boolean; value: number; samples: number | undefined };
 
 const INDENT = 16;
 
@@ -121,6 +141,7 @@ export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
   const walk = (n: FlameNode, depth: number) => {
     rows.push({ kind: "node", n, depth });
     if (n !== root && !isOpen(openRows, n)) return;
+    if (n.load) return void rows.push({ kind: "loading", depth: depth + 1 });
     const { parts, kids, unattributed } = orderedChildren(n);
     parts.forEach((c) => walk(c, depth + 1));
     const limit = shown.get(n) ?? STEP;
@@ -135,6 +156,7 @@ export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
   const toggle = (n: FlameNode) => {
     const next = new Set(openRows);
     if (!next.delete(n)) next.add(n);
+    if (isOpen(next, n)) tree.expand(n);
     tree.set({ open: next });
   };
   const show = (n: FlameNode, count: number) => tree.set({ shown: new Map(shown).set(n, count) });
@@ -152,6 +174,15 @@ export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
       <Selected n={selected} root={root} facts={facts} link={linkOf(selected)} onClose={() => tree.select(selected)} />
       <div className="bar-tree" onMouseLeave={() => tree.hover(null)}>
         {rows.map((r, i) => {
+          if (r.kind === "loading") {
+            return (
+              <div key={i} className="bt-row">
+                <span className="bt-name muted" style={{ paddingLeft: (r.depth - 1) * INDENT + 18 }}>
+                  Loading…
+                </span>
+              </div>
+            );
+          }
           if (r.kind === "more") {
             return (
               <div key={i} className={"bt-row" + (r.count ? "" : " bt-only-fewer")} onClick={() => r.count && show(r.parent, (shown.get(r.parent) ?? STEP) + 50)}>
@@ -193,7 +224,7 @@ export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
           }
           const n = r.n;
           // The whole is always open.
-          const has = n.children.length > 0 && n !== root;
+          const has = (n.children.length > 0 || n.load !== undefined) && n !== root;
           const open = n === root || isOpen(openRows, n);
           const label = "bt-label" + (n.kind === "header" || n.kind === "group" || n.kind === "fn" || n.kind === "pass" || n.kind === "unit" || n.kind === "request" || n.kind === "place" ? " mono" : "");
           const link = linkOf(n);

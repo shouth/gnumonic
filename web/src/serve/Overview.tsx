@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { named } from "../db/api";
 import { BarTree, useTree } from "../components/BarTree";
 import { Table } from "../components/Table";
+import { CompileTree } from "./CompileTree";
 import { Timeline, type TimelineRun } from "../components/Timeline";
 import { Fact, FoldedSection, Section } from "../components/ui";
 import { node, withParents, type FlameNode } from "../data/flame";
@@ -105,7 +106,11 @@ export function Overview({ b }: { b: BuildRow }) {
       </Section>
 
       <Section title="Compile time" aside={<span className="head-value" title="Wall time of all compiler runs, summed">{dur(b.compile_ns)}</span>}>
-        {phases ? <Phases phases={phases} total={b.compile_ns} cpu={b.cpu_ns} /> : <div className="splash loading muted">Loading…</div>}
+        {phases ? (
+          <CompileTree total={b.compile_ns} phases={phases} facts={<Fact value={dur(b.cpu_ns)} label="CPU" title="User and system time of the compiler runs" />} />
+        ) : (
+          <div className="splash loading muted">Loading…</div>
+        )}
       </Section>
 
       {timevars && timevars.length > 0 && (
@@ -211,33 +216,6 @@ function runsTree(runs: RunRow[], wall: number): FlameNode {
   }
   rows.sort(byValue);
   return withParents(node("build", "root", wall, undefined, rows));
-}
-
-const PHASES: Record<string, string> = {
-  setup: "compiler start-up",
-  frontend: "preprocessing, parsing, template instantiation",
-  lowering: "gimplification and lowering",
-  ipa: "early optimizations, interprocedural analysis",
-  late_ipa: "late interprocedural passes",
-  optimize_codegen: "optimization and code generation per function",
-  output: "assembly and debug info output",
-  finish: "shutdown",
-};
-
-/** The compile time by phase. */
-function Phases({ phases, total, cpu }: { phases: { phase: string; ns: number }[]; total: number; cpu: number }) {
-  const root = useMemo(() => {
-    const children = phases.map((p) => {
-      const n = node(p.phase, "phase", p.ns, p.phase);
-      n.gloss = PHASES[p.phase];
-      return n;
-    });
-    const root = node("all units", "root", total, undefined, children);
-    root.inOrder = true;
-    return withParents(root);
-  }, [phases, total]);
-  const tree = useTree(root);
-  return <BarTree tree={tree} linkOf={() => undefined} facts={<Fact value={dur(cpu)} label="CPU" title="User and system time of the compiler runs" />} />;
 }
 
 /** What is not in the report, and what makes it less than whole. */

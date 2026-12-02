@@ -334,3 +334,37 @@ from (
 join files f on f.file = read.file
 join file_names n on n.file = f.file
 where f.kept = 'changed' and n.project;
+
+-- The compile time of the report's runs by where in the source the code is
+-- that caused it, in the front end ('front': function bodies, measured, and
+-- what samples tell outside of them, estimated) and in optimization ('back':
+-- the passes on each function). Each row is placed: a function's own body or
+-- passes ('itself', the function itself), what a line requests (the way from
+-- it, path, of request_nodes; a line without one is the line's own), or what
+-- a file declares outside of bodies ('declarations', no line).
+create view caused as
+select f.run, 'front' as phase, f.placed_file as file, f.placed_function as function,
+       f.placed_line as line,
+       case when f.placed_itself then 'itself' else 'request' end as part,
+       q.path_id as path, f.body_ns as ns, cast(0 as bigint) as est_ns, cast(0 as bigint) as samples
+from run_functions f
+join runs r on r.run = f.run
+join scope_runs s on s.run = f.run
+left join request_nodes q on q.run = f.run and q.node = f.request_node
+where r.requests and f.body_ns > 0 and f.placed_file is not null
+union all
+select q.run, 'front', q.place_file, q.place_function, q.place_line,
+       case when q.what = 'file' then 'declarations' else 'request' end,
+       case when q.on_instance then q.path_id end as path,
+       q.outside_est_ns as ns, q.outside_est_ns as est_ns, q.outside_samples as samples
+from request_nodes q
+join scope_runs s on s.run = q.run
+where q.outside_est_ns > 0 and q.place_file is not null
+union all
+select f.run, 'back', f.placed_file, f.placed_function, f.placed_line,
+       case when f.placed_itself then 'itself' else 'request' end,
+       q.path_id as path, f.passes_ns as ns, cast(0 as bigint) as est_ns, cast(0 as bigint) as samples
+from run_functions f
+join scope_runs s on s.run = f.run
+left join request_nodes q on q.run = f.run and q.node = f.request_node
+where f.passes_ns > 0 and f.placed_file is not null;

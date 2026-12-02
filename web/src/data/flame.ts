@@ -44,6 +44,8 @@ export interface FlameNode {
   parts?: PhasePart[];
   /** The value overlaps that of others outside this tree: the bar is hatched. */
   overlaps?: boolean;
+  /** Its children, asked for when it is opened: until then it has none. */
+  load?: () => Promise<FlameNode[]>;
   /** Filled by layout: offset from the root's start, width, depth. */
   x: number;
   w: number;
@@ -78,7 +80,7 @@ export function node(label: string, kind: FlameKind, value: number, ref?: number
 }
 
 /** Adds a "not attributed" child for the part of a node its children do not cover. */
-function withRest(n: FlameNode, what: string, title?: string): FlameNode {
+export function withRest(n: FlameNode, what: string, title?: string): FlameNode {
   const covered = n.children.reduce((a, c) => a + c.value, 0);
   if (n.value - covered > 0 && n.children.length > 0) {
     const rest = node(what, "rest", n.value - covered);
@@ -646,7 +648,7 @@ function filesOf(m: Model, f: UnitFrontEnd, unit: number | null, back = false): 
  * Where kinds of work and items (files, functions, lines...) are children of a node together, the items into a list of
  * their own: the kinds of work are told whatever their time, the items by time.
  */
-function listedOf(n: FlameNode) {
+export function listedOf(n: FlameNode) {
   const apart = (c: FlameNode) => c.kind === "part" || c.kind === "list" || c.kind === "whole" || c.kind === "rest" || c.kind === "gc";
   const items = n.children.filter((c) => !apart(c));
   if (!n.children.some((c) => c.kind === "part" || c.kind === "whole") || !items.some((c) => c.kind !== "omitted")) return;
@@ -926,7 +928,7 @@ export function requestTree(m: Model, details: TemplateDetails, way: "up" | "dow
 }
 
 /** Places children left to right inside their parent; scales them down if they overflow it. */
-function layout(root: FlameNode): FlameNode {
+export function layout(root: FlameNode): FlameNode {
   const visit = (n: FlameNode, x: number, w: number, depth: number) => {
     n.x = x;
     n.w = w;

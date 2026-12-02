@@ -494,6 +494,24 @@ fn check_serve(dir: &Path) {
         head.starts_with("HTTP/1.1 200") && rows.starts_with(&[0xff; 4]),
         "{head}"
     );
+    // Every named query plans, with the parameters a page gives it.
+    for name in [
+        "compilers",
+        "unmeasured",
+        "changed_files",
+        "scope",
+        "runs",
+        "phases",
+        "timevars",
+        "compile_parts",
+        "caused_files?phase=front",
+        "caused_in_file?phase=back&file=0",
+        "caused_at?phase=front&file=0&line=1",
+    ] {
+        let (head, body) = ask("GET", &format!("/api/q/{name}"), &address, "");
+        let body = String::from_utf8_lossy(&body);
+        assert!(head.starts_with("HTTP/1.1 200"), "{name}: {head}{body}");
+    }
     let (head, _) = ask("GET", "/api/q/build", "example.com", "");
     assert!(head.starts_with("HTTP/1.1 403"), "{head}");
     child.kill().unwrap();
