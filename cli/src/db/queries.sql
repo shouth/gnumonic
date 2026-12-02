@@ -153,3 +153,80 @@ select cast(w.path_id as varchar) as path, cast(w.parent as varchar) as parent, 
 from ways w
 left join own o on o.path = w.path_id
 left join instances i on i.instance = w.instance;
+
+-- name: include_edges
+-- The includes the project's files have (see the view include_edges), and
+-- whether the file included is of the project.
+select e.edge, cast(e.from_file as varchar) as from_file, cast(e.to_file as varchar) as to_file,
+       n.project as to_project
+from include_edges e join file_names n on n.file = e.to_file
+order by e.edge;
+
+-- name: include_edge_runs
+-- In which runs each include is, and whether there it read the file.
+select d.run, e.edge, bool_or(d.read) as read
+from include_directives d
+join scope_runs s on s.run = d.run
+join include_edges e on e.from_file = d.from_file and e.to_file = d.to_file
+group by d.run, e.edge;
+
+-- name: include_files
+-- The files of the include map: their names, a file from outside as the
+-- project includes it most (<vector>), and their time. Of a source, its runs'
+-- (without garbage collection and gnumonic's own); of a header, the front
+-- end's for it (but the instances its lines request) and optimizing its
+-- functions, itself (own) and with what is below it (value). back_* are
+-- optimization's part.
+with map as (
+  select from_file as file from include_edges union select to_file from include_edges
+),
+own as (
+  select run, file, sum(front_ns) as front_ns, sum(back_ns) as back_ns from (
+    select i.run, i.file, i.own_ns as front_ns, 0 as back_ns from include_nodes i join scope_runs s on s.run = i.run
+    union all
+    select t.run, t.file, t.front_ns, t.passes_ns from file_itself t join scope_runs s on s.run = t.run
+  ) x group by run, file
+),
+itself as (
+  select file, sum(front_ns) as front_ns, sum(back_ns) as back_ns from own group by file
+),
+below as (
+  select r.file, sum(o.front_ns) as front_ns, sum(o.back_ns) as back_ns
+  from include_reach r
+  join own o on o.run = r.run and o.file = r.below
+  where r.file in (select file from map)
+  group by r.file
+),
+runs_of as (
+  select r.source as file,
+         sum(p.ns - p.gc_ns - p.own_ns) as ns,
+         sum(case when p.phase in ('lowering', 'ipa', 'late_ipa', 'optimize_codegen') then p.ns - p.gc_ns - p.own_ns else 0 end) as back_ns,
+         count(distinct r.run) as units
+  from runs r join scope_runs s on s.run = r.run join run_phases p on p.run = r.run
+  where r.source is not null
+  group by r.source
+),
+spellings as (
+  select d.to_file as file, d.spelled, count(*) as n
+  from include_directives d join scope_runs s on s.run = d.run
+  where d.angle and d.to_file is not null
+  group by d.to_file, d.spelled
+),
+spelled as (
+  select file, spelled from (
+    select file, spelled, row_number() over (partition by file order by n desc, spelled) as k from spellings
+  ) t where k = 1
+)
+select cast(m.file as varchar) as file, n.display as name,
+       case when not n.project then '<' || sp.spelled || '>' end as spelled,
+       u.file is not null as source,
+       coalesce(u.ns, b.front_ns + b.back_ns, 0) as value,
+       coalesce(u.ns, i.front_ns + i.back_ns, 0) as own,
+       coalesce(u.back_ns, b.back_ns, 0) as back,
+       coalesce(u.back_ns, i.back_ns, 0) as back_own
+from map m
+join file_names n on n.file = m.file
+left join runs_of u on u.file = m.file
+left join itself i on i.file = m.file
+left join below b on b.file = m.file
+left join spelled sp on sp.file = m.file;

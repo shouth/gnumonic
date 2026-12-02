@@ -13,11 +13,9 @@
 // selected shows the paths through it; on a file's page, a second one how it comes in through that file or leads to it.
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
-import type { Model } from "../data/model";
-import { arrange, highlightNode, pairOf, type Highlight, type IncludeMap as Graph, type MapEdge, type MapNode } from "../data/includeMap";
+import { arrange, highlightNode, pairOf, type Highlight, type IncludeMap as Graph, type MapEdge, type MapFiles, type MapNode } from "../data/includeMap";
 import type { Sid } from "../data/types";
 import { dur, pathParts, plural } from "../format";
-import { href } from "../route";
 import { Tooltip, usePointer, useWidth } from "./hooks";
 import { LineLayer, type Curve, type LineLook } from "./lineLayer";
 import { Fact, Name, SelectionBar } from "./ui";
@@ -87,13 +85,13 @@ const cut = (name: string, letters: number) => {
 };
 
 /** Names of files: the last part of their paths, with as many directories before as tell them apart. */
-const shortNames = new WeakMap<Model, Map<Sid, string>>();
-function short(m: Model, file: Sid): string {
+const shortNames = new WeakMap<MapFiles, Map<Sid, string>>();
+function short(m: MapFiles, file: Sid): string {
   let names = shortNames.get(m);
   if (!names) {
     names = new Map();
     shortNames.set(m, names);
-    const files = [...new Set([...m.view.project_graph.from, ...m.view.project_graph.to])];
+    const files = m.all();
     const parts = new Map(files.map((f) => [f, m.str(f).split("/")]));
     let left = files;
     for (let k = 1; left.length; k++) {
@@ -115,17 +113,10 @@ function short(m: Model, file: Sid): string {
 }
 
 /** A file as told: one from outside as the project includes it (<vector>), others by their path or (`short`) their name. */
-function fileLabel(m: Model, file: Sid, short = false): string {
+function fileLabel(m: MapFiles, file: Sid, short = false): string {
   const spelled = m.fileName(file);
   if (spelled.startsWith("<")) return spelled;
   return short ? base(m.str(file)) : m.str(file);
-}
-
-/** The pages of a file: a header's, or those of a source's units. */
-function pagesOf(m: Model, n: MapNode): { label: string; to: string }[] {
-  if (n.kind !== "source") return m.headerMap.has(n.file) ? [{ label: "Open page", to: href.header(n.file) }] : [];
-  const of = m.unitsOf(n.file);
-  return of.map((u) => ({ label: of.length === 1 ? "Open page" : m.str(m.view.units.variant[u]) || base(m.unitName(u)), to: href.unit(u) }));
 }
 
 /**
@@ -178,7 +169,7 @@ const same = (a: Target | null, b: Target) => {
 const clamp = (k: number) => Math.min(ZOOM[1], Math.max(ZOOM[0], k));
 
 interface Props {
-  m: Model;
+  m: MapFiles;
   graph: Graph;
   /** The file the graph is about, the page's: shown as where one is. */
   focus?: Sid;
@@ -692,7 +683,7 @@ function Legend({ single, pairs }: { single: boolean; pairs: boolean }) {
 
 /** What is selected: its name and pages, and what is known of it. */
 function Selected(p: {
-  m: Model;
+  m: MapFiles;
   target: Target;
   light: Highlight;
   edges: MapEdge[];
@@ -704,7 +695,7 @@ function Selected(p: {
   const here = (n: MapNode) => n.file === focus || (single && n.kind === "source");
   // A file with one page leads to it by its name; those of a source's units are listed.
   const named = (n: MapNode, name: string) => {
-    const of = here(n) ? [] : pagesOf(m, n);
+    const of = here(n) ? [] : m.pages(n);
     const shown = <Name parts={pathParts(name)} />;
     return of.length === 1 ? (
       <a className="name-link" href={of[0].to}>
@@ -718,7 +709,7 @@ function Selected(p: {
     nodes
       .filter((n) => !here(n))
       .flatMap((n) => {
-        const of = pagesOf(m, n);
+        const of = m.pages(n);
         return (of.length > 1 ? of : []).map((p) => (
           <a key={p.to} href={p.to} title={`Open the page of ${m.str(n.file)}`}>
             {p.label}

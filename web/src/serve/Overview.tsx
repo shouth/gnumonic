@@ -8,6 +8,8 @@ import { named } from "../db/api";
 import { BarTree, useTree } from "../components/BarTree";
 import { Table } from "../components/Table";
 import { CompileTree } from "./CompileTree";
+import { IncludeMap } from "../components/IncludeMap";
+import { includeMapOf, type EdgeRow, type EdgeRunRow, type MapFileRow } from "../data/includeMap";
 import { Timeline, type TimelineRun } from "../components/Timeline";
 import { Fact, FoldedSection, Section } from "../components/ui";
 import { node, withParents, type FlameNode } from "../data/flame";
@@ -113,6 +115,8 @@ export function Overview({ b }: { b: BuildRow }) {
         )}
       </Section>
 
+      <Includes />
+
       {timevars && timevars.length > 0 && (
         <FoldedSection title="GCC's own timers">
           <Table
@@ -134,6 +138,20 @@ export function Overview({ b }: { b: BuildRow }) {
 
       <Notes b={b} />
     </div>
+  );
+}
+
+/** The includes of the project's files, as a map. */
+function Includes() {
+  const edges = useNamed<EdgeRow>("include_edges");
+  const runs = useNamed<EdgeRunRow>("include_edge_runs");
+  const files = useNamed<MapFileRow>("include_files");
+  const map = useMemo(() => (edges && runs && files ? includeMapOf(edges, runs, files) : undefined), [edges, runs, files]);
+  if (map === null) return null;
+  return (
+    <Section title="Includes of the project">
+      {map ? <IncludeMap m={map.files} graph={map.map} /> : <div className="splash loading muted">Loading…</div>}
+    </Section>
   );
 }
 

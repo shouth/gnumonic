@@ -368,3 +368,16 @@ from run_functions f
 join scope_runs s on s.run = f.run
 left join request_nodes q on q.run = f.run and q.node = f.request_node
 where f.passes_ns > 0 and f.placed_file is not null;
+
+-- The includes the project's files have, over the report's runs, numbered:
+-- what the include map draws.
+create view include_edges as
+with e as (
+  select distinct d.from_file, d.to_file
+  from include_directives d
+  join scope_runs s on s.run = d.run
+  join project_files p on p.file = d.from_file
+  where d.to_file is not null and d.from_file <> d.to_file
+)
+select cast(row_number() over (order by from_file, to_file) - 1 as int) as edge, from_file, to_file
+from e;

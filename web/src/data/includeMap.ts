@@ -7,6 +7,7 @@
 
 import { at, once, type Model } from "./model";
 import type { Sid } from "./types";
+import { href } from "../route";
 
 export type MapKind = "source" | "project" | "external";
 
@@ -35,6 +36,40 @@ export interface MapEdge {
   /** Units in which it is, and those in which it read the file. */
   units: Set<number>;
   read: Set<number>;
+}
+
+/** What the map tells of its files: their names and pages. */
+export interface MapFiles {
+  /** The path as shown. */
+  str(file: Sid): string;
+  /** A file from outside as the project includes it (<vector>), else its path. */
+  fileName(file: Sid): string;
+  /** The pages of a file: a header's, or those of a source's units. */
+  pages(n: MapNode): { label: string; to: string }[];
+  /** All files on the map. */
+  all(): Sid[];
+}
+
+const filesOfModel = new WeakMap<Model, MapFiles>();
+
+/** The map's files as the report's view data tells them. */
+export function mapFiles(m: Model): MapFiles {
+  let f = filesOfModel.get(m);
+  if (!f) {
+    const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+    f = {
+      str: m.str,
+      fileName: m.fileName,
+      pages: (n) => {
+        if (n.kind !== "source") return m.headerMap.has(n.file) ? [{ label: "Open page", to: href.header(n.file) }] : [];
+        const of = m.unitsOf(n.file);
+        return of.map((u) => ({ label: of.length === 1 ? "Open page" : m.str(m.view.units.variant[u]) || base(m.unitName(u)), to: href.unit(u) }));
+      },
+      all: () => [...new Set([...m.view.project_graph.from, ...m.view.project_graph.to])],
+    };
+    filesOfModel.set(m, f);
+  }
+  return f;
 }
 
 export interface IncludeMap {
@@ -103,6 +138,81 @@ export const buildIncludeMap = once((m: Model): IncludeMap | null => {
   }
   return { nodes, edges, columns: deepest + 2, byUnit };
 });
+
+/** Rows of the queries the map is made of (served). */
+export interface EdgeRow {
+  edge: number;
+  from_file: string;
+  to_file: string;
+  to_project: boolean;
+}
+export interface EdgeRunRow {
+  run: number;
+  edge: number;
+  read: boolean;
+}
+export interface MapFileRow {
+  file: string;
+  name: string;
+  spelled: string | null;
+  source: boolean;
+  value: number;
+  own: number;
+  back: number;
+  back_own: number;
+}
+
+/**
+ * The map from the database's answers: files are numbered here (their ids are
+ * text), and told by `files`, which is returned with it.
+ */
+export function includeMapOf(edgeRows: EdgeRow[], runRows: EdgeRunRow[], fileRows: MapFileRow[]): { map: IncludeMap; files: MapFiles; ids: string[] } | null {
+  if (edgeRows.length === 0) return null;
+  const ids: string[] = [];
+  const index = new Map<string, Sid>();
+  const sid = (id: string) => {
+    let n = index.get(id);
+    if (n === undefined) {
+      n = ids.length;
+      ids.push(id);
+      index.set(id, n);
+    }
+    return n;
+  };
+  const info = new Map(fileRows.map((f) => [sid(f.file), f]));
+  const nodes = new Map<Sid, MapNode>();
+  const node = (id: string, project: boolean) => {
+    const file = sid(id);
+    let n = nodes.get(file);
+    if (!n) {
+      const f = info.get(file);
+      const kind: MapKind = f?.source ? "source" : project ? "project" : "external";
+      n = { file, kind, column: 0, value: f?.value ?? 0, own: f?.own ?? 0, back: f?.back ?? 0, backOwn: f?.back_own ?? 0, units: new Set() };
+      nodes.set(file, n);
+    }
+    return n;
+  };
+  const edges: MapEdge[] = edgeRows.map((e) => ({ id: e.edge, from: node(e.from_file, true), to: node(e.to_file, e.to_project), units: new Set(), read: new Set() }));
+  const byUnit = new Map<number, MapEdge[]>();
+  for (const r of runRows) {
+    const e = edges[r.edge];
+    e.units.add(r.run);
+    if (r.read) e.read.add(r.run);
+    e.from.units.add(r.run);
+    e.to.units.add(r.run);
+    const list = byUnit.get(r.run);
+    if (list) list.push(e);
+    else byUnit.set(r.run, [e]);
+  }
+  const deepest = layColumns(nodes.values(), edges);
+  const files: MapFiles = {
+    str: (file) => info.get(file)?.name ?? ids[file],
+    fileName: (file) => info.get(file)?.spelled ?? info.get(file)?.name ?? ids[file],
+    pages: () => [],
+    all: () => [...nodes.keys()],
+  };
+  return { map: { nodes, edges, columns: deepest + 2, byUnit }, files, ids };
+}
 
 /**
  * Puts files in columns by their includes: sources first, then the project's headers by the longest way from a source

@@ -507,6 +507,9 @@ fn check_serve(dir: &Path) {
         "caused_files?phase=front",
         "caused_in_file?phase=back&file=0",
         "caused_at?phase=front&file=0&line=1",
+        "include_edges",
+        "include_edge_runs",
+        "include_files",
     ] {
         let (head, body) = ask("GET", &format!("/api/q/{name}"), &address, "");
         let body = String::from_utf8_lossy(&body);

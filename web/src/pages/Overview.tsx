@@ -11,7 +11,7 @@ import { bytes, dur, pct, plural } from "../format";
 import { UnitBars } from "../components/UnitBars";
 import { Fact, Section } from "../components/ui";
 import { TimeTree } from "../components/TimeTree";
-import { buildIncludeMap } from "../data/includeMap";
+import { buildIncludeMap, mapFiles } from "../data/includeMap";
 import { buildTree, repeatedRuns, runsTree } from "../data/flame";
 import { IncludeMap } from "../components/IncludeMap";
 import { Timevars } from "../components/Timevars";
@@ -85,7 +85,7 @@ export function Overview({ m }: { m: Model }) {
         <Section
           title="Includes of the project"
         >
-          <IncludeMap m={m} graph={graph} />
+          <IncludeMap m={mapFiles(m)} graph={graph} />
         </Section>
       )}
 

@@ -13,7 +13,7 @@ const count = (n: number) => n.toLocaleString("en-US");
 import { href, query, setQuery } from "../route";
 import { Table } from "../components/Table";
 import { IncludeMap } from "../components/IncludeMap";
-import { buildIncludeMap, mapAround, mapOfUnit } from "../data/includeMap";
+import { buildIncludeMap, mapAround, mapFiles, mapOfUnit } from "../data/includeMap";
 import { modelRuns, Timeline } from "../components/Timeline";
 import { Fact, FoldedSection, Icon, CppName, Name, NotFound, PageHead, Section, SelectionBar } from "../components/ui";
 import { UnitBars } from "../components/UnitBars";
@@ -65,7 +65,7 @@ export function UnitPage({ m, u }: { m: Model; u: number }) {
       </Section>
       {graph && (
         <Section title="Includes">
-          <IncludeMap key={"includes" + u} m={m} graph={graph} focus={U.source[u]} single />
+          <IncludeMap key={"includes" + u} m={mapFiles(m)} graph={graph} focus={U.source[u]} single />
         </Section>
       )}
       <Timevars m={m} unit={u} />
@@ -799,7 +799,7 @@ export function HeaderPage({ m, file }: { m: Model; file: number }) {
       </Section>
       {around ? (
         <Section title="Includes around it">
-          <IncludeMap key={file} m={m} graph={around} focus={file} />
+          <IncludeMap key={file} m={mapFiles(m)} graph={around} focus={file} />
         </Section>
       ) : (
       <Section title="Included from">
