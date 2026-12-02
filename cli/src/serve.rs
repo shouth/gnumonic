@@ -60,6 +60,8 @@ struct Request {
     path: String,
     query: Vec<(String, String)>,
     host: String,
+    /// Whether the answer may be gzipped.
+    gzip: bool,
 }
 
 fn read(stream: &TcpStream) -> Result<Request> {
@@ -72,6 +74,7 @@ fn read(stream: &TcpStream) -> Result<Request> {
     };
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let mut host = String::new();
+    let mut gzip = false;
     let mut length = 0usize;
     loop {
         let mut header = String::new();
@@ -86,6 +89,11 @@ fn read(stream: &TcpStream) -> Result<Request> {
             match name.trim().to_ascii_lowercase().as_str() {
                 "host" => host = value.trim().to_owned(),
                 "content-length" => length = value.trim().parse().unwrap_or(0),
+                "accept-encoding" => {
+                    gzip = value
+                        .split(',')
+                        .any(|e| e.split(';').next().is_some_and(|e| e.trim() == "gzip"))
+                }
                 _ => {}
             }
         }
@@ -110,6 +118,7 @@ fn read(stream: &TcpStream) -> Result<Request> {
             })
             .collect(),
         host,
+        gzip,
     })
 }
 
@@ -148,11 +157,11 @@ fn answer(mut stream: TcpStream, db: &Db, page: &str, port: u16) -> Result<()> {
     const ARROW: &str = "application/vnd.apache.arrow.stream";
     let result = match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/") => {
-            return respond(
+            return respond_ok(
                 &mut stream,
-                200,
                 "text/html; charset=utf-8",
                 page.as_bytes(),
+                request.gzip,
             );
         }
         ("GET", path) if path.starts_with("/api/q/") => db
@@ -161,7 +170,7 @@ fn answer(mut stream: TcpStream, db: &Db, page: &str, port: u16) -> Result<()> {
         _ => return respond(&mut stream, 404, "text/plain", b"not found"),
     };
     match result {
-        Ok(body) => respond(&mut stream, 200, ARROW, &body),
+        Ok(body) => respond_ok(&mut stream, ARROW, &body, request.gzip),
         Err(e) => respond(
             &mut stream,
             400,
@@ -169,6 +178,26 @@ fn answer(mut stream: TcpStream, db: &Db, page: &str, port: u16) -> Result<()> {
             format!("{e:#}").as_bytes(),
         ),
     }
+}
+
+/// An answer, gzipped where that is accepted and worth it: lists of long
+/// names (functions' in C++) come to a tenth.
+fn respond_ok(stream: &mut TcpStream, kind: &str, body: &[u8], gzip: bool) -> Result<()> {
+    if !gzip || body.len() < 1024 {
+        return respond(stream, 200, kind, body);
+    }
+    use flate2::{Compression, write::GzEncoder};
+    let mut encoder = GzEncoder::new(Vec::with_capacity(body.len() / 4), Compression::fast());
+    encoder.write_all(body)?;
+    let packed = encoder.finish()?;
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        packed.len()
+    )?;
+    stream.write_all(&packed)?;
+    stream.flush()?;
+    Ok(())
 }
 
 fn respond(stream: &mut TcpStream, status: u16, kind: &str, body: &[u8]) -> Result<()> {

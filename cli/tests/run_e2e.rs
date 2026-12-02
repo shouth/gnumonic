@@ -488,6 +488,25 @@ fn check_serve(dir: &Path) {
     let (head, page) = ask("GET", "/", &address, "");
     assert!(head.starts_with("HTTP/1.1 200"), "{head}");
     assert!(String::from_utf8_lossy(&page).contains("gnumonic-serve"));
+    // Gzipped where the client takes it.
+    {
+        let mut stream = std::net::TcpStream::connect(&address).unwrap();
+        write!(
+            stream,
+            "GET / HTTP/1.1\r\nHost: {address}\r\nAccept-Encoding: gzip, deflate\r\n\r\n"
+        )
+        .unwrap();
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).unwrap();
+        let at = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let head = String::from_utf8_lossy(&answer[..at]).into_owned();
+        assert!(head.contains("Content-Encoding: gzip"), "{head}");
+        let mut unpacked = String::new();
+        flate2::read::GzDecoder::new(&answer[at + 4..])
+            .read_to_string(&mut unpacked)
+            .unwrap();
+        assert_eq!(unpacked.as_bytes(), &page[..]);
+    }
     // Arrow IPC streams begin with a continuation marker.
     let (head, rows) = ask("GET", "/api/q/build", &address, "");
     assert!(
