@@ -3,11 +3,11 @@
 // The build at a glance: its wall time with when each compiler ran, and the
 // compile time with what it went to.
 
-import { useEffect, useMemo, useState } from "react";
-import { named } from "../db/api";
+import { useMemo } from "react";
 import { BarTree, useTree } from "../components/BarTree";
 import { Table } from "../components/Table";
 import { CompileTree } from "./CompileTree";
+import { useNamed } from "./hooks";
 import { IncludeMap } from "../components/IncludeMap";
 import { includeMapOf, type EdgeRow, type EdgeRunRow, type MapFileRow } from "../data/includeMap";
 import { Timeline, type TimelineRun } from "../components/Timeline";
@@ -64,15 +64,6 @@ interface RunRow {
   in_report: boolean;
   front_ns: number;
   back_ns: number;
-}
-
-/** A query's rows once they are there. */
-function useNamed<R>(name: string): R[] | null {
-  const [rows, setRows] = useState<R[] | null>(null);
-  useEffect(() => {
-    named<R>(name).then(setRows, () => setRows([]));
-  }, [name]);
-  return rows;
 }
 
 export function Overview({ b }: { b: BuildRow }) {

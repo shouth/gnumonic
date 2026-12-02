@@ -117,6 +117,17 @@ pub fn ingest(session: &Path, info: &SessionInfo, out: &Path) -> Result<Ingested
         files.file.push(id);
         files.path.push(path.clone());
         files.bytes.push(*bytes);
+        let most = dims.found.get(&id).and_then(|counts| {
+            counts
+                .iter()
+                .max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))
+                .map(|(f, _)| f)
+        });
+        files.found_in.push(match most {
+            Some(Found::Dir(d) | Found::System(d)) => Some(d.clone()),
+            _ => None,
+        });
+        files.found_system.push(matches!(most, Some(Found::System(_))));
         files.kept.push(state.map(|s| {
             match s {
                 State::Copy(_) => "kept",
@@ -265,6 +276,16 @@ fn file_id(path: &str) -> i64 {
     Key::new().str("file").str(path).id()
 }
 
+/// Where the preprocessor found a file: of a system directory (whichever),
+/// of a searched directory, or beside the sources; in this order of
+/// preference, where runs differ as many times.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum Found {
+    Dir(String),
+    Beside,
+    System(String),
+}
+
 /// A path as a compiler saw it, absolute and normalized; what is not a file
 /// as it is.
 fn absolute(cwd: &str, path: &str) -> String {
@@ -279,6 +300,8 @@ fn absolute(cwd: &str, path: &str) -> String {
 struct Dims {
     /// path, bytes
     files: HashMap<i64, (String, Option<i64>)>,
+    /// Where runs found each file, and how many.
+    found: HashMap<i64, HashMap<Found, u32>>,
     functions: Functions,
     function_ids: HashSet<i64>,
     templates: Templates,
@@ -368,6 +391,10 @@ struct Rows {
     request_closure: RequestClosure,
     // Of the dimensions.
     files: Vec<(i64, String, Option<i64>)>,
+    /// Where the preprocessor found each file it read, the source too: the
+    /// deepest searched directory that has it, and whether that is a system
+    /// one; none beside the sources.
+    found: Vec<(i64, Found)>,
     dim_functions: Functions,
     dim_templates: Templates,
     dim_instances: Instances,
@@ -404,6 +431,9 @@ impl Rows {
         for (id, path, bytes) in self.files {
             let entry = dims.files.entry(id).or_insert((path, None));
             entry.1 = entry.1.max(bytes);
+        }
+        for (id, found) in self.found {
+            *dims.found.entry(id).or_default().entry(found).or_default() += 1;
         }
         let f = self.dim_functions;
         for i in 0..f.function.len() {
@@ -689,6 +719,29 @@ fn includes(run: i32, r: &Invocation, rows: &mut Rows) {
     let Some(inc) = &r.includes else { return };
     let cwd = r.process.cwd.as_str();
     let paths: Vec<String> = inc.files.iter().map(|f| absolute(cwd, &f.path)).collect();
+    // The deepest searched directory that has a file.
+    let dirs: Vec<(std::path::PathBuf, bool)> = inc
+        .search_path
+        .iter()
+        .map(|(dir, system)| (normalize(&Path::new(cwd).join(dir)), *system != 0))
+        .collect();
+    let found = |path: &str| {
+        let path = Path::new(path);
+        let deepest = dirs
+            .iter()
+            .filter(|(dir, _)| path.starts_with(dir))
+            .max_by_key(|(dir, _)| dir.components().count());
+        match deepest {
+            Some((dir, true)) => Found::System(dir.display().to_string()),
+            Some((dir, false)) => Found::Dir(dir.display().to_string()),
+            None => Found::Beside,
+        }
+    };
+    for path in rows.source.iter().chain(&paths) {
+        if !path.is_empty() && !is_pseudo_file(path) {
+            rows.found.push((file_id(path), found(path)));
+        }
+    }
     let ids: Vec<i64> = inc
         .files
         .iter()

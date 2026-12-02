@@ -11,6 +11,9 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Model } from "../data/model";
+
+/** What the filter needs to know of files: where the preprocessor found them. */
+export type FileGroupSource = Pick<Model, "groupOfFile" | "underOfFile" | "str" | "fileGroups">;
 import type { Sid } from "../data/types";
 import { query, setQuery } from "../route";
 
@@ -41,7 +44,7 @@ function groupTitle(name: string, system: boolean): string {
  * searched directory, itself; of the groups beside the sources and of the
  * system's, which are of no one directory, BESIDE and SYSTEM.
  */
-function chainOf(m: Model, file: Sid): { group: number; keys: string[]; parts: string[] } | null {
+function chainOf(m: FileGroupSource, file: Sid): { group: number; keys: string[]; parts: string[] } | null {
   const g = m.groupOfFile(file);
   const under = m.underOfFile(file);
   if (g === undefined || under === undefined) return null;
@@ -69,7 +72,7 @@ const SYSTEM = ":system";
  * rows do not overlap.
  */
 export function useFileFilter<T>(
-  m: Model,
+  m: FileGroupSource,
   rows: T[],
   fileOf: (r: T) => Sid,
   measure: { of: string; value: (r: T) => number; format: (n: number) => string },

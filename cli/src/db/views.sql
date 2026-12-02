@@ -147,7 +147,7 @@ group by ltrim(t.name, '|');
 -- report's runs; in how many runs; where they are defined. Measured, and
 -- rows do not overlap.
 create view function_cost as
-select f.function, min(d.name) as name, min(n.display) as file,
+select f.function, min(d.name) as name, min(n.display) as file, min(d.file) as file_id,
        sum(case when f.body_kind <> 'template' then coalesce(f.body_ns, 0) else 0 end) as front_ns,
        sum(f.passes_ns) as passes_ns,
        sum(case when f.body_kind <> 'template' then coalesce(f.body_ns, 0) else 0 end) + sum(f.passes_ns) as own_ns,
@@ -381,3 +381,19 @@ with e as (
 )
 select cast(row_number() over (order by from_file, to_file) - 1 as int) as edge, from_file, to_file
 from e;
+
+-- Files from outside of the project as #include <...> names them most in the
+-- report's runs (<vector>): shorter than their paths.
+create view file_spelled as
+with spellings as (
+  select d.to_file as file, d.spelled, count(*) as n
+  from include_directives d join scope_runs s on s.run = d.run
+  where d.angle and d.to_file is not null
+  group by d.to_file, d.spelled
+)
+select t.file, '<' || t.spelled || '>' as spelled
+from (
+  select file, spelled, row_number() over (partition by file order by n desc, spelled) as k from spellings
+) t
+join file_names n on n.file = t.file
+where t.k = 1 and not n.project;

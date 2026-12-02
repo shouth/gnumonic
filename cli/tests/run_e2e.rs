@@ -510,6 +510,12 @@ fn check_serve(dir: &Path) {
         "include_edges",
         "include_edge_runs",
         "include_files",
+        "file_groups",
+        "functions",
+        "templates",
+        "headers",
+        "request_lines",
+        "passes",
     ] {
         let (head, body) = ask("GET", &format!("/api/q/{name}"), &address, "");
         let body = String::from_utf8_lossy(&body);

@@ -231,6 +231,14 @@ table! {
         path: String,
         /// Its size as read; null when not known.
         bytes: Option<i64>,
+        /// Where the preprocessor found it, in most runs that read it: the
+        /// deepest directory it searched (-I, -isystem, the compiler's own)
+        /// that has it; null beside the sources (in none), as units' sources
+        /// mostly are. Of the build's own headers and those of libraries it
+        /// carries, as the build tells them apart.
+        found_in: Option<String>,
+        /// Whether that is a system directory.
+        found_system: bool,
         /// Whether the session keeps it as the build read it ("kept"; then its
         /// lines are in source_lines), or "changed" while the build read it, or
         /// "unreadable"; null when the session has nothing of it.

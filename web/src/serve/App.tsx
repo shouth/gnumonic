@@ -9,9 +9,36 @@ import { named } from "../db/api";
 import { Icon } from "../components/ui";
 import { dur } from "../format";
 import { Overview, type BuildRow } from "./Overview";
+import { FunctionsPage, HeadersPage, PassesPage, RequestsPage, TemplatesPage, UnitsPage } from "./Lists";
 
-const NAV: { id: string; label: string; href: string }[] = [
+type Page = { page: "overview" | "units" | "headers" | "templates" | "requests" | "functions" | "passes"; by?: "code" };
+
+const PAGES = new Set<Page["page"]>(["units", "headers", "templates", "requests", "functions", "passes"]);
+
+function parse(hash: string): Page {
+  const [first, second] = hash.replace(/^#\/?/, "").split("?")[0].split("/");
+  if (first === "functions" && second === "code") return { page: "functions", by: "code" };
+  return PAGES.has(first as Page["page"]) ? { page: first as Page["page"] } : { page: "overview" };
+}
+
+function usePage(): Page {
+  const [page, setPage] = useState(() => parse(location.hash));
+  useEffect(() => {
+    const on = () => setPage(parse(location.hash));
+    addEventListener("hashchange", on);
+    return () => removeEventListener("hashchange", on);
+  }, []);
+  return page;
+}
+
+const NAV: { id: Page["page"]; label: string; href: string }[] = [
   { id: "overview", label: "Overview", href: "#/" },
+  { id: "units", label: "Units", href: "#/units" },
+  { id: "headers", label: "Headers", href: "#/headers" },
+  { id: "templates", label: "Templates", href: "#/templates" },
+  { id: "requests", label: "Requests", href: "#/requests" },
+  { id: "functions", label: "Functions", href: "#/functions" },
+  { id: "passes", label: "Passes", href: "#/passes" },
 ];
 
 export function ServeApp() {
@@ -22,6 +49,7 @@ export function ServeApp() {
       .then((rows) => setBuild(rows[0]))
       .catch((e) => setError(String(e)));
   }, []);
+  const page = usePage();
   if (error) return <div className="splash err">Cannot read the report data: {error}</div>;
   if (!build) return <div className="splash muted">Loading…</div>;
   const command = build.command.join(" ");
@@ -41,7 +69,7 @@ export function ServeApp() {
           <a className="brand" href="#/">gnumonic</a>
           <nav className="nav">
             {NAV.map((n) => (
-              <a key={n.id} href={n.href} className="active">
+              <a key={n.id} href={n.href} className={n.id === page.page ? "active" : ""}>
                 {n.label}
               </a>
             ))}
@@ -69,7 +97,21 @@ export function ServeApp() {
         </div>
       </header>
       <main>
-        <Overview b={build} />
+        {page.page === "units" ? (
+          <UnitsPage wall={build.wall_ns} />
+        ) : page.page === "headers" ? (
+          <HeadersPage />
+        ) : page.page === "templates" ? (
+          <TemplatesPage />
+        ) : page.page === "requests" ? (
+          <RequestsPage />
+        ) : page.page === "functions" ? (
+          <FunctionsPage key={page.by ?? "time"} by={page.by ?? "time"} />
+        ) : page.page === "passes" ? (
+          <PassesPage />
+        ) : (
+          <Overview b={build} />
+        )}
       </main>
     </>
   );

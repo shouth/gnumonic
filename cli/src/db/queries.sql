@@ -205,20 +205,9 @@ runs_of as (
   from runs r join scope_runs s on s.run = r.run join run_phases p on p.run = r.run
   where r.source is not null
   group by r.source
-),
-spellings as (
-  select d.to_file as file, d.spelled, count(*) as n
-  from include_directives d join scope_runs s on s.run = d.run
-  where d.angle and d.to_file is not null
-  group by d.to_file, d.spelled
-),
-spelled as (
-  select file, spelled from (
-    select file, spelled, row_number() over (partition by file order by n desc, spelled) as k from spellings
-  ) t where k = 1
 )
 select cast(m.file as varchar) as file, n.display as name,
-       case when not n.project then '<' || sp.spelled || '>' end as spelled,
+       sp.spelled,
        u.file is not null as source,
        coalesce(u.ns, b.front_ns + b.back_ns, 0) as value,
        coalesce(u.ns, i.front_ns + i.back_ns, 0) as own,
@@ -229,4 +218,106 @@ join file_names n on n.file = m.file
 left join runs_of u on u.file = m.file
 left join itself i on i.file = m.file
 left join below b on b.file = m.file
-left join spelled sp on sp.file = m.file;
+left join file_spelled sp on sp.file = m.file;
+
+-- name: file_groups
+-- Where the preprocessor found each file (files.found_in), as reports show
+-- paths: for lists to be filtered by the groups of files, and directories in
+-- them.
+select cast(f.file as varchar) as file, n.display as path,
+       case when f.found_in is null then null
+            when starts_with(f.found_in, c.project_root || '/') then substr(f.found_in, character_length(c.project_root) + 2)
+            when f.found_in = c.project_root then '.'
+            else f.found_in end as found_in,
+       f.found_system
+from files f
+join file_names n on n.file = f.file
+cross join scope_settings c;
+
+-- name: functions
+-- Functions by their time: the front end's in their bodies and optimizing
+-- them, summed over runs; and the code they were compiled to.
+with code as (
+  select f.function, sum(f.insns) as insns, count(distinct case when f.insns > 0 then f.run end) as code_units,
+         sum(f.inlined_insns) as inlined_insns, sum(f.inlined_copies) as inlined_copies,
+         count(distinct case when f.inlined_copies > 0 then f.run end) as inlined_units
+  from run_functions f join scope_runs s on s.run = f.run
+  group by f.function
+)
+select cast(c.function as varchar) as function, c.name, cast(c.file_id as varchar) as file,
+       c.front_ns, c.passes_ns, c.units,
+       coalesce(k.insns, 0) as insns, coalesce(k.code_units, 0) as code_units,
+       coalesce(k.inlined_insns, 0) as inlined_insns, coalesce(k.inlined_copies, 0) as inlined_copies,
+       coalesce(k.inlined_units, 0) as inlined_units
+from function_cost c left join code k on k.function = c.function;
+
+-- name: templates
+-- Templates by the front end's time in their instances (estimated from
+-- samples, without the instances they request) and optimizing those that are
+-- functions; est_ns and samples are with what they request.
+select cast(t.template as varchar) as template, t.name, cast(f.file as varchar) as file,
+       t.own_est_ns, t.est_ns, t.samples, t.passes_ns, t.units, t.instances
+from template_cost t
+left join file_names f on f.display = t.file;
+
+-- name: headers
+-- Headers by what is of them alone, over the runs: the front end's (reading
+-- them, their functions' bodies, what they declare; est_ns of it estimated)
+-- and optimizing their functions; one from outside also as the project
+-- includes it (<vector>).
+select cast(h.file as varchar) as file, h.path, sp.spelled, h.front_ns, h.est_ns, h.est_samples, h.passes_ns, h.units
+from header_cost h
+left join file_spelled sp on sp.file = h.file;
+
+-- name: request_lines
+-- The lines that request instances of templates first, by what that brings
+-- in over the runs: the instances and all they request in turn, in the front
+-- end (est_ns of it estimated) and optimizing them.
+with lines as (
+  select c.file, c.line,
+         sum(case when c.phase = 'front' then c.ns else 0 end) as front_ns,
+         sum(case when c.phase = 'back' then c.ns else 0 end) as back_ns,
+         sum(c.est_ns) as est_ns, sum(c.samples) as samples, count(distinct c.run) as units,
+         min(c.function) as function
+  from caused c
+  where c.part = 'request' and c.line is not null
+  group by c.file, c.line
+)
+select cast(l.file as varchar) as file, n.display as path, l.line, t.text, d.name as function,
+       l.front_ns, l.back_ns, l.est_ns, l.samples, l.units
+from lines l
+join file_names n on n.file = l.file
+left join source_lines t on t.file = l.file and t.line = l.line
+left join functions d on d.function = l.function;
+
+-- name: passes
+-- Each pass of the pipeline that ran, over the runs: alone, with the passes
+-- nested in it, and how many times it ran; with the passes it is in, from
+-- the pass list down.
+with ran as (
+  select r.pass, sum(r.self_ns) as self_ns, sum(r.count) as runs
+  from run_passes r join scope_runs s on s.run = r.run
+  group by r.pass
+),
+nested as (
+  select c.ancestor as pass, sum(r.self_ns) as incl_ns
+  from pass_closure c join ran r on r.pass = c.pass
+  group by c.ancestor
+),
+named as (
+  select pass, name || case when occurrence > 1 then ' #' || cast(occurrence as varchar) else '' end as name, parent
+  from pass_nodes
+),
+within as (
+  select c.pass, string_agg(a.name, ' / ' order by c.distance desc) as within
+  from pass_closure c join named a on a.pass = c.ancestor
+  where c.distance > 0
+  group by c.pass
+)
+select cast(n.pass as varchar) as pass, n.name, p.name as parent, w.within, r.self_ns, d.incl_ns, r.runs
+from ran r
+join nested d on d.pass = r.pass
+join named n on n.pass = r.pass
+join named p on p.pass = n.parent
+join within w on w.pass = r.pass
+where r.runs > 0 or d.incl_ns > 0;
