@@ -74,6 +74,29 @@ impl Db {
         Ok(db)
     }
 
+    /// What is written in files, left out: queries then tell no line's text.
+    pub fn without_source_text(&self) -> Result<()> {
+        use datafusion::datasource::MemTable;
+        use std::sync::Arc;
+        let df = self.block(self.ctx.table("source_lines"))?;
+        let schema = Arc::new(datafusion::arrow::datatypes::Schema::new(
+            df.schema()
+                .as_arrow()
+                .fields()
+                .iter()
+                .map(|f| {
+                    datafusion::arrow::datatypes::Field::new(f.name(), f.data_type().clone(), true)
+                })
+                .collect::<Vec<_>>(),
+        ));
+        self.ctx.deregister_table("source_lines")?;
+        self.ctx.register_table(
+            "source_lines",
+            Arc::new(MemTable::try_new(schema, vec![vec![]])?),
+        )?;
+        Ok(())
+    }
+
     /// Views computed once and kept as tables, for many questions of them;
     /// in the order given, each of those before it as kept.
     pub fn materialize(&self, views: &[&str]) -> Result<()> {

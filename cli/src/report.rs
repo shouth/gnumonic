@@ -14,13 +14,136 @@
 
 use std::fmt::Write;
 
-use crate::headers::Time;
 use crate::invocation::Phase;
-use crate::summary::{
-    BuildStats, Compiler, Health, LeftOut, PassTotal, SessionExit, TimevarTotal, UnitStats,
-    UnmeasuredCompiler,
-};
-use crate::view::{FunctionFact, HeaderFact};
+use crate::summary::{SessionExit, UnmeasuredCompiler};
+
+/// A time of which a part is estimated from samples.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Time {
+    pub ns: u64,
+    pub estimated_ns: u64,
+    pub samples: u64,
+}
+
+/// A function, as the text report lists it.
+pub struct FunctionFact {
+    pub name: String,
+    /// The front end's time in its body and optimization: measured.
+    pub itself_ns: u64,
+    pub units: u32,
+    pub file: Option<String>,
+}
+
+/// A header, as the text report lists it.
+pub struct HeaderFact {
+    pub path: String,
+    pub units: usize,
+    /// The front end's time for it alone, without what it includes: reading
+    /// and the rest, estimated so much of so many samples; not the instances
+    /// its lines request. Then optimizing the functions defined in it, but
+    /// instances.
+    pub itself: Time,
+    pub back_ns: u64,
+    pub bytes: Option<u64>,
+}
+
+/// A template, as the text report lists it.
+pub struct TemplateFact {
+    pub name: String,
+    /// The front end's time with what it requests, without, and the samples
+    /// that tell it.
+    pub ns: u64,
+    pub own_ns: u64,
+    pub samples: u64,
+    /// Optimizing its instances that are functions: measured.
+    pub back_ns: u64,
+    pub units: u32,
+    pub instances: u32,
+    pub file: Option<String>,
+}
+
+pub struct LeftOut {
+    pub runs: usize,
+    /// Their wall times, summed.
+    pub wall_ns: u64,
+}
+
+pub struct Health {
+    /// Function bodies whose time could not be told (their start or end was
+    /// not seen, or an enclosing one ended first), and the time of those
+    /// given up, which no other body has.
+    pub untimed_bodies: u64,
+    pub untimed_ns: u64,
+    /// Units where a pass was left open: gnumonic's marks of passes did not
+    /// match GCC's.
+    pub pass_mismatch_units: usize,
+    /// gnumonic's own time in its callbacks in the compiler runs: measuring
+    /// slows GCC down more than that (GCC's timers, sampling, being called
+    /// after every pass), which is in the times told.
+    pub own_ns: u64,
+    /// Files of the project that changed while the build read them: they are
+    /// not kept, and what is written on their lines is not shown.
+    pub changed_files: Vec<String>,
+}
+
+pub struct BuildStats {
+    /// Wall time of the whole build command.
+    pub wall_ns: u64,
+    pub cpus: usize,
+    pub compiler_runs: usize,
+    pub failed_runs: usize,
+    /// Sum of compiler process wall times.
+    pub compiler_wall_ns: u64,
+    /// Sum of compiler process CPU (user + system) times.
+    pub compiler_cpu_ns: u64,
+    /// Time spent in GCC's garbage collector, summed over compiler processes.
+    pub gc_ns: u64,
+    /// Time during which at least one compiler process was running.
+    pub compiler_busy_ns: u64,
+    /// Average number of compiler processes running while any was running.
+    pub average_parallelism: f64,
+    pub max_parallelism: usize,
+    /// Largest peak RSS of a single compiler process.
+    pub max_peak_rss_bytes: u64,
+    /// Largest sum of the peak RSS of compiler processes running at the same
+    /// time. An upper bound: their peaks need not coincide.
+    pub max_concurrent_rss_bytes: u64,
+}
+
+pub struct UnitStats {
+    /// Index of the unit's record in the session.
+    pub index: usize,
+    /// Main input, relative to the project root when possible.
+    pub source: String,
+    /// When the same source is compiled more than once (e.g. for several
+    /// language standards), the arguments that distinguish this compile.
+    pub variant: Option<String>,
+    pub wall_ns: u64,
+    /// Estimated share of the build's wall time: the unit's running time with
+    /// each instant divided among the compiler processes running then.
+    pub attributed_ns: u64,
+    pub peak_rss_bytes: u64,
+    pub phases: [(Phase, u64); 8],
+    pub errors: bool,
+}
+
+pub struct PassTotal {
+    pub name: String,
+    pub self_ns: u64,
+    pub units: usize,
+}
+
+pub struct TimevarTotal {
+    pub name: String,
+    pub wall_ns: u64,
+    /// What GCC allocated in its collected heap under it.
+    pub ggc_bytes: u64,
+}
+
+pub struct Compiler {
+    pub version: String,
+    pub runs: usize,
+}
 
 /// What a text report tells, as the database's views have it.
 pub struct Data {
@@ -37,7 +160,7 @@ pub struct Data {
     pub unread_timevars: usize,
     pub in_several_ns: u64,
     pub functions: Vec<FunctionFact>,
-    pub templates: Vec<crate::requests::TemplateFact>,
+    pub templates: Vec<TemplateFact>,
     pub headers: Vec<HeaderFact>,
     pub unmeasured_compilers: Vec<UnmeasuredCompiler>,
     pub ccache: bool,

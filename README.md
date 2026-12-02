@@ -40,15 +40,20 @@ Then look at the results:
 
 ```sh
 gnumonic report             # a summary in the terminal
-gnumonic report --html      # an HTML report to explore; open the index.html it names
+gnumonic serve              # the HTML report to explore, at the address it prints
+gnumonic report --html      # the same in one file, to open, send or keep
 ```
+
+The file has the largest of each kind (functions, templates, lines that
+request instances, passes); `gnumonic serve` shows all, and lets you ask
+your own questions of the data in its Query page.
 
 Measurements are kept in `.gnumonic/` in the current directory. To report on
 part of a build, such as your own sources without their dependencies, name its
 paths:
 
 ```sh
-gnumonic report src --exclude src/third_party --html
+gnumonic serve src --exclude src/third_party
 ```
 
 To ask questions of your own, or to let a coding agent ask them, query the

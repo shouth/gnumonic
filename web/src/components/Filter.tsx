@@ -10,11 +10,18 @@
 // that its file is in. With nothing taken in, all rows are shown.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Model } from "../data/model";
+/** A file, by its number. */
+type Sid = number;
 
 /** What the filter needs to know of files: where the preprocessor found them. */
-export type FileGroupSource = Pick<Model, "groupOfFile" | "underOfFile" | "str" | "fileGroups">;
-import type { Sid } from "../data/types";
+export interface FileGroupSource {
+  /** The groups: the directories the preprocessor searched, and those beside the sources and of the system. */
+  fileGroups: { name: string; system: boolean }[];
+  groupOfFile(file: Sid): number | undefined;
+  /** The searched directory a file is in ("" beside the sources). */
+  underOfFile(file: Sid): string | undefined;
+  str(file: Sid): string;
+}
 import { query, setQuery } from "../route";
 
 /** A group, a directory or a file, with what the rows of the list in it come to. */

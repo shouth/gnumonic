@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The report as `gnumonic serve` serves it: each page asks the session's
-// database for what it shows (db/api.ts). Pages come over from the report
-// of view data one by one.
+// The report: each page asks the session's database for what it shows
+// (db/api.ts), of `gnumonic serve` or of the answers baked into a report in
+// one file.
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useHash } from "../route";
 import { named, onMissing } from "../db/api";
 import { Icon } from "../components/ui";
 import { dur } from "../format";
@@ -36,13 +37,8 @@ function parse(hash: string): Page {
 }
 
 function usePage(): Page {
-  const [page, setPage] = useState(() => parse(location.hash));
-  useEffect(() => {
-    const on = () => setPage(parse(location.hash));
-    addEventListener("hashchange", on);
-    return () => removeEventListener("hashchange", on);
-  }, []);
-  return page;
+  const hash = useHash();
+  return useMemo(() => parse(hash), [hash]);
 }
 
 const NAV: { id: Page["page"]; label: string; href: string }[] = [
@@ -74,7 +70,7 @@ function Missing() {
   );
 }
 
-export function ServeApp() {
+export function App() {
   const [build, setBuild] = useState<BuildRow | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {

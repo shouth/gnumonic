@@ -156,8 +156,9 @@ fn has_plugin_headers(cxx: &Path) -> bool {
         .is_file()
 }
 
-/// HTML report: its totals are the text report's, and its pages render.
-fn check_html(dir: &Path, summary: &[u8]) {
+/// HTML report: one file with the pages' answers in it, each one an Arrow
+/// IPC stream once decoded.
+fn check_html(dir: &Path) {
     let html = run(gnumonic(&dir.join("cache")).current_dir(dir).args([
         "report",
         "--html",
@@ -169,29 +170,30 @@ fn check_html(dir: &Path, summary: &[u8]) {
         "{}",
         String::from_utf8_lossy(&html.stderr)
     );
-    let page = dir.join("session/report");
-    assert!(page.join("index.html").is_file() && page.join("data/main.js").is_file());
-    // The sources, as the session kept them: each a part of its own.
-    for n in 0..3 {
-        assert!(
-            page.join(format!("data/source-{n}.js")).is_file(),
-            "source-{n}"
-        );
+    let page = fs::read_to_string(dir.join("session/report.html")).unwrap();
+    assert!(page.contains("<meta name=\"gnumonic-baked\""));
+    let mut answers = 0;
+    for part in page.split("data-q=\"").skip(1) {
+        let (key, rest) = part.split_once("\">").unwrap();
+        let text = &rest[..rest.find('<').unwrap()];
+        use base64::Engine;
+        let packed = base64::engine::general_purpose::STANDARD
+            .decode(text)
+            .unwrap();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&packed[..]), &mut bytes)
+            .unwrap();
+        let reader = datafusion::arrow::ipc::reader::StreamReader::try_new(&bytes[..], None)
+            .unwrap_or_else(|e| panic!("{key}: {e}"));
+        for batch in reader {
+            batch.unwrap_or_else(|e| panic!("{key}: {e}"));
+        }
+        answers += 1;
     }
-    let summary_file = dir.join("summary.json");
-    fs::write(&summary_file, summary).unwrap();
-    let cli = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for (script, args) in [
-        ("tests/html/check.mjs", vec![&page, &summary_file]),
-        ("../web/scripts/render.mjs", vec![&page]),
-    ] {
-        let checked = run(Command::new("node").arg(cli.join(script)).args(args));
-        assert!(
-            checked.status.success(),
-            "{}{}",
-            String::from_utf8_lossy(&checked.stdout),
-            String::from_utf8_lossy(&checked.stderr)
-        );
+    // The overview, lists, and the pages of three units and their sources.
+    assert!(answers > 50, "{answers} answers");
+    for key in ["build", "functions", "run?run=2", "source?file="] {
+        assert!(page.contains(&format!("data-q=\"{key}")), "{key}");
     }
 }
 
@@ -366,14 +368,6 @@ fn check_capture(cxx: &Path) {
     assert_eq!(files.len(), 3, "{files:?}");
     let compressed = |p: &PathBuf| p.to_string_lossy().ends_with(".json.gz");
     assert!(files.iter().all(compressed), "{files:?}");
-    let loaded = gnumonic::summary::load(&dir.join("session"), Default::default(), false).unwrap();
-    let summary = gnumonic::summary::summarize(&loaded);
-    assert_eq!(summary.build.compiler_runs, 3);
-    // Shares are rounded per unit.
-    let share: u64 = summary.units.iter().map(|u| u.attributed_ns).sum();
-    let busy = summary.build.compiler_busy_ns;
-    assert!(share.abs_diff(busy) <= 3, "shares {share} vs busy {busy}");
-
     let report = run(gnumonic(&dir.join("cache")).current_dir(dir).args([
         "report",
         "--top",
@@ -385,8 +379,6 @@ fn check_capture(cxx: &Path) {
     let text = String::from_utf8_lossy(&report.stdout);
     assert!(text.contains("Compile time by phase"), "{text}");
     assert!(text.contains("frontend"), "{text}");
-
-    check_html(dir, &serde_json::to_vec(&summary).unwrap());
 
     // The session's data, queried.
     let query = |sql: &str| -> String {
@@ -406,6 +398,13 @@ fn check_capture(cxx: &Path) {
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
     assert_eq!(query("select count(*) as n from scope_units"), "n\n3\n");
+    // Each run's share of the build's time adds up to the time any ran,
+    // rounded per run.
+    let shares = query("select (select sum(share_ns) from runs) - busy_ns as d from build");
+    let d: i64 = shares.lines().nth(1).unwrap().parse().unwrap();
+    assert!(d.abs() <= 3, "{shares}");
+
+    check_html(dir);
     // The same as the records tell.
     let passes: u64 = recs
         .iter()
@@ -604,14 +603,7 @@ fn check_scope(dir: &Path) {
     let text = fs::read_to_string(dir.join("r.txt")).unwrap();
     assert!(text.contains(": 2 of 3 compiler runs with GCC "), "{text}");
 
-    let (ok, path, _) = gnumonic(&[
-        "report",
-        "a.cc",
-        "--html",
-        "--standalone",
-        "--out",
-        "a.html",
-    ]);
+    let (ok, path, _) = gnumonic(&["report", "a.cc", "--html", "--out", "a.html"]);
     assert!(ok && path == "a.html\n");
     // The answers asked ahead: each gzipped Arrow IPC, by its key.
     let page = fs::read_to_string(dir.join("a.html")).unwrap();
@@ -621,9 +613,12 @@ fn check_scope(dir: &Path) {
         let at = page.find(&start).unwrap_or_else(|| panic!("no {key}")) + start.len();
         let text = &page[at..at + page[at..].find('<').unwrap()];
         use base64::Engine;
-        let packed = base64::engine::general_purpose::STANDARD.decode(text).unwrap();
+        let packed = base64::engine::general_purpose::STANDARD
+            .decode(text)
+            .unwrap();
         let mut bytes = Vec::new();
-        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&packed[..]), &mut bytes).unwrap();
+        std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&packed[..]), &mut bytes)
+            .unwrap();
         bytes
     };
     assert!(answer("build").starts_with(&[0xff; 4]));

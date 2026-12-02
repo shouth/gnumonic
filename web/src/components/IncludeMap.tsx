@@ -14,7 +14,7 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
 import { arrange, highlightNode, pairOf, type Highlight, type IncludeMap as Graph, type MapEdge, type MapFiles, type MapNode } from "../data/includeMap";
-import type { Sid } from "../data/types";
+import type { Sid } from "../data/includeMap";
 import { dur, pathParts, plural } from "../format";
 import { Tooltip, usePointer, useWidth } from "./hooks";
 import { LineLayer, type Curve, type LineLook } from "./lineLayer";

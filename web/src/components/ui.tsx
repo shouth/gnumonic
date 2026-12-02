@@ -5,7 +5,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { PLACEHOLDER, prettyName, reservedParts } from "../names";
 import type { NameParts } from "../format";
-import { href } from "../route";
 
 export function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
   return (
@@ -116,7 +115,7 @@ export function NotFound() {
       {/* A report in one file keeps the largest of each kind. */}
       <PageHead title={baked() ? "Not in this report" : "Not found"} />
       <p>
-        <a href={href.overview}>Back to the overview</a>
+        <a href="#/">Back to the overview</a>
       </p>
     </div>
   );

@@ -2,8 +2,7 @@
 
 use gnumonic::run::{RunArgs, TimevarsMode};
 use gnumonic::scope::Scope;
-use gnumonic::summary::Session;
-use gnumonic::{doctor, html, limits, report, run, setup, sources, summary, view};
+use gnumonic::{doctor, report, run, setup, sources, summary};
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -126,30 +125,30 @@ enum Cmd {
         /// compiler and the system (CMake's try_compile, say).
         #[arg(long)]
         configure_checks: bool,
-        /// Make an HTML report: a directory with the page (index.html) and its
-        /// data, which the page reads as it needs it.
+        /// Make an HTML report in one file, to open, send or keep: the pages
+        /// of `gnumonic serve` with what they show in it, of the largest of
+        /// each kind; `gnumonic serve` shows all.
         #[arg(long, conflicts_with = "brief")]
         html: bool,
-        /// With --html, make one file with the data in it instead, to send
-        /// or keep as one.
-        #[arg(long, requires = "html")]
-        standalone: bool,
-        /// Where to write the report (default: the terminal; with --html, the
-        /// directory <session>/report, or <session>/report.html with
-        /// --standalone).
+        /// Where to write the report (default: the terminal; with --html,
+        /// <session>/report.html).
         #[arg(long, value_name = "PATH")]
         out: Option<PathBuf>,
-        /// With --html, the files whose text the report has, as the build
-        /// read them, with the lines its trees tell of: none, those of the
-        /// project, or all, those from outside of it (like the system's
-        /// headers) too. Mind the licenses of others' files before passing
-        /// a report with them on.
-        #[arg(long, value_enum, value_name = "FILES", default_value_t = view::SourceFiles::Project, requires = "html")]
-        sources: view::SourceFiles,
-        /// How much of the session the HTML report keeps (see --help).
-        #[arg(long, value_name = "[LIST=]N|all", requires = "html", long_help = limits::help())]
-        limit: Vec<String>,
+        /// With --html, the files of the project whose text the report has,
+        /// as the build read them, with what their lines took: those of the
+        /// project, or none (then no line's text either).
+        #[arg(long, value_enum, value_name = "FILES", default_value_t = SourceFiles::Project, requires = "html")]
+        sources: SourceFiles,
     },
+}
+
+/// Which files a report has what is written in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum SourceFiles {
+    /// None: the report tells no line's text either.
+    None,
+    /// Those of the project.
+    Project,
 }
 
 #[derive(clap::Args)]
@@ -179,19 +178,6 @@ struct OfArgs {
     exclude: Vec<PathBuf>,
     #[command(flatten)]
     session: SessionArg,
-}
-
-impl OfArgs {
-    /// The session's directory, and what is read of it.
-    fn load(&self, configure_checks: bool) -> anyhow::Result<(PathBuf, Session)> {
-        let scope = Scope::new(&std::env::current_dir()?, &self.paths, &self.exclude)?;
-        let dir = self.session.dir()?;
-        let session = summary::load(&dir, scope, configure_checks)?;
-        for path in session.check_scope()? {
-            eprintln!("gnumonic: no compiled source is in {}", path.display());
-        }
-        Ok((dir, session))
-    }
 }
 
 // musl's allocator makes queries two to three times slower.
@@ -237,20 +223,12 @@ fn main() -> ExitCode {
             brief,
             configure_checks,
             html,
-            standalone,
             out,
             sources,
-            limit,
-        }) => report_command(
-            &of,
-            top,
-            brief,
-            configure_checks,
-            html.then_some(standalone),
-            sources,
-            out,
-            &limit,
-        ),
+        }) => match html {
+            true => baked_report(&of, configure_checks, sources, out),
+            false => report_command(&of, top, brief, configure_checks, out),
+        },
         None if cli.build.is_empty() => {
             use clap::CommandFactory;
             Cli::command().print_help().ok();
@@ -296,14 +274,26 @@ fn serve_command(of: &OfArgs, port: u16, configure_checks: bool) -> anyhow::Resu
 
 /// The HTML report in one file: the pages' answers asked of the session's
 /// database ahead, as a policy tells (db::bake).
-fn baked_report(of: &OfArgs, configure_checks: bool, out: Option<PathBuf>) -> anyhow::Result<()> {
+fn baked_report(
+    of: &OfArgs,
+    configure_checks: bool,
+    sources: SourceFiles,
+    out: Option<PathBuf>,
+) -> anyhow::Result<()> {
     let dir = of.session.dir()?;
     let scope = Scope::new(&std::env::current_dir()?, &of.paths, &of.exclude)?;
     let _shown = gnumonic::progress::start("writing the report");
     let db = gnumonic::db::query::Db::open(&dir, &scope, configure_checks)?;
     gnumonic::db::report::check_scope(&db, &scope)?;
+    let policy = gnumonic::db::bake::Policy {
+        sources: sources == SourceFiles::Project,
+        ..Default::default()
+    };
+    if !policy.sources {
+        db.without_source_text()?;
+    }
     let started = std::sync::Once::new();
-    let answers = gnumonic::db::bake::bake(&db, &Default::default(), &|_, all| {
+    let answers = gnumonic::db::bake::bake(&db, &policy, &|_, all| {
         started.call_once(|| gnumonic::progress::stage("asking", all));
         gnumonic::progress::tick();
     })?;
@@ -311,7 +301,10 @@ fn baked_report(of: &OfArgs, configure_checks: bool, out: Option<PathBuf>) -> an
     let path = out.unwrap_or_else(|| dir.join("report.html"));
     let size = gnumonic::html::write_baked(&path, &answers)?;
     drop(_shown);
-    eprintln!("gnumonic: wrote the HTML report ({:.1} MB)", size as f64 / 1e6);
+    eprintln!(
+        "gnumonic: wrote the HTML report ({:.1} MB)",
+        size as f64 / 1e6
+    );
     println!("{}", path.display());
     Ok(())
 }
@@ -350,54 +343,22 @@ fn sources_command(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
+/// The text report, to the terminal or a file.
 fn report_command(
     of: &OfArgs,
     top: usize,
     brief: bool,
     configure_checks: bool,
-    // Some with --html: whether standalone.
-    html: Option<bool>,
-    sources: view::SourceFiles,
     out: Option<PathBuf>,
-    limit: &[String],
 ) -> anyhow::Result<()> {
-    let limits = limits::Limits::parse(limit)?;
-    let Some(standalone) = html else {
-        let text = text_report(of, configure_checks, brief, top)?;
-        return match out {
-            Some(path) => std::fs::write(&path, text)
-                .with_context(|| format!("cannot write {}", path.display())),
-            None => {
-                print!("{text}");
-                Ok(())
-            }
-        };
-    };
-    if standalone {
-        return baked_report(of, configure_checks, out);
+    let text = text_report(of, configure_checks, brief, top)?;
+    match out {
+        Some(path) => {
+            std::fs::write(&path, text).with_context(|| format!("cannot write {}", path.display()))
+        }
+        None => {
+            print!("{text}");
+            Ok(())
+        }
     }
-    let _shown = gnumonic::progress::start("writing the report");
-    gnumonic::progress::stage("reading the records", 0);
-    let (dir, session) = of.load(configure_checks)?;
-    gnumonic::progress::stage("summarizing", 0);
-    let summary = summary::summarize(&session);
-    let (form, default) = match standalone {
-        true => (html::Form::Standalone, "report.html"),
-        false => (html::Form::Directory, "report"),
-    };
-    let path = out.unwrap_or_else(|| dir.join(default));
-    // A directory is read as its pages are opened: it can keep all.
-    let limits = match form {
-        html::Form::Directory => limits.otherwise(limits::Limit::All),
-        html::Form::Standalone => limits,
-    };
-    let (size, page) = html::write(&path, form, &session, &summary, &limits, sources)?;
-    drop(_shown);
-    eprintln!(
-        "gnumonic: wrote the HTML report ({:.1} MB)",
-        size as f64 / 1e6
-    );
-    println!("{}", page.display());
-    Ok(())
 }

@@ -3,7 +3,6 @@
 // The per-compiler-process record written by the gnumonic plugin
 // (schema "gnumonic.invocation/11"), and normalization of GCC's timevar report.
 
-use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -826,15 +825,6 @@ impl Timevar {
 }
 
 impl Invocation {
-    /// The self time of the passes by name, over the instances of each.
-    pub fn passes_by_name(&self) -> HashMap<&str, u64> {
-        let mut out: HashMap<&str, u64> = HashMap::new();
-        for p in &self.passes {
-            *out.entry(&p.name).or_default() += p.self_ns;
-        }
-        out
-    }
-
     pub fn from_slice(data: &[u8]) -> Result<Self> {
         #[derive(Deserialize)]
         struct Schema {

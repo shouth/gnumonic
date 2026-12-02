@@ -8,15 +8,13 @@ use datafusion::arrow::compute::{cast, concat_batches};
 use datafusion::arrow::datatypes::{DataType, Float64Type, Int64Type};
 
 use super::query::Db;
-use crate::headers::Time;
 use crate::invocation::Phase;
 use crate::report::Data;
-use crate::requests::TemplateFact;
-use crate::summary::{
-    BuildStats, Compiler, Health, LeftOut, PassTotal, SessionExit, TimevarTotal, UnitStats,
-    UnmeasuredCompiler,
+use crate::report::{
+    BuildStats, Compiler, FunctionFact, HeaderFact, Health, LeftOut, PassTotal, TemplateFact, Time,
+    TimevarTotal, UnitStats,
 };
-use crate::view::{FunctionFact, HeaderFact};
+use crate::summary::{SessionExit, UnmeasuredCompiler};
 
 /// Of the views, a list or each list's `top` rows.
 pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<Data> {

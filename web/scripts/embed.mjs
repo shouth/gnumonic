@@ -36,8 +36,8 @@ const notices = [...packages(Object.keys(own.dependencies))]
   .join("\n\n\n");
 // "--" ends a comment in some parsers.
 const comment = `<!--
-gnumonic HTML report. The CLI replaces the data placeholder with the
-session's view data.
+gnumonic HTML report. The CLI replaces the data placeholder with a mark
+that the page is served, or with the answers baked into it.
 
 It contains the following software:
 

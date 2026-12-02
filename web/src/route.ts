@@ -1,87 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Pages and their URLs (in the hash, so that the report works as a file).
+// Where a page is: in the hash of the URL, so that a report works as a file;
+// with what it keeps of how it is shown in the hash's query.
 
 import { useEffect, useState } from "react";
-
-export type Page =
-  | { page: "overview" }
-  | { page: "units" }
-  /** Functions by time, or by the code they were compiled to. */
-  | { page: "functions"; by: "time" | "code" }
-  | { page: "templates" }
-  | { page: "headers" }
-  /** The lines that request instances of templates. */
-  | { page: "requests" }
-  /** One of them (its row in "request-lines"). */
-  | { page: "requestLine"; line: number }
-  | { page: "passes" }
-  | { page: "unit"; unit: number }
-  | { page: "function"; key: number }
-  | { page: "template"; name: number }
-  | { page: "header"; file: number }
-  /** A pass instance (pass tree node), over all units or in one. */
-  | { page: "pass"; node: number; unit: number | null }
-  /** A file of the project (a row of `sources`), as read by all units or by one. */
-  | { page: "source"; row: number; unit: number | null };
-
-/** A row of something in a URL: a whole number, not below 0. */
-function index(text: string): number | null {
-  return /^\d+$/.test(text) ? Number(text) : null;
-}
-
-export function parse(hash: string): Page {
-  const parts = hash.replace(/^#\/?/, "").split("?")[0].split("/").filter(Boolean);
-  const ids = parts.slice(1).map(index);
-  const n = ids.map((x) => x ?? 0);
-  const ok = !ids.includes(null);
-  switch (parts[0]) {
-    case "units":
-      return parts.length === 2 && ok ? { page: "unit", unit: n[0] } : { page: "units" };
-    case "functions":
-      if (parts.length === 2 && parts[1] === "code") return { page: "functions", by: "code" };
-      return parts.length === 2 && ok ? { page: "function", key: n[0] } : { page: "functions", by: "time" };
-    case "templates":
-      return parts.length === 2 && ok ? { page: "template", name: n[0] } : { page: "templates" };
-    case "headers":
-      return parts.length === 2 && ok ? { page: "header", file: n[0] } : { page: "headers" };
-    case "requests":
-      return parts.length === 2 && ok ? { page: "requestLine", line: n[0] } : { page: "requests" };
-    case "passes":
-      if (parts.length === 4 && parts[2] === "units") {
-        const [node, unit] = [index(parts[1]), index(parts[3])];
-        return node === null || unit === null ? { page: "passes" } : { page: "pass", node, unit };
-      }
-      return parts.length === 2 && ok ? { page: "pass", node: n[0], unit: null } : { page: "passes" };
-    case "sources": {
-      const [row, unit] = [index(parts[1] ?? ""), index(parts[3] ?? "")];
-      if (row === null) return { page: "overview" };
-      return parts.length === 4 && parts[2] === "units" && unit !== null ? { page: "source", row, unit } : { page: "source", row, unit: null };
-    }
-    default:
-      return { page: "overview" };
-  }
-}
-
-export const href = {
-  overview: "#/",
-  units: "#/units",
-  functions: "#/functions",
-  functionsByCode: "#/functions/code",
-  templates: "#/templates",
-  headers: "#/headers",
-  requests: "#/requests",
-  requestLine: (line: number) => `#/requests/${line}`,
-  passes: "#/passes",
-  unit: (u: number) => `#/units/${u}`,
-  fn: (key: number) => `#/functions/${key}`,
-  template: (name: number) => `#/templates/${name}`,
-  header: (f: number) => `#/headers/${f}`,
-  pass: (node: number, unit: number | null = null) => (unit === null ? `#/passes/${node}` : `#/passes/${node}/units/${unit}`),
-  /** A file of the project, at a line. */
-  source: (row: number, unit: number | null = null, line?: number) =>
-    (unit === null ? `#/sources/${row}` : `#/sources/${row}/units/${unit}`) + (line ? `?line=${line}` : ""),
-};
 
 /**
  * What a page keeps of how it is shown (a list's search, order, filter): in
@@ -107,8 +29,13 @@ export function setQuery(values: Record<string, string | string[] | null>) {
   history.replaceState(history.state, "", text ? `${path}?${text}` : path);
 }
 
-export function usePage(): Page {
-  const [page, setPage] = useState(() => parse(location.hash));
+/**
+ * The page's place: the hash without its query, as it changes. Where a page was scrolled to is kept in the history's
+ * entry.
+ */
+export function useHash(): string {
+  const at = () => location.hash.split("?")[0];
+  const [page, setPage] = useState(at);
   useEffect(() => {
     // Where the page was scrolled to, kept in the history's entry: going back to it, it is there again, once the
     // page is as long (what it shows is read as it opens); a page newly gone to starts at its top.
@@ -118,7 +45,7 @@ export function usePage(): Page {
       frame = requestAnimationFrame(() => history.replaceState({ ...(history.state ?? {}), pageTop: window.scrollY }, ""));
     };
     const on = () => {
-      setPage(parse(location.hash));
+      setPage(at());
       const top = (history.state as { pageTop?: number } | null)?.pageTop ?? 0;
       window.scrollTo(0, 0);
       if (top === 0) return;

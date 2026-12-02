@@ -36,7 +36,7 @@ pub fn run(args: Args) -> Result<()> {
         "gnumonic: serving the report of {} (Ctrl-C ends it)",
         args.session.display()
     );
-    let page: Arc<str> = page().into();
+    let page: Arc<str> = crate::html::served().into();
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
         let (db, page) = (Arc::clone(&db), Arc::clone(&page));
@@ -45,14 +45,6 @@ pub fn run(args: Args) -> Result<()> {
         });
     }
     Ok(())
-}
-
-/// The page, told that it is served.
-fn page() -> String {
-    crate::html::page().replace(
-        crate::html::PLACEHOLDER,
-        r#"<meta name="gnumonic-serve" content="1">"#,
-    )
 }
 
 struct Request {

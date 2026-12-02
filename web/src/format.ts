@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { HeaderEntry } from "./data/model";
 
 export function dur(ns: number): string {
   const ms = ns / 1e6;
@@ -93,11 +92,5 @@ export function abbreviate(name: string, max = 90): string {
 }
 /** A time of which a part is estimated from so many samples: as an estimate when that is most of it. */
 export function partlyEstimated(all: number, estimated: number, samples: number): string {
-  return estimated * 2 > all ? estimate(all, samples) : dur(all);
-}
-/** A header's time, as an estimate when mostly estimated from samples. */
-export function headerTime(h: HeaderEntry, which: "own" | "total", back = false): string {
-  const [estimated, samples] = h.estimated[which];
-  const all = h[which] + (back ? h.back[which] : 0);
   return estimated * 2 > all ? estimate(all, samples) : dur(all);
 }

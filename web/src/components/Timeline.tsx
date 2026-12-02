@@ -7,7 +7,6 @@
 // report is not of are drawn the faintest, and cannot be selected.
 
 import { useMemo } from "react";
-import type { Model, PerUnit } from "../data/model";
 
 /** A compiler run on the timeline. Runs the report is of are numbered first, from 0: their numbers select them. */
 export interface TimelineRun {
@@ -21,16 +20,6 @@ export interface TimelineRun {
   link?: string;
 }
 
-/** The runs of a report of the HTML report's data. */
-export function modelRuns(m: Model): TimelineRun[] {
-  const U = m.view.units;
-  const O = m.view.others;
-  return [
-    ...m.units.map((u) => ({ name: m.unitName(u), start: U.start_ns[u], end: U.end_ns[u], inReport: true, errors: U.errors[u], link: href.unit(u) })),
-    ...O.start_ns.map((s, i) => ({ name: O.source[i] < 0 ? "Another compiler" : m.str(O.source[i]), start: s, end: O.end_ns[i], inReport: false, errors: false })),
-  ];
-}
-import { href } from "../route";
 import { dur } from "../format";
 import { Tooltip, usePointer, useWidth } from "./hooks";
 import { HScrollbar, useHZoom, ZoomButtons } from "./hzoom";
@@ -40,7 +29,7 @@ interface Props {
   /** The build's wall time. */
   wall: number;
   /** Units to draw in the accent color, with a value shown on hover. */
-  highlight?: { units: PerUnit; label: string };
+  highlight?: { units: Map<number, number>; label: string };
   lane?: number;
   selected?: ReadonlySet<number> | null;
   onSelect?: (u: number) => void;

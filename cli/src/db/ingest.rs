@@ -127,7 +127,9 @@ pub fn ingest(session: &Path, info: &SessionInfo, out: &Path) -> Result<Ingested
             Some(Found::Dir(d) | Found::System(d)) => Some(d.clone()),
             _ => None,
         });
-        files.found_system.push(matches!(most, Some(Found::System(_))));
+        files
+            .found_system
+            .push(matches!(most, Some(Found::System(_))));
         files.kept.push(state.map(|s| {
             match s {
                 State::Copy(_) => "kept",

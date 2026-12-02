@@ -7,8 +7,8 @@
 // The records stay what the session is; the database can always be made
 // again from them, and is when it is of another version of gnumonic.
 
-pub mod ingest;
 pub mod bake;
+pub mod ingest;
 pub mod key;
 pub mod query;
 pub mod report;

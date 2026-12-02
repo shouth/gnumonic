@@ -5,9 +5,15 @@
 // the project enters them. Which files lead where is told unit by unit, as
 // recorded: two includes that exist in different units make no path.
 
-import { at, once, type Model } from "./model";
-import type { Sid } from "./types";
-import { href } from "../route";
+/** A file, by its number in a map. */
+export type Sid = number;
+
+/** The value of a key, made first where there is none. */
+function at<K, V>(map: Map<K, V>, key: K, make: () => V): V {
+  let v = map.get(key);
+  if (v === undefined) map.set(key, (v = make()));
+  return v;
+}
 
 export type MapKind = "source" | "project" | "external";
 
@@ -50,28 +56,6 @@ export interface MapFiles {
   all(): Sid[];
 }
 
-const filesOfModel = new WeakMap<Model, MapFiles>();
-
-/** The map's files as the report's view data tells them. */
-export function mapFiles(m: Model): MapFiles {
-  let f = filesOfModel.get(m);
-  if (!f) {
-    const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
-    f = {
-      str: m.str,
-      fileName: m.fileName,
-      pages: (n) => {
-        if (n.kind !== "source") return m.headerMap.has(n.file) ? [{ label: "Open page", to: href.header(n.file) }] : [];
-        const of = m.unitsOf(n.file);
-        return of.map((u) => ({ label: of.length === 1 ? "Open page" : m.str(m.view.units.variant[u]) || base(m.unitName(u)), to: href.unit(u) }));
-      },
-      all: () => [...new Set([...m.view.project_graph.from, ...m.view.project_graph.to])],
-    };
-    filesOfModel.set(m, f);
-  }
-  return f;
-}
-
 export interface IncludeMap {
   nodes: Map<Sid, MapNode>;
   edges: MapEdge[];
@@ -94,50 +78,6 @@ export interface Highlight {
   otherUnits?: number;
   alsoOtherwise?: Set<Sid>;
 }
-
-export const buildIncludeMap = once((m: Model): IncludeMap | null => {
-  const G = m.view.project_graph;
-  if (G.from.length === 0) return null;
-  const sources = new Set(m.view.units.source);
-  const nodes = new Map<Sid, MapNode>();
-  const node = (file: Sid, project: boolean) => {
-    let n = nodes.get(file);
-    if (!n) {
-      const kind: MapKind = sources.has(file) ? "source" : project ? "project" : "external";
-      nodes.set(file, (n = { file, kind, column: 0, value: 0, own: 0, back: 0, backOwn: 0, units: new Set() }));
-    }
-    return n;
-  };
-  const edges: MapEdge[] = G.from.map((f, id) => ({ id, from: node(f, true), to: node(G.to[id], G.to_project[id]), units: new Set(), read: new Set() }));
-  const byUnit = new Map<number, MapEdge[]>();
-  for (let i = 0; i < G.unit.length; i++) {
-    const e = edges[G.edge[i]];
-    const u = G.unit[i];
-    e.units.add(u);
-    if (G.read[i]) e.read.add(u);
-    e.from.units.add(u);
-    e.to.units.add(u);
-    const list = byUnit.get(u);
-    if (list) list.push(e);
-    else byUnit.set(u, [e]);
-  }
-  const deepest = layColumns(nodes.values(), edges);
-  for (const n of nodes.values()) {
-    const header = m.included.get(n.file);
-    if (n.kind === "source" || !header) continue;
-    Object.assign(n, timeOf(header));
-  }
-  for (const u of m.units) {
-    const n = nodes.get(m.view.units.source[u]);
-    if (!n) continue;
-    const t = unitTime(m, u);
-    n.value += t.value;
-    n.back += t.back;
-    n.own = n.value;
-    n.backOwn = n.back;
-  }
-  return { nodes, edges, columns: deepest + 2, byUnit };
-});
 
 /** Rows of the queries the map is made of (served). */
 export interface EdgeRow {
@@ -358,19 +298,6 @@ export function highlightNode(map: IncludeMap, n: MapNode): Highlight {
 }
 
 type Times = Pick<MapNode, "value" | "own" | "back" | "backOwn">;
-const NO_TIME: Times = { value: 0, own: 0, back: 0, backOwn: 0 };
-
-/** A header's times, as a node has them: the front end's and optimization. */
-function timeOf(t: { own: number; total: number; back: { own: number; total: number } }): Times {
-  return { value: t.total + t.back.total, own: t.own + t.back.own, back: t.back.total, backOwn: t.back.own };
-}
-
-/** A unit's run, as its source's node has it. */
-function unitTime(m: Model, u: number): Times {
-  const value = m.unitWork(u);
-  const back = m.unitOptimization(u);
-  return { value, own: value, back, backOwn: back };
-}
 
 /** A part of a graph: edges with the units they are in there, and the nodes at their ends, in columns laid out anew. */
 function part(nodes: Iterable<MapNode>, edges: { edge: MapEdge; units: Set<number> }[], time: (n: MapNode) => Times): IncludeMap {
@@ -407,22 +334,6 @@ export function mapAround(map: IncludeMap, file: Sid): IncludeMap | null {
       return bits ? [{ edge, units: unitsIn(bits) }] : [];
     }),
     (x) => x,
-  );
-}
-
-/** The includes of one unit, with the times in it; null when it has none. */
-export function mapOfUnit(m: Model, map: IncludeMap, u: number): IncludeMap | null {
-  const edges = map.byUnit.get(u);
-  if (!edges) return null;
-  const source = m.view.units.source[u];
-  return part(
-    new Set(edges.flatMap((e) => [e.from, e.to])),
-    edges.map((edge) => ({ edge, units: new Set([u]) })),
-    (n) => {
-      if (n.file === source) return unitTime(m, u);
-      const t = m.included.get(n.file)?.byUnit.get(u);
-      return t ? timeOf(t) : NO_TIME;
-    },
   );
 }
 

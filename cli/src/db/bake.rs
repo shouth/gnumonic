@@ -34,6 +34,8 @@ pub struct Policy {
     pub tree_lines: usize,
     /// The ways of a tree of requests kept, the largest first.
     pub ways: usize,
+    /// Whether the pages of the project's files are baked, with their text.
+    pub sources: bool,
 }
 
 impl Default for Policy {
@@ -46,6 +48,7 @@ impl Default for Policy {
             tree_files: 30,
             tree_lines: 50,
             ways: 600,
+            sources: true,
         }
     }
 }
@@ -61,7 +64,10 @@ struct Ask {
 fn ask(name: &'static str, params: &[(&str, &str)]) -> Ask {
     Ask {
         name,
-        params: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+        params: params
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
         cut: false,
     }
 }
@@ -92,7 +98,9 @@ fn form(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'*' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'*' => {
+                out.push(b as char)
+            }
             b' ' => out.push('+'),
             _ => out.push_str(&format!("%{b:02X}")),
         }
@@ -106,7 +114,11 @@ fn ids(db: &Db, sql: &str) -> Result<Vec<String>> {
     for b in db.sql(sql)? {
         let c = cast(b.column(0), &DataType::Utf8)?;
         let c = c.as_string::<i32>();
-        out.extend((0..c.len()).filter(|&i| c.is_valid(i)).map(|i| c.value(i).to_owned()));
+        out.extend(
+            (0..c.len())
+                .filter(|&i| c.is_valid(i))
+                .map(|i| c.value(i).to_owned()),
+        );
     }
     Ok(out)
 }
@@ -150,7 +162,10 @@ fn asks(db: &Db, p: &Policy) -> Result<Vec<Ask>> {
             ),
         )?;
         for f in &files {
-            out.push(ask("caused_in_file", &[("phase", phase), ("file", f), ("run", "")]));
+            out.push(ask(
+                "caused_in_file",
+                &[("phase", phase), ("file", f), ("run", "")],
+            ));
         }
         let lines = ids(
             db,
@@ -159,20 +174,36 @@ fn asks(db: &Db, p: &Policy) -> Result<Vec<Ask>> {
                  where phase = '{phase}' and part = 'request' and line is not null
                    and file in ({})
                  group by file, line order by sum(ns) desc limit {}",
-                if files.is_empty() { "null".to_owned() } else { files.join(", ") },
+                if files.is_empty() {
+                    "null".to_owned()
+                } else {
+                    files.join(", ")
+                },
                 p.tree_lines
             ),
         )?;
         for fl in &lines {
             let (f, l) = fl.split_once(':').context("a line")?;
-            out.push(cut(ask("caused_at", &[("phase", phase), ("file", f), ("line", l), ("run", "")])));
+            out.push(cut(ask(
+                "caused_at",
+                &[("phase", phase), ("file", f), ("line", l), ("run", "")],
+            )));
         }
     }
     // Every unit.
     for run in ids(db, "select run from scope_runs order by run")? {
         let r = [("run", run.as_str())];
         out.push(ask("run", &r));
-        for name in ["phases", "timevars", "compile_parts", "include_edges", "include_edge_runs", "include_files", "include_tree", "whole_passes"] {
+        for name in [
+            "phases",
+            "timevars",
+            "compile_parts",
+            "include_edges",
+            "include_edge_runs",
+            "include_files",
+            "include_tree",
+            "whole_passes",
+        ] {
             out.push(ask(name, &r));
         }
         for phase in ["front", "back"] {
@@ -185,7 +216,10 @@ fn asks(db: &Db, p: &Policy) -> Result<Vec<Ask>> {
         out.push(ask("header", &f));
         out.push(ask("header_units", &f));
         for phase in ["front", "back"] {
-            out.push(ask("caused_in_file", &[("phase", phase), ("file", &file), ("run", "")]));
+            out.push(ask(
+                "caused_in_file",
+                &[("phase", phase), ("file", &file), ("run", "")],
+            ));
         }
     }
     // Every file of the project the session keeps that the report's runs read.
@@ -197,7 +231,7 @@ fn asks(db: &Db, p: &Policy) -> Result<Vec<Ask>> {
                 or f.file in (select r.source from runs r join scope_runs s on s.run = r.run))
          order by f.file",
     )?;
-    for file in sources {
+    for file in sources.into_iter().filter(|_| p.sources) {
         let f = [("file", file.as_str())];
         for name in ["source", "source_text", "source_units"] {
             out.push(ask(name, &f));
@@ -207,22 +241,43 @@ fn asks(db: &Db, p: &Policy) -> Result<Vec<Ask>> {
         }
     }
     // The largest functions, templates and lines.
-    for f in ids(db, &format!("select function from function_cost order by own_ns desc, function limit {}", p.functions))? {
+    for f in ids(
+        db,
+        &format!(
+            "select function from function_cost order by own_ns desc, function limit {}",
+            p.functions
+        ),
+    )? {
         let k = [("function", f.as_str())];
         for name in ["function", "function_units", "function_origins"] {
             out.push(ask(name, &k));
         }
         out.push(cut(ask("function_requests", &k)));
-        out.push(ask("function_inlined", &[("function", &f), ("way", "into")]));
-        out.push(ask("function_inlined", &[("function", &f), ("way", "from")]));
+        out.push(ask(
+            "function_inlined",
+            &[("function", &f), ("way", "into")],
+        ));
+        out.push(ask(
+            "function_inlined",
+            &[("function", &f), ("way", "from")],
+        ));
         out.push(ask("function_passes", &[("function", &f), ("run", "")]));
     }
     for t in ids(
         db,
-        &format!("select template from template_cost order by own_est_ns + passes_ns desc, template limit {}", p.templates),
+        &format!(
+            "select template from template_cost order by own_est_ns + passes_ns desc, template limit {}",
+            p.templates
+        ),
     )? {
         let k = [("template", t.as_str())];
-        for name in ["template", "template_instances", "template_origins", "template_code", "template_inlined"] {
+        for name in [
+            "template",
+            "template_instances",
+            "template_origins",
+            "template_code",
+            "template_inlined",
+        ] {
             out.push(ask(name, &k));
         }
         out.push(cut(ask("template_requests", &k)));
@@ -256,9 +311,17 @@ fn asks(db: &Db, p: &Policy) -> Result<Vec<Ask>> {
     Ok(out)
 }
 
+/// An answer: its question's place among those asked, its key, and its
+/// gzipped Arrow IPC stream.
+type Answer = (usize, String, Vec<u8>);
+
 /// The answers, by key, gzipped Arrow IPC streams: asked on as many threads
 /// as there are CPUs. `tick` is told of each answered.
-pub fn bake(db: &Db, policy: &Policy, tick: &(dyn Fn(usize, usize) + Sync)) -> Result<Vec<(String, Vec<u8>)>> {
+pub fn bake(
+    db: &Db,
+    policy: &Policy,
+    tick: &(dyn Fn(usize, usize) + Sync),
+) -> Result<Vec<(String, Vec<u8>)>> {
     // What the questions ask of again and again, once.
     db.materialize(&[
         "scope_runs",
@@ -278,11 +341,13 @@ pub fn bake(db: &Db, policy: &Policy, tick: &(dyn Fn(usize, usize) + Sync)) -> R
     let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
     // Not more: each question holds what it joins.
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(6);
-    let results: Vec<Result<Vec<(usize, String, Vec<u8>)>>> = std::thread::scope(|s| {
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(6);
+    let results: Vec<Result<Vec<Answer>>> = std::thread::scope(|s| {
         let workers: Vec<_> = (0..threads)
             .map(|_| {
-                s.spawn(|| -> Result<Vec<(usize, String, Vec<u8>)>> {
+                s.spawn(|| -> Result<Vec<Answer>> {
                     let mut out = Vec::new();
                     loop {
                         let i = next.fetch_add(1, Ordering::Relaxed);
@@ -290,7 +355,11 @@ pub fn bake(db: &Db, policy: &Policy, tick: &(dyn Fn(usize, usize) + Sync)) -> R
                         let rows = db
                             .named(a.name, &a.params)
                             .with_context(|| key(a.name, &a.params))?;
-                        let rows = if a.cut { cut_ways(rows, policy.ways)? } else { rows };
+                        let rows = if a.cut {
+                            cut_ways(rows, policy.ways)?
+                        } else {
+                            rows
+                        };
                         out.push((i, key(a.name, &a.params), gzip(&ipc(&rows)?)?));
                         tick(done.fetch_add(1, Ordering::Relaxed) + 1, asks.len());
                     }
@@ -298,7 +367,10 @@ pub fn bake(db: &Db, policy: &Policy, tick: &(dyn Fn(usize, usize) + Sync)) -> R
                 })
             })
             .collect();
-        workers.into_iter().map(|w| w.join().expect("a baking thread")).collect()
+        workers
+            .into_iter()
+            .map(|w| w.join().expect("a baking thread"))
+            .collect()
     });
     let mut all = Vec::new();
     for r in results {
@@ -307,7 +379,11 @@ pub fn bake(db: &Db, policy: &Policy, tick: &(dyn Fn(usize, usize) + Sync)) -> R
     all.sort_by_key(|(i, _, _)| *i);
     // The same question asked twice is kept once.
     let mut seen = std::collections::HashSet::new();
-    Ok(all.into_iter().filter(|(_, k, _)| seen.insert(k.clone())).map(|(_, k, v)| (k, v)).collect())
+    Ok(all
+        .into_iter()
+        .filter(|(_, k, _)| seen.insert(k.clone()))
+        .map(|(_, k, v)| (k, v))
+        .collect())
 }
 
 fn gzip(bytes: &[u8]) -> Result<Vec<u8>> {
@@ -355,7 +431,10 @@ pub fn cut_ways(rows: Rows, keep: usize) -> Result<Rows> {
     let batch = concat_batches(&schema, &batches)?;
     let n = batch.num_rows();
     if n <= keep {
-        return Ok(Rows { schema, batches: vec![batch] });
+        return Ok(Rows {
+            schema,
+            batches: vec![batch],
+        });
     }
     let column = |name: &str| schema.index_of(name).ok().map(|i| batch.column(i).clone());
     let path = column("path").context("no path")?;
@@ -363,7 +442,12 @@ pub fn cut_ways(rows: Rows, keep: usize) -> Result<Rows> {
     let (path, parent) = (path.as_string::<i32>(), parent.as_string::<i32>());
     let index: HashMap<&str, usize> = (0..n).map(|i| (path.value(i), i)).collect();
     let up: Vec<Option<usize>> = (0..n)
-        .map(|i| parent.is_valid(i).then(|| index.get(parent.value(i)).copied()).flatten())
+        .map(|i| {
+            parent
+                .is_valid(i)
+                .then(|| index.get(parent.value(i)).copied())
+                .flatten()
+        })
         .collect();
     // The columns that add up, and those of which the most is told.
     let numeric: Vec<(usize, bool)> = schema
@@ -377,7 +461,9 @@ pub fn cut_ways(rows: Rows, keep: usize) -> Result<Rows> {
         .iter()
         .map(|&(i, _)| {
             let a = batch.column(i).as_primitive::<Int64Type>();
-            (0..n).map(|r| if a.is_valid(r) { a.value(r) } else { 0 }).collect()
+            (0..n)
+                .map(|r| if a.is_valid(r) { a.value(r) } else { 0 })
+                .collect()
         })
         .collect();
     // Each with all below it: children after their parents' totals are known
@@ -406,7 +492,11 @@ pub fn cut_ways(rows: Rows, keep: usize) -> Result<Rows> {
     for &i in &order {
         if let Some(p) = up[i] {
             for (c, &(_, most)) in numeric.iter().enumerate() {
-                total[c][p] = if most { total[c][p].max(total[c][i]) } else { total[c][p] + total[c][i] };
+                total[c][p] = if most {
+                    total[c][p].max(total[c][i])
+                } else {
+                    total[c][p] + total[c][i]
+                };
             }
         }
     }
@@ -440,15 +530,23 @@ pub fn cut_ways(rows: Rows, keep: usize) -> Result<Rows> {
         if kept[i] || !up[i].is_none_or(|p| kept[p]) {
             continue;
         }
-        let e = others.entry(up[i]).or_insert_with(|| (0, vec![0; numeric.len()]));
+        let e = others
+            .entry(up[i])
+            .or_insert_with(|| (0, vec![0; numeric.len()]));
         e.0 += 1;
         for (c, &(_, most)) in numeric.iter().enumerate() {
-            e.1[c] = if most { e.1[c].max(total[c][i]) } else { e.1[c] + total[c][i] };
+            e.1[c] = if most {
+                e.1[c].max(total[c][i])
+            } else {
+                e.1[c] + total[c][i]
+            };
         }
     }
     let rows_kept: Vec<u32> = (0..n as u32).filter(|&i| kept[i as usize]).collect();
     let taken = take_rows(&batch, &rows_kept)?;
-    let mut groups: Vec<(Option<usize>, (usize, Vec<i64>))> = others.into_iter().collect();
+    // Of each way kept (or the top): how many below it are cut, and their columns.
+    type Cut = (Option<usize>, (usize, Vec<i64>));
+    let mut groups: Vec<Cut> = others.into_iter().collect();
     groups.sort_by_key(|(p, _)| *p);
     let m = groups.len();
     let columns = schema
@@ -458,12 +556,31 @@ pub fn cut_ways(rows: Rows, keep: usize) -> Result<Rows> {
         .map(|(i, f)| -> ArrayRef {
             let text = |v: Vec<Option<String>>| Arc::new(StringArray::from(v)) as ArrayRef;
             match f.name().as_str() {
-                "path" => text(groups.iter().map(|(p, _)| Some(format!("{}~others", p.map_or("", |p| path.value(p))))).collect()),
-                "parent" => text(groups.iter().map(|(p, _)| p.map(|p| path.value(p).to_owned())).collect()),
+                "path" => text(
+                    groups
+                        .iter()
+                        .map(|(p, _)| Some(format!("{}~others", p.map_or("", |p| path.value(p)))))
+                        .collect(),
+                ),
+                "parent" => text(
+                    groups
+                        .iter()
+                        .map(|(p, _)| p.map(|p| path.value(p).to_owned()))
+                        .collect(),
+                ),
                 "kind" => text(groups.iter().map(|_| Some("others".to_owned())).collect()),
-                "name" => text(groups.iter().map(|(_, (k, _))| Some(format!("{k} other{}", if *k == 1 { "" } else { "s" }))).collect()),
+                "name" => text(
+                    groups
+                        .iter()
+                        .map(|(_, (k, _))| {
+                            Some(format!("{k} other{}", if *k == 1 { "" } else { "s" }))
+                        })
+                        .collect(),
+                ),
                 _ => match numeric.iter().position(|&(c, _)| c == i) {
-                    Some(c) => Arc::new(Int64Array::from(groups.iter().map(|(_, (_, v))| v[c]).collect::<Vec<_>>())),
+                    Some(c) => Arc::new(Int64Array::from(
+                        groups.iter().map(|(_, (_, v))| v[c]).collect::<Vec<_>>(),
+                    )),
                     None => new_null_array(f.data_type(), m),
                 },
             }
@@ -471,7 +588,10 @@ pub fn cut_ways(rows: Rows, keep: usize) -> Result<Rows> {
         .collect::<Vec<_>>();
     let synthetic = RecordBatch::try_new(schema.clone(), columns)?;
     let batch = concat_batches(&schema, &[taken, synthetic])?;
-    Ok(Rows { schema, batches: vec![batch] })
+    Ok(Rows {
+        schema,
+        batches: vec![batch],
+    })
 }
 
 fn take_rows(batch: &RecordBatch, rows: &[u32]) -> Result<RecordBatch> {
@@ -490,9 +610,16 @@ mod tests {
 
     #[test]
     fn keys_sort_parameters() {
-        let p = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        let p = |v: &[(&str, &str)]| {
+            v.iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(key("build", &[]), "build");
-        assert_eq!(key("caused_files", &p(&[("run", ""), ("phase", "front")])), "caused_files?phase=front&run=");
+        assert_eq!(
+            key("caused_files", &p(&[("run", ""), ("phase", "front")])),
+            "caused_files?phase=front&run="
+        );
         assert_eq!(key("x", &p(&[("file", "-12")])), "x?file=-12");
     }
 
@@ -519,9 +646,18 @@ mod tests {
             ],
         )
         .unwrap();
-        let cut = cut_ways(Rows { schema, batches: vec![batch] }, 2).unwrap();
+        let cut = cut_ways(
+            Rows {
+                schema,
+                batches: vec![batch],
+            },
+            2,
+        )
+        .unwrap();
         let b = &cut.batches[0];
-        let paths: Vec<&str> = (0..b.num_rows()).map(|i| b.column(0).as_string::<i32>().value(i)).collect();
+        let paths: Vec<&str> = (0..b.num_rows())
+            .map(|i| b.column(0).as_string::<i32>().value(i))
+            .collect();
         assert_eq!(paths, ["a", "b", "~others", "a~others"]);
         let ns = b.column(4).as_primitive::<Int64Type>();
         // All the time is still there: 10 + 5 + 1 + 2.

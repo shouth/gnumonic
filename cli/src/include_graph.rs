@@ -16,13 +16,11 @@
 //
 // and is left unresolved when there is none or more than one such file.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
-
 use crate::invocation::Invocation;
-use crate::paths::{Project, normalize};
+use crate::paths::normalize;
 
 /// An #include directive of a unit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,68 +122,6 @@ pub fn edges(r: &Invocation) -> Vec<Edge> {
     out
 }
 
-/// The includes the project's files have, by unit: of other project files and
-/// of the headers outside of it. What those include is not part of it.
-#[derive(Default)]
-pub struct ProjectGraph {
-    edges: HashMap<(i64, i64), u32>,
-    columns: ProjectGraphColumns,
-}
-
-#[derive(Serialize, Default)]
-pub struct ProjectGraphColumns {
-    /// The files an include is in and names (string indices).
-    from: Vec<i64>,
-    to: Vec<i64>,
-    /// Whether the named file is one of the project.
-    to_project: Vec<bool>,
-    /// The edges of each unit, and whether one of their directives read the
-    /// file (or else it was already read).
-    unit: Vec<u32>,
-    edge: Vec<u32>,
-    read: Vec<bool>,
-}
-
-impl ProjectGraph {
-    /// Adds a unit. `sid` interns a path as shown.
-    pub fn add(
-        &mut self,
-        unit: u32,
-        r: &Invocation,
-        project: &Project,
-        mut sid: impl FnMut(&str) -> i64,
-    ) {
-        let display = |path: &Path| project.display("/", &path.display().to_string());
-        let mut here: BTreeMap<u32, bool> = BTreeMap::new();
-        for e in edges(r) {
-            let Some(to) = &e.to else { continue };
-            let from = display(&e.from);
-            let to = display(to);
-            if !project.contains(&from) || from == to {
-                continue;
-            }
-            let key = (sid(&from), sid(&to));
-            let c = &mut self.columns;
-            let id = *self.edges.entry(key).or_insert_with(|| {
-                c.from.push(key.0);
-                c.to.push(key.1);
-                c.to_project.push(project.contains(&to));
-                c.from.len() as u32 - 1
-            });
-            *here.entry(id).or_default() |= e.read;
-        }
-        for (edge, read) in here {
-            self.columns.unit.push(unit);
-            self.columns.edge.push(edge);
-            self.columns.read.push(read);
-        }
-    }
-
-    pub fn columns(self) -> ProjectGraphColumns {
-        self.columns
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,55 +192,6 @@ mod tests {
         assert_eq!(e[2].to, Some(PathBuf::from("/p/src/x.h")));
         assert!(!e[2].read);
         assert_eq!(e[3].to, None);
-    }
-
-    #[test]
-    fn the_projects_includes() {
-        // a.cc includes x.h and <v> twice; <v>'s own includes are not listed.
-        let r = record(
-            &["/p/src/x.h", "/usr/include/v", "/usr/include/w"],
-            serde_json::json!([[0, -1, 1], [1, 0, 1], [2, 1, 1]]),
-            serde_json::json!([
-                [-1, "include", "x.h", 0, 1, 0],
-                [0, "include", "v", 1, 1, 1],
-                [1, "include", "w", 1, 1, 2],
-                [-1, "include", "v", 1, 2, -1],
-                [-1, "include", "v", 1, 3, -1]
-            ]),
-        );
-        let project = Project::new(Path::new("/p"), Default::default());
-        let mut names = Vec::new();
-        let mut g = ProjectGraph::default();
-        for unit in 0..2 {
-            let sid = |s: &str| {
-                names.iter().position(|n| n == s).unwrap_or_else(|| {
-                    names.push(s.to_owned());
-                    names.len() - 1
-                }) as i64
-            };
-            g.add(unit, &r, &project, sid);
-        }
-        let c = g.columns();
-        let edges: Vec<_> = (0..c.from.len())
-            .map(|i| {
-                (
-                    names[c.from[i] as usize].as_str(),
-                    names[c.to[i] as usize].as_str(),
-                    c.to_project[i],
-                )
-            })
-            .collect();
-        assert_eq!(
-            edges,
-            [
-                ("src/a.cc", "src/x.h", true),
-                ("src/x.h", "/usr/include/v", false),
-                ("src/a.cc", "/usr/include/v", false)
-            ]
-        );
-        assert_eq!(c.unit, [0, 0, 0, 1, 1, 1]);
-        assert_eq!(c.edge, [0, 1, 2, 0, 1, 2]);
-        assert_eq!(c.read, [true, true, false, true, true, false]);
     }
 
     #[test]
