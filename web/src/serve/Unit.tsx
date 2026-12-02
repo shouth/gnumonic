@@ -10,6 +10,7 @@ import { bytes, dur, pct } from "../format";
 import { CompileTree } from "./CompileTree";
 import { useNamed } from "./hooks";
 import { Includes, Timers } from "./shared";
+import { FileViews, sourceHref } from "./Source";
 
 interface RunRow {
   run: string;
@@ -57,6 +58,7 @@ export function UnitPage({ run, wall }: { run: string; wall: number }) {
         kind="unit"
         title={u.name}
         mono
+        views={u.source ? <FileViews times={`#/units/${run}`} source={sourceHref(u.source, run)} shown="times" /> : undefined}
         sub={
           <>
             {u.compiles > 1 && <>One of {u.compiles} compiles of {u.source_name} </>}

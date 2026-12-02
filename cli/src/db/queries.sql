@@ -764,3 +764,115 @@ join picked s on s.run = r.run
 join pass_closure c on c.pass = r.pass
 where c.ancestor = cast($pass as bigint)
 group by r.pass;
+
+-- name: source
+-- A file ($file) as the source page shows it: its path, whether the session
+-- keeps what is in it, and its own time as the Headers list has it where it
+-- is a header.
+select cast(f.file as varchar) as file, n.display as path, n.project, f.kept,
+       h.file is not null as header, h.front_ns + h.passes_ns as own_ns, h.est_ns, h.est_samples
+from files f
+join file_names n on n.file = f.file
+left join header_cost h on h.file = f.file
+where f.file = cast($file as bigint);
+
+-- name: source_text
+-- What is in a file ($file), line by line, as the build read it.
+select line, text from source_lines where file = cast($file as bigint) order by line;
+
+-- name: source_units
+-- The report's runs that read a file ($file): its source or by #include.
+select cast(r.run as varchar) as run, n.name
+from runs r
+join scope_runs s on s.run = r.run
+join run_names n on n.run = r.run
+where r.source = cast($file as bigint)
+   or r.run in (select run from include_nodes where file = cast($file as bigint))
+order by n.name;
+
+-- name: source_parts
+-- What a file's ($file) lines took, in one run ($run) or all (''): the
+-- bodies of the functions defined in it and their optimization, of those
+-- its lines request too ('body', from line to end_line, by where they
+-- start), what lines request ('requests', with the instances requested
+-- first), what it declares and reading it ('declarations', 'reading', no
+-- line).
+with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int)),
+here as (
+  select c.* from caused c join picked k on k.run = c.run where c.file = cast($file as bigint)
+),
+firsts as (
+  select q.place_line as line, count(distinct q.instance) as instances
+  from request_nodes q
+  join picked k on k.run = q.run
+  join request_nodes p on p.run = q.run and p.node = q.parent
+  where q.place_file = cast($file as bigint) and q.on_instance and not p.on_instance
+  group by q.place_line
+)
+select 'body' as part, f.line, max(f.end_line) as end_line,
+       cast(coalesce(min(case when f.placed_itself then f.function end), min(f.function)) as varchar) as function,
+       coalesce(min(case when f.placed_itself then d.name end), min(d.name)) as name,
+       sum(case when r.requests then coalesce(f.body_ns, 0) else 0 end) as front_ns, sum(f.passes_ns) as back_ns,
+       cast(0 as bigint) as est_ns, cast(0 as bigint) as samples, cast(0 as bigint) as instances
+from run_functions f
+join picked k on k.run = f.run
+join runs r on r.run = f.run
+join functions d on d.function = f.function
+where f.file = cast($file as bigint) and f.placed_file = cast($file as bigint)
+group by f.line
+union all
+select 'requests', h.line, cast(null as int), cast(null as varchar), cast(null as varchar),
+       sum(case when h.phase = 'front' then h.ns else 0 end), sum(case when h.phase = 'back' then h.ns else 0 end),
+       sum(h.est_ns), sum(h.samples), coalesce(min(f.instances), 0)
+from here h left join firsts f on f.line = h.line
+where h.part = 'request' and h.line is not null
+group by h.line
+union all
+select 'declarations', cast(null as int), cast(null as int), cast(null as varchar), cast(null as varchar),
+       sum(h.ns), cast(0 as bigint), sum(h.est_ns), sum(h.samples), cast(0 as bigint)
+from here h where h.part = 'declarations'
+union all
+select 'reading', cast(null as int), cast(null as int), cast(null as varchar), cast(null as varchar),
+       sum(i.own_ns), cast(0 as bigint), cast(0 as bigint), cast(0 as bigint), cast(0 as bigint)
+from include_nodes i join picked k on k.run = i.run where i.file = cast($file as bigint);
+
+-- name: source_includes
+-- A file's ($file) #include lines, in one run ($run) or all (''): the file
+-- each names, how the project includes it, whether its source is kept, and
+-- the runs that read it there and that read nothing there (it was read
+-- before).
+with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int)),
+each as (
+  select d.run, d.line, d.to_file, bool_or(d.read) as read
+  from include_directives d join picked k on k.run = d.run
+  where d.from_file = cast($file as bigint)
+  group by d.run, d.line, d.to_file
+)
+select e.line, cast(e.to_file as varchar) as file, coalesce(sp.spelled, n.display, '?') as name,
+       coalesce(f.kept = 'kept', false) as kept,
+       count(distinct case when e.read then e.run end) as read,
+       count(distinct case when not e.read then e.run end) as skipped
+from each e
+left join file_names n on n.file = e.to_file
+left join files f on f.file = e.to_file
+left join file_spelled sp on sp.file = e.to_file
+group by e.line, e.to_file, sp.spelled, n.display, f.kept;
+
+-- name: source_includers
+-- The #include lines of other files that name a file ($file), in one run
+-- ($run) or all (''): where, and the runs that read it there and that read
+-- nothing there.
+with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int)),
+each as (
+  select d.run, d.from_file, d.line, bool_or(d.read) as read
+  from include_directives d join picked k on k.run = d.run
+  where d.to_file = cast($file as bigint)
+  group by d.run, d.from_file, d.line
+)
+select cast(e.from_file as varchar) as file, n.display as path, coalesce(f.kept = 'kept', false) as kept, e.line,
+       count(distinct case when e.read then e.run end) as read,
+       count(distinct case when not e.read then e.run end) as skipped
+from each e
+join file_names n on n.file = e.from_file
+left join files f on f.file = e.from_file
+group by e.from_file, n.display, f.kept, e.line;

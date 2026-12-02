@@ -15,9 +15,10 @@ import { FunctionPage } from "./Function";
 import { TemplatePage } from "./Template";
 import { LinePage } from "./Line";
 import { PassPage } from "./Pass";
+import { SourcePage } from "./Source";
 import { FunctionsPage, HeadersPage, PassesPage, RequestsPage, TemplatesPage, UnitsPage } from "./Lists";
 
-type Page = { page: "overview" | "units" | "headers" | "templates" | "requests" | "functions" | "passes" | "unit" | "header" | "function" | "template" | "line" | "pass"; line?: number; run?: string; by?: "code"; id?: string };
+type Page = { page: "overview" | "units" | "headers" | "templates" | "requests" | "functions" | "passes" | "unit" | "header" | "function" | "template" | "line" | "pass" | "source"; line?: number; run?: string; by?: "code"; id?: string };
 
 const PAGES = new Set<Page["page"]>(["units", "headers", "templates", "requests", "functions", "passes"]);
 
@@ -29,6 +30,7 @@ function parse(hash: string): Page {
   if (first === "functions" && second) return { page: "function", id: decodeURIComponent(second) };
   if (first === "templates" && second) return { page: "template", id: decodeURIComponent(second) };
   if (first === "requests" && second && rest[0]) return { page: "line", id: decodeURIComponent(second), line: Number(rest[0]) };
+  if (first === "sources" && second) return { page: "source", id: decodeURIComponent(second), run: rest[0] === "units" ? rest[1] ?? "" : "" };
   if (first === "passes" && second) return { page: "pass", id: decodeURIComponent(second), run: rest[0] === "units" ? rest[1] ?? "" : "" };
   return PAGES.has(first as Page["page"]) ? { page: first as Page["page"] } : { page: "overview" };
 }
@@ -109,7 +111,9 @@ export function ServeApp() {
         </div>
       </header>
       <main>
-        {page.page === "line" ? (
+        {page.page === "source" ? (
+          <SourcePage key={`${page.id}/${page.run}`} file={page.id!} run={page.run ?? ""} />
+        ) : page.page === "line" ? (
           <LinePage key={`${page.id}:${page.line}`} file={page.id!} line={page.line!} compile={build.compile_ns} />
         ) : page.page === "pass" ? (
           <PassPage key={`${page.id}/${page.run}`} pass={page.id!} run={page.run ?? ""} compile={build.compile_ns} />

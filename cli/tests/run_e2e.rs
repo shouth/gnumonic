@@ -556,6 +556,12 @@ fn check_serve(dir: &Path) {
         "pass_units?pass=0",
         "pass_functions?pass=0&run=",
         "pass_nested?pass=0&run=0",
+        "source?file=0",
+        "source_text?file=0",
+        "source_units?file=0",
+        "source_parts?file=0&run=",
+        "source_includes?file=0&run=0",
+        "source_includers?file=0&run=",
         "whole_passes?run=",
         "function_passes?run=0&function=0",
     ] {

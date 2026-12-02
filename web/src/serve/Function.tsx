@@ -351,6 +351,7 @@ function Origins({ fn }: { fn: string }) {
         const label = r.path ? `${r.path}:${r.line}` : "where, not known";
         p = node(label, r.path ? "place" : "part", 0);
         p.name = label;
+        if (r.file && r.path) p.link = `#/sources/${r.file}?line=${r.line}`;
         if (r.text) {
           p.gloss = r.text.trim();
           p.glossIsCode = true;

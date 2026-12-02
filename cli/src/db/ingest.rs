@@ -956,6 +956,10 @@ fn functions(
         t.asm_name.push(f.asm_name.map(str::to_owned));
         t.clone_suffix
             .push((name.len() < f.name.len()).then(|| f.name[name.len()..].to_owned()));
+        t.file.push(file_id);
+        t.line.push(f.line as i32);
+        t.end_line
+            .push(f.body.map(|b| b.end_line as i32).filter(|&l| l > 0));
         t.passes_ns.push(ns(f.passes_ns));
         t.main_ns.push(ns(main_ns));
         t.body_ns.push(f.body.map(|b| ns(b.self_ns)));

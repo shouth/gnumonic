@@ -373,6 +373,13 @@ table! {
         asm_name: Option<String>,
         /// Of a clone (".isra.0", ".constprop.1"), what tells it from the function.
         clone_suffix: Option<String>,
+        /// Where this run has it defined: the file, and the lines its body
+        /// spans. Functions of the same structure defined in different files
+        /// (a struct of the same name in two headers) are one function, whose
+        /// functions.file is where it was first seen.
+        file: Option<i64>,
+        line: i32,
+        end_line: Option<i32>,
         /// The optimization passes' time on it.
         passes_ns: i64,
         /// The part of passes_ns in all_passes, where GCC optimizes and generates
