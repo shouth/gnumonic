@@ -51,6 +51,17 @@ paths:
 gnumonic report src --exclude src/third_party --html
 ```
 
+To ask questions of your own, or to let a coding agent ask them, query the
+measurements with SQL:
+
+```sh
+gnumonic query "select name, own_ns, units from function_cost order by own_ns desc limit 10"
+gnumonic schema             # the tables and views, and what each column is
+```
+
+The tables are Parquet files in the session's `db/` directory, which DuckDB,
+pandas and polars read as well.
+
 `gnumonic --help` lists every command and option.
 
 The HTML report shows how the project's headers get into its units, and which

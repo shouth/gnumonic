@@ -294,7 +294,7 @@ pub fn load_heads(dir: &Path) -> Result<Session> {
     })
 }
 
-fn load_info(dir: &Path) -> Result<SessionInfo> {
+pub fn load_info(dir: &Path) -> Result<SessionInfo> {
     let path = dir.join("session.json");
     let session: SessionInfo = serde_json::from_slice(
         &fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?,

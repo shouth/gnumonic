@@ -39,6 +39,8 @@ pub struct Edge {
     pub line: i64,
     /// Whether the directive read the file; false when nothing was read.
     pub read: bool,
+    /// The include node it entered, when it read the file.
+    pub node: Option<usize>,
 }
 
 /// What libcpp's search for a directive's file depends on: the directive,
@@ -116,6 +118,7 @@ pub fn edges(r: &Invocation) -> Vec<Edge> {
             angle: *angle != 0,
             line: *line,
             read: *target >= 0,
+            node: usize::try_from(*target).ok(),
         });
     }
     out

@@ -347,7 +347,7 @@ pub fn group_key(name: &str) -> (String, bool) {
 /// (inline functions, instances) are told by their mangled names; others by
 /// where they are defined, too: internal ones, and those of different programs
 /// (main).
-fn identity(f: &Function, file: Option<&str>) -> String {
+pub fn identity(f: &Function, file: Option<&str>) -> String {
     let base = match (f.identity, f.asm_name) {
         (Some(identity), _) => format!("#{identity:016x}"),
         (None, Some(asm)) => strip_clone_suffix(asm).to_owned(),
@@ -364,7 +364,7 @@ fn identity(f: &Function, file: Option<&str>) -> String {
 
 /// GCC names clones "<name>.isra.0", "<name>.constprop.1", "<name>.part.0",
 /// "<name>.cold". A '.' can be in a name, too, as of an ellipsis or a number.
-fn strip_clone_suffix(name: &str) -> &str {
+pub fn strip_clone_suffix(name: &str) -> &str {
     let word = |s: &str| {
         !s.is_empty()
             && s.chars()

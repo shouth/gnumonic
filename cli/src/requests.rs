@@ -1419,7 +1419,7 @@ pub fn analyze<'a>(
 }
 
 /// From the CPU time of a unit's samples to the time measured of its front end.
-fn scale(r: &Invocation) -> f64 {
+pub fn scale(r: &Invocation) -> f64 {
     let Some(req) = &r.requests else { return 0.0 };
     let sampled = req.lexing_ns + req.lost_ns + req.nodes.iter().map(|n| n.2).sum::<u64>();
     let of = |times: [(Phase, u64); 8]| {

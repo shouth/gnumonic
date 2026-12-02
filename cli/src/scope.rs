@@ -117,6 +117,21 @@ impl Scope {
         }))
     }
 
+    /// The directories and files it is of, then those it leaves out (true), each
+    /// as given and, where that is another path, without symbolic links.
+    pub fn prefixes(&self) -> Vec<(PathBuf, bool)> {
+        let of = |places: &[Place], exclude: bool| -> Vec<(PathBuf, bool)> {
+            places
+                .iter()
+                .flat_map(|p| std::iter::once(p.path.clone()).chain(p.real.clone()))
+                .map(|p| (p, exclude))
+                .collect()
+        };
+        let mut all = of(&self.paths, false);
+        all.extend(of(&self.exclude, true));
+        all
+    }
+
     pub fn named(&self) -> Option<Named> {
         let names = |places: &[Place]| -> Vec<String> {
             places

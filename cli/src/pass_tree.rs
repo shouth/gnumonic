@@ -66,7 +66,7 @@ impl PassTree {
 }
 
 /// GCC's names of its top-level pass lists.
-fn list_name(list: &str) -> &str {
+pub fn list_name(list: &str) -> &str {
     match list {
         "lowering" => "all_lowering_passes",
         "small_ipa" => "all_small_ipa_passes",

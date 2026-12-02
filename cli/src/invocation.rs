@@ -945,7 +945,7 @@ impl Invocation {
     }
 
     /// Start of each phase, then the end of the last.
-    fn phase_bounds(&self) -> [u64; 9] {
+    pub fn phase_bounds(&self) -> [u64; 9] {
         let m = &self.phase_marks;
         let marks = [
             Some(self.time.start_ns),

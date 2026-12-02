@@ -14,8 +14,24 @@ version=${GNUMONIC_VERSION:-$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)}
 name=gnumonic-v${version%%+*}-$target
 out=target/package
 
-cargo build --release --locked --target "$target"
-binary=target/$target/release/gnumonic
+# C in the query engine (zstd) and the allocator: for musl, musl's compiler,
+# or the system's without _FORTIFY_SOURCE, which needs glibc.
+case $target in
+*-musl)
+  var=CC_$(echo "$target" | tr - _)
+  if [ -z "$(printenv "$var")" ]; then
+    if command -v musl-gcc >/dev/null; then
+      export "$var=musl-gcc"
+    else
+      export "$var=gcc" "CFLAGS_$(echo "$target" | tr - _)=-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0"
+    fi
+  fi
+  # Not position-independent: no relocations to keep in the file.
+  export RUSTFLAGS="${RUSTFLAGS:-} -C relocation-model=static"
+  ;;
+esac
+cargo build --profile dist --locked --target "$target"
+binary=target/$target/dist/gnumonic
 if ! file "$binary" | grep -q 'static'; then
   echo "$binary is not statically linked" >&2
   exit 1

@@ -72,6 +72,35 @@ impl Pch {
     }
 }
 
+/// For each run, the runs that make the precompiled headers it names.
+pub fn uses(runs: &[&Pch]) -> Vec<Vec<usize>> {
+    use std::collections::HashMap;
+    // GCC takes one `name.gch`, or one of the files in a directory of that name.
+    let mut makers: HashMap<&Path, Vec<usize>> = HashMap::new();
+    for (i, pch) in runs.iter().enumerate() {
+        if let Some(makes) = pch.makes.as_deref() {
+            makers.entry(makes).or_default().push(i);
+            if let Some(dir) = makes.parent() {
+                makers.entry(dir).or_default().push(i);
+            }
+        }
+    }
+    runs.iter()
+        .map(|pch| {
+            let mut used: Vec<usize> = pch
+                .names
+                .iter()
+                .filter_map(|places| places.iter().find_map(|p| makers.get(p.as_path())))
+                .flatten()
+                .copied()
+                .collect();
+            used.sort_unstable();
+            used.dedup();
+            used
+        })
+        .collect()
+}
+
 /// Wants also the runs that make what the wanted ones name.
 pub fn add_used(runs: &[&Pch], wanted: &mut [bool]) {
     let made: HashSet<&Path> = runs.iter().filter_map(|p| p.makes.as_deref()).collect();

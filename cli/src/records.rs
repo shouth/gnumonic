@@ -130,7 +130,7 @@ pub fn read(session: &Path, select: impl FnOnce(&[Head]) -> Vec<bool>) -> Result
     Ok(records)
 }
 
-fn read_file(path: &Path) -> Result<Invocation> {
+pub fn read_file(path: &Path) -> Result<Invocation> {
     let mut data = Vec::new();
     open(path)?
         .read_to_end(&mut data)
@@ -138,7 +138,7 @@ fn read_file(path: &Path) -> Result<Invocation> {
     Invocation::from_slice(&data).with_context(|| format!("invalid record {}", path.display()))
 }
 
-fn read_head(path: &Path) -> Result<Head> {
+pub fn read_head(path: &Path) -> Result<Head> {
     let mut head = None;
     let reader = BufReader::with_capacity(16 << 10, open(path)?);
     // Not being at the end of the record then is an error.
@@ -220,7 +220,7 @@ fn is_compressed(path: &Path) -> bool {
 
 /// The files of the records, in the order of their names. One that was being
 /// compressed when that was interrupted can be there in both forms.
-fn list(session: &Path) -> Result<Vec<PathBuf>> {
+pub fn list(session: &Path) -> Result<Vec<PathBuf>> {
     let inv = dir(session);
     let mut files: BTreeMap<String, PathBuf> = BTreeMap::new();
     for entry in fs::read_dir(&inv).with_context(|| format!("cannot read {}", inv.display()))? {

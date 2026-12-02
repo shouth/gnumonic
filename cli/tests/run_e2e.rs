@@ -388,48 +388,56 @@ fn check_capture(cxx: &Path) {
 
     check_html(dir, &serde_json::to_vec(&summary).unwrap());
 
-    // CSV export of the session.
-    let export = run(gnumonic(&dir.join("cache")).current_dir(dir).args([
-        "export",
-        "--out",
-        "csv",
-        "--session",
-        "session",
-    ]));
-    assert!(
-        export.status.success(),
-        "{}",
-        String::from_utf8_lossy(&export.stderr)
-    );
-    let units = fs::read_to_string(dir.join("csv/units.csv")).unwrap();
-    assert_eq!(units.lines().count(), 4, "{units}");
-    let functions = fs::read_to_string(dir.join("csv/functions.csv")).unwrap();
-    assert!(functions.starts_with("unit,function,name,mangled_name,"));
-    assert!(functions.lines().count() > 3);
-    let function_passes = fs::read_to_string(dir.join("csv/function_passes.csv")).unwrap();
-    assert!(function_passes.starts_with("unit,function,pass,self_ns\n"));
-    assert!(function_passes.lines().count() > 3);
-    // How templates came to be processed, joined on (unit, item).
-    let requests = fs::read_to_string(dir.join("csv/requests.csv")).unwrap();
-    assert!(requests.starts_with("unit,node,parent,item,cpu_ns,samples,"));
-    let items = fs::read_to_string(dir.join("csv/request_items.csv")).unwrap();
-    assert!(items.starts_with("unit,item,kind,function,name,arguments,"));
+    // The session's data, queried.
+    let query = |sql: &str| -> String {
+        let out = run(gnumonic(&dir.join("cache")).current_dir(dir).args([
+            "query",
+            sql,
+            "--format",
+            "csv",
+            "--session",
+            "session",
+        ]));
+        assert!(
+            out.status.success(),
+            "{sql}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    assert_eq!(query("select count(*) as n from scope_units"), "n\n3\n");
+    // The same as the records tell.
+    let passes: u64 = recs
+        .iter()
+        .flat_map(|r| r.functions.iter())
+        .map(|f| f.passes_ns)
+        .sum();
     assert_eq!(
-        requests.lines().count() > 1,
-        items.lines().count() > 1,
-        "{requests}\n{items}"
+        query("select sum(passes_ns) as n from run_functions"),
+        format!("n\n{passes}\n")
     );
-    for table in [
-        "class_instances.csv",
-        "includes.csv",
-        "include_directives.csv",
-        "passes.csv",
-        "timevars.csv",
-        "gc_events.csv",
-        "plugin_time.csv",
-    ] {
-        assert!(dir.join("csv").join(table).is_file(), "{table}");
-    }
+    let functions = query("select name, own_ns, units from function_cost order by own_ns desc");
+    assert!(functions.lines().count() > 3, "{functions}");
+    // Every function's passes are of a pass of the pipeline, every request of a
+    // node of its run.
+    assert_eq!(
+        query(
+            "select count(*) as n from function_passes p left join pass_nodes n on n.pass = p.pass where n.pass is null"
+        ),
+        "n\n0\n"
+    );
+    assert_eq!(
+        query(
+            "select count(*) as n from run_functions f left join request_nodes r on r.run = f.run and r.node = f.request_node where f.request_node is not null and r.node is null"
+        ),
+        "n\n0\n"
+    );
+    let schema = run(gnumonic(&dir.join("cache")).arg("schema"));
+    let schema = String::from_utf8_lossy(&schema.stdout);
+    assert!(
+        schema.contains("function_passes:") && schema.contains("function_cost:"),
+        "{schema}"
+    );
 
     check_scope(dir);
 
@@ -485,9 +493,14 @@ fn check_scope(dir: &Path) {
         .arg(dir.join("a.html")));
     assert!(page.status.success(), "{page:?}");
 
-    assert!(gnumonic(&["export", "c.cc", "--out", "c"]).0);
-    let units = fs::read_to_string(dir.join("c/units.csv")).unwrap();
-    assert_eq!(units.lines().count(), 2, "{units}");
+    let (ok, units, err) = gnumonic(&[
+        "query",
+        "select count(*) as n from scope_units",
+        "c.cc",
+        "--format",
+        "csv",
+    ]);
+    assert!(ok && units == "n\n1\n", "{units}{err}");
 
     let (ok, _, err) = gnumonic(&["report", "nothing"]);
     assert!(

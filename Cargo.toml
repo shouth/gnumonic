@@ -10,3 +10,43 @@ repository = "https://github.com/shouth/gnumonic"
 
 [profile.release]
 strip = true
+
+# What is released (scripts/package.sh): as small as it can be without being
+# slower. The query engine is most of the binary: its SQL parser and planner
+# run once a query, so they are made small; its kernels run on every row, so
+# they are made fast.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+opt-level = "s"
+
+[profile.dist.package.sqlparser]
+opt-level = "z"
+[profile.dist.package.datafusion-sql]
+opt-level = "z"
+[profile.dist.package.datafusion-optimizer]
+opt-level = "z"
+[profile.dist.package.datafusion-functions-nested]
+opt-level = "z"
+[profile.dist.package.arrow-arith]
+opt-level = 3
+[profile.dist.package.arrow-select]
+opt-level = 3
+[profile.dist.package.arrow-row]
+opt-level = 3
+[profile.dist.package.arrow-ord]
+opt-level = 3
+[profile.dist.package.datafusion-physical-plan]
+opt-level = 3
+[profile.dist.package.datafusion-physical-expr]
+opt-level = 3
+[profile.dist.package.datafusion-functions-aggregate]
+opt-level = 3
+[profile.dist.package.parquet]
+opt-level = 3
+[profile.dist.package.hashbrown]
+opt-level = 3
+[profile.dist.package.mimalloc]
+opt-level = 3

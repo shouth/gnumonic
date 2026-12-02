@@ -3,7 +3,7 @@
 use gnumonic::run::{RunArgs, TimevarsMode};
 use gnumonic::scope::Scope;
 use gnumonic::summary::Session;
-use gnumonic::{doctor, export, html, limits, report, run, setup, sources, summary, view};
+use gnumonic::{doctor, html, limits, report, run, setup, sources, summary, view};
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -83,15 +83,21 @@ enum Cmd {
         #[arg(long, value_name = "N", default_value_t = 2)]
         depth: usize,
     },
-    /// Write the session's data as CSV tables for other tools (DuckDB,
-    /// pandas, SQLite...).
-    Export {
+    /// Query the session's data with SQL (see `gnumonic schema`).
+    ///
+    /// Example: gnumonic query "select name, own_ns, units from function_cost
+    /// order by own_ns desc limit 10"
+    Query {
+        /// The query; - reads it from the standard input.
+        sql: String,
+        /// How to write the result.
+        #[arg(long, value_enum, default_value_t = gnumonic::db::query::Format::Table)]
+        format: gnumonic::db::query::Format,
         #[command(flatten)]
         of: OfArgs,
-        /// Directory to write the tables (units.csv, functions.csv, ...) into.
-        #[arg(long, value_name = "DIR")]
-        out: PathBuf,
     },
+    /// Describe the tables and views that `gnumonic query` reads.
+    Schema,
     /// Show the report of a measured build.
     Report {
         #[command(flatten)]
@@ -174,6 +180,10 @@ impl OfArgs {
     }
 }
 
+// musl's allocator makes queries two to three times slower.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     if cli.command.is_some() {
@@ -197,9 +207,11 @@ fn main() -> ExitCode {
             session,
             depth,
         }) => sources_command(path.as_deref(), &session, depth),
-        Some(Cmd::Export { of, out }) => of
-            .load(true)
-            .and_then(|(_, session)| export::run(export::Args { session, out })),
+        Some(Cmd::Query { sql, format, of }) => query_command(&of, &sql, format),
+        Some(Cmd::Schema) => {
+            print!("{}", gnumonic::db::query::describe());
+            Ok(())
+        }
         Some(Cmd::Report {
             of,
             top,
@@ -242,6 +254,15 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn query_command(
+    of: &OfArgs,
+    sql: &str,
+    format: gnumonic::db::query::Format,
+) -> anyhow::Result<()> {
+    let scope = Scope::new(&std::env::current_dir()?, &of.paths, &of.exclude)?;
+    gnumonic::db::query::run(&of.session.dir()?, &scope, sql, format)
 }
 
 fn sources_command(

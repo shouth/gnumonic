@@ -18,6 +18,7 @@ const metadata = JSON.parse(
 const packages = new Map(metadata.packages.map((p) => [p.id, p]));
 const nodes = new Map(metadata.resolve.nodes.map((n) => [n.id, n]));
 const own = metadata.packages.find((p) => p.name === "gnumonic");
+const own_manifest = own.manifest_path;
 
 // What it needs at run time, also the crates that only run at compile time for it.
 const used = new Set();
@@ -29,14 +30,32 @@ const visit = (id) => {
 visit(own.id);
 used.delete(own.id);
 
+const licenseFilesOf = (p) => {
+  const dir = dirname(p.manifest_path);
+  return readdirSync(dir)
+    .filter((f) => /^(licen[cs]e|copying|unlicense|notice)/i.test(f))
+    .sort()
+    .map((f) => join(dir, f));
+};
+// A crate that has none of its own: those of a crate from the same repository,
+// or, of the Apache License, which names no one, its text as this project has it.
+const licenseFiles = (p) => {
+  const own = licenseFilesOf(p);
+  if (own.length > 0) return own;
+  const sibling = metadata.packages.find((o) => o !== p && o.repository === p.repository && licenseFilesOf(o).length > 0);
+  if (sibling && p.repository) return licenseFilesOf(sibling);
+  if (p.license === "Apache-2.0") return [join(dirname(own_manifest), "..", "LICENSE")];
+  return [];
+};
+
 // Each text once, with the packages it is of.
 const texts = new Map();
 for (const p of [...used].map((id) => packages.get(id)).sort((a, b) => (a.name < b.name ? -1 : 1))) {
   const dir = dirname(p.manifest_path);
-  const files = readdirSync(dir).filter((f) => /^(licen[cs]e|copying|unlicense|notice)/i.test(f)).sort();
+  const files = licenseFiles(p);
   if (files.length === 0) throw new Error(`${p.name} has no license file`);
   for (const f of files) {
-    const text = readFileSync(join(dir, f), "utf8").trim();
+    const text = readFileSync(f, "utf8").trim();
     texts.set(text, [...(texts.get(text) ?? []), `${p.name} ${p.version} (${p.license})`]);
   }
 }
