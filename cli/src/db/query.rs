@@ -17,6 +17,26 @@ use crate::scope::Scope;
 /// The views, which say what the numbers of the reports are.
 pub const VIEWS: &str = include_str!("views.sql");
 
+/// The queries of the HTML report's pages, by name: what each page shows,
+/// with the parameters (`$name`) that tell of which unit, function... it is.
+pub const QUERIES: &str = include_str!("queries.sql");
+
+/// A query's result: its schema, also when it has no rows.
+pub struct Rows {
+    pub schema: datafusion::arrow::datatypes::SchemaRef,
+    pub batches: Vec<RecordBatch>,
+}
+
+impl Rows {
+    async fn of(df: datafusion::dataframe::DataFrame) -> datafusion::error::Result<Rows> {
+        let schema = std::sync::Arc::new(df.schema().as_arrow().clone());
+        Ok(Rows {
+            schema,
+            batches: df.collect().await?,
+        })
+    }
+}
+
 pub struct Db {
     ctx: SessionContext,
     runtime: tokio::runtime::Runtime,
@@ -62,6 +82,29 @@ impl Db {
     pub fn schema_of(&self, sql: &str) -> Result<datafusion::arrow::datatypes::SchemaRef> {
         let df = self.block(self.ctx.sql(sql))?;
         Ok(std::sync::Arc::new(df.schema().as_arrow().clone()))
+    }
+
+    /// A named query of QUERIES, with its parameters as text.
+    pub fn named(&self, name: &str, params: &[(String, String)]) -> Result<Rows> {
+        use datafusion::common::ParamValues;
+        use datafusion::scalar::ScalarValue;
+        let Some((_, sql)) = named_queries().into_iter().find(|(n, _)| n == name) else {
+            bail!("no query {name}");
+        };
+        let values: std::collections::HashMap<String, ScalarValue> = params
+            .iter()
+            .map(|(k, v)| (k.clone(), ScalarValue::Utf8(Some(v.clone()))))
+            .collect();
+        Ok(self.block(async {
+            let df = self.ctx.sql(&sql).await?;
+            let df = match values.is_empty() {
+                true => df,
+                false => df.with_param_values(ParamValues::Map(
+                    values.into_iter().map(|(k, v)| (k, v.into())).collect(),
+                ))?,
+            };
+            Rows::of(df).await
+        })?)
     }
 
     pub fn sql(&self, sql: &str) -> Result<Vec<RecordBatch>> {
@@ -168,6 +211,79 @@ pub fn views(text: &str) -> Vec<(String, String)> {
         }
     }
     out
+}
+
+/// The named queries: each after a line `-- name: <name>`, with the comment
+/// lines after that, which say what it is.
+pub fn named_queries() -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in QUERIES.lines() {
+        if let Some(name) = line.trim().strip_prefix("-- name:") {
+            out.push((name.trim().to_owned(), String::new()));
+        } else if let Some((_, sql)) = out.last_mut() {
+            sql.push_str(line);
+            sql.push('\n');
+        }
+    }
+    for (_, sql) in &mut out {
+        *sql = sql.trim().trim_end_matches(';').to_owned();
+    }
+    out
+}
+
+/// Rows as an Arrow IPC stream, as the page reads them: strings as plain
+/// UTF-8 and every column a copy of its own, so that no more is written than
+/// the rows (query results can be slices of all that was read).
+pub fn ipc(rows: &Rows) -> Result<Vec<u8>> {
+    let batches = &rows.batches;
+    use datafusion::arrow::array::{ArrayRef, make_array};
+    use datafusion::arrow::compute::concat;
+    use datafusion::arrow::datatypes::{DataType, Field, Schema};
+    use datafusion::arrow::ipc::writer::StreamWriter;
+    use std::sync::Arc;
+    let plain = |t: &DataType| match t {
+        DataType::Utf8View | DataType::LargeUtf8 => DataType::Utf8,
+        DataType::BinaryView | DataType::LargeBinary => DataType::Binary,
+        t => t.clone(),
+    };
+    let mut out = Vec::new();
+    let mut writer: Option<StreamWriter<&mut Vec<u8>>> = None;
+    for b in batches {
+        let fields: Vec<Field> = b
+            .schema()
+            .fields()
+            .iter()
+            .map(|f| Field::new(f.name(), plain(f.data_type()), f.is_nullable()))
+            .collect();
+        let schema = Arc::new(Schema::new(fields));
+        let columns: Vec<ArrayRef> = b
+            .columns()
+            .iter()
+            .zip(schema.fields())
+            .map(|(c, f)| -> Result<ArrayRef> {
+                let c = datafusion::arrow::compute::cast(c, f.data_type())?;
+                Ok(concat(&[make_array(c.to_data()).as_ref()])?)
+            })
+            .collect::<Result<_>>()?;
+        let batch = RecordBatch::try_new(schema.clone(), columns)?;
+        if writer.is_none() {
+            writer = Some(StreamWriter::try_new(&mut out, &schema)?);
+        }
+        writer.as_mut().expect("made").write(&batch)?;
+    }
+    match writer {
+        Some(mut w) => w.finish()?,
+        None => {
+            let fields: Vec<Field> = rows
+                .schema
+                .fields()
+                .iter()
+                .map(|f| Field::new(f.name(), plain(f.data_type()), f.is_nullable()))
+                .collect();
+            StreamWriter::try_new(&mut out, &Schema::new(fields))?.finish()?;
+        }
+    }
+    Ok(out)
 }
 
 /// What a view is, from the comment lines above it.

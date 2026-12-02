@@ -73,7 +73,7 @@ export function phaseParts(m: Model, u: number): PhasePart[] {
   ];
 }
 
-function node(label: string, kind: FlameKind, value: number, ref?: number | string, children: FlameNode[] = []): FlameNode {
+export function node(label: string, kind: FlameKind, value: number, ref?: number | string, children: FlameNode[] = []): FlameNode {
   return { label, kind, value, ref, children, x: 0, w: 0, depth: 0 };
 }
 
@@ -993,7 +993,7 @@ export function runsTree(m: Model): FlameNode {
   return withParents(node("build", "root", m.view.build.wall_ns, undefined, rows));
 }
 
-function withParents(n: FlameNode): FlameNode {
+export function withParents(n: FlameNode): FlameNode {
   for (const c of n.children) {
     c.parent = n;
     withParents(c);

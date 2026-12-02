@@ -32,6 +32,7 @@ pub mod report;
 pub mod requests;
 pub mod run;
 pub mod scope;
+pub mod serve;
 pub mod setup;
 pub mod sources;
 pub mod strings;

@@ -14,7 +14,7 @@ import { href, query, setQuery } from "../route";
 import { Table } from "../components/Table";
 import { IncludeMap } from "../components/IncludeMap";
 import { buildIncludeMap, mapAround, mapOfUnit } from "../data/includeMap";
-import { Timeline } from "../components/Timeline";
+import { modelRuns, Timeline } from "../components/Timeline";
 import { Fact, FoldedSection, Icon, CppName, Name, NotFound, PageHead, Section, SelectionBar } from "../components/ui";
 import { UnitBars } from "../components/UnitBars";
 import { TimeTree } from "../components/TimeTree";
@@ -47,7 +47,7 @@ export function UnitPage({ m, u }: { m: Model; u: number }) {
         title="Wall"
         aside={<span className="head-value" title="From the start to the end of the compiler run">{dur(wall)}</span>}
       >
-        <Timeline m={m} highlight={{ units: self, label: "wall" }} lane={8} />
+        <Timeline runs={modelRuns(m)} wall={m.view.build.wall_ns} highlight={{ units: self, label: "wall" }} lane={8} />
       </Section>
       <Section title="Inside this unit">
         <TimeTree

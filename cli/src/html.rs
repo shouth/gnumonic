@@ -24,12 +24,17 @@ use crate::summary::{Session, Summary};
 use crate::view::{self, Part};
 
 const PAGE: &str = include_str!(concat!(env!("OUT_DIR"), "/report.html"));
-const PLACEHOLDER: &str = "<!--GNUMONIC_DATA-->";
+pub const PLACEHOLDER: &str = "<!--GNUMONIC_DATA-->";
 /// What tells a directory that a report is in it, which can be replaced.
 const MARK: &str = "<meta name=\"gnumonic-data\"";
 /// The page of a report directory, and where its parts are.
 pub const INDEX: &str = "index.html";
 const DATA: &str = "data";
+
+/// The page, with the placeholder for its data.
+pub fn page() -> &'static str {
+    PAGE
+}
 
 /// How a report is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

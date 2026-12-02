@@ -439,6 +439,8 @@ fn check_capture(cxx: &Path) {
         "{schema}"
     );
 
+    check_serve(dir);
+
     check_scope(dir);
 
     let session = session_json(&dir.join("session"));
@@ -448,6 +450,54 @@ fn check_capture(cxx: &Path) {
         assert!(rec.time.start_ns >= session["start_ns"].as_u64().unwrap());
         assert!(rec.time.end_ns <= session["end_ns"].as_u64().unwrap());
     }
+}
+
+/// The report served: its page, a named query, and what it refuses.
+fn check_serve(dir: &Path) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let mut child = gnumonic(&dir.join("cache"))
+        .current_dir(dir)
+        .args(["serve", "--session", "session"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut url = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut url)
+        .unwrap();
+    let address = url
+        .trim()
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .to_owned();
+    let ask = |method: &str, path: &str, host: &str, body: &str| -> (String, Vec<u8>) {
+        let mut stream = std::net::TcpStream::connect(&address).unwrap();
+        write!(
+            stream,
+            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).unwrap();
+        let at = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let head = String::from_utf8_lossy(&answer[..at]).into_owned();
+        (head, answer[at + 4..].to_vec())
+    };
+    let (head, page) = ask("GET", "/", &address, "");
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(String::from_utf8_lossy(&page).contains("gnumonic-serve"));
+    // Arrow IPC streams begin with a continuation marker.
+    let (head, rows) = ask("GET", "/api/q/build", &address, "");
+    assert!(
+        head.starts_with("HTTP/1.1 200") && rows.starts_with(&[0xff; 4]),
+        "{head}"
+    );
+    let (head, _) = ask("GET", "/api/q/build", "example.com", "");
+    assert!(head.starts_with("HTTP/1.1 403"), "{head}");
+    child.kill().unwrap();
+    child.wait().unwrap();
 }
 
 /// Reports of a part of a build with a.cc, b.cc and c.cc.

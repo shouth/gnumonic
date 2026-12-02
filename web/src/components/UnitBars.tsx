@@ -10,7 +10,7 @@ import { unitsTree, type FlameNode } from "../data/flame";
 import type { Model } from "../data/model";
 import { href } from "../route";
 import { BarTree, useTree } from "./BarTree";
-import { Timeline } from "./Timeline";
+import { modelRuns, Timeline } from "./Timeline";
 
 interface Props {
   m: Model;
@@ -46,13 +46,15 @@ export function UnitBars({ m, values, label, total, measure, partition, overlaps
   const root = useMemo(() => rows ?? unitsTree(m, values, label, total, overlaps), [m, values, label, total, overlaps, rows]);
   const byUnit = useMemo(() => new Map(leaves(root).map((n) => [n.ref as number, n])), [root]);
   const tree = useTree(root);
+  const runs = useMemo(() => modelRuns(m), [m]);
   const { selected, hovered } = tree;
 
   return (
     <div className="time-tree">
       {measure !== undefined && (
         <Timeline
-          m={m}
+          runs={runs}
+          wall={m.view.build.wall_ns}
           highlight={values.size < m.nUnits ? { units: values, label: measure } : undefined}
           selected={selected === root ? null : unitsIn(selected)}
           onSelect={(u) => tree.select(byUnit.get(u) ?? root, "chart")}

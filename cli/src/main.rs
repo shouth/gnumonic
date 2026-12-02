@@ -98,6 +98,20 @@ enum Cmd {
     },
     /// Describe the tables and views that `gnumonic query` reads.
     Schema,
+    /// Serve the HTML report from this machine, to open in a browser: its
+    /// pages ask for what they show as they are opened, and you can query the
+    /// data with SQL there.
+    Serve {
+        /// The port to listen on (default: any free one).
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        /// Include what the build system compiled to find out about the
+        /// compiler and the system (CMake's try_compile, say).
+        #[arg(long)]
+        configure_checks: bool,
+        #[command(flatten)]
+        of: OfArgs,
+    },
     /// Show the report of a measured build.
     Report {
         #[command(flatten)]
@@ -208,6 +222,11 @@ fn main() -> ExitCode {
             depth,
         }) => sources_command(path.as_deref(), &session, depth),
         Some(Cmd::Query { sql, format, of }) => query_command(&of, &sql, format),
+        Some(Cmd::Serve {
+            port,
+            configure_checks,
+            of,
+        }) => serve_command(&of, port, configure_checks),
         Some(Cmd::Schema) => {
             print!("{}", gnumonic::db::query::describe());
             Ok(())
@@ -263,6 +282,16 @@ fn query_command(
 ) -> anyhow::Result<()> {
     let scope = Scope::new(&std::env::current_dir()?, &of.paths, &of.exclude)?;
     gnumonic::db::query::run(&of.session.dir()?, &scope, sql, format)
+}
+
+fn serve_command(of: &OfArgs, port: u16, configure_checks: bool) -> anyhow::Result<()> {
+    let scope = Scope::new(&std::env::current_dir()?, &of.paths, &of.exclude)?;
+    gnumonic::serve::run(gnumonic::serve::Args {
+        session: &of.session.dir()?,
+        scope,
+        configure_checks,
+        port,
+    })
 }
 
 /// The text report, of the session's database.
