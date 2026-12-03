@@ -2,7 +2,7 @@
 //
 // The HTML report's page, built from web/ by build.rs: served by `gnumonic
 // serve`, which answers what it asks, or written as one file with the
-// answers it asks for in it (db::bake). Answers are gzipped Arrow IPC,
+// answers it asks for in it (db::bake). Answers are gzipped JSON,
 // base64-encoded in a script each, decompressed with the browser's
 // DecompressionStream; nothing is loaded from elsewhere.
 
@@ -27,7 +27,7 @@ pub fn served() -> String {
 }
 
 /// Writes a report of baked answers to `path`: the page, with each answer
-/// (gzipped Arrow IPC) in a script of its own, by the key the page asks it
+/// (gzipped JSON) in a script of its own, by the key the page asks it
 /// by. Returns its size.
 pub fn write_baked(path: &Path, answers: &[(String, Vec<u8>)]) -> Result<u64> {
     let (before, after) = PAGE

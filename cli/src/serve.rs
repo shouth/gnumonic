@@ -3,8 +3,13 @@
 // `gnumonic serve`: the HTML report from a server on this machine, which
 // answers the page's queries as it asks them, of the session's database.
 //
-//   GET  /                     the page
-//   GET  /api/q/<name>?k=v...  a named query (db/queries.sql), Arrow IPC
+//   GET  /                          the page
+//   GET  /api/q/<name>?k=v...       a named query (db/queries.sql)
+//   GET  /api/list/<name>[/files]   a list's window, its files (db/lists.rs)
+//   GET  /api/tree/compile|requests a part of a tree (db/flame.rs)
+//   GET  /api/map/includes          the include map, laid out (db/includes.rs)
+//
+// All answer JSON.
 //
 // It listens on 127.0.0.1 only, answers only requests made to that name or
 // to localhost (not to another name that a web page could make lead here).
@@ -17,7 +22,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 
 use crate::db::lists::Lists;
-use crate::db::query::{Db, ipc};
+use crate::db::query::{Db, json};
 use crate::scope::Scope;
 
 pub struct Args<'a> {
@@ -225,7 +230,6 @@ fn answer(
     if !allowed.contains(&request.host) {
         return respond(stream, 403, "text/plain", b"not this server's name");
     }
-    const ARROW: &str = "application/vnd.apache.arrow.stream";
     let result = match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/") => {
             return respond_ok(
@@ -295,11 +299,11 @@ fn answer(
         }
         ("GET", path) if path.starts_with("/api/q/") => db
             .named(&path["/api/q/".len()..], &request.query)
-            .and_then(|rows| ipc(&rows)),
+            .and_then(|rows| json(&rows)),
         _ => return respond(stream, 404, "text/plain", b"not found"),
     };
     match result {
-        Ok(body) => respond_ok(stream, ARROW, &body, request.gzip),
+        Ok(body) => respond_ok(stream, "application/json", &body, request.gzip),
         Err(e) => respond(
             stream,
             400,

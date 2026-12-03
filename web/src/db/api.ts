@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// What the pages show, asked of the session's database: a named query of the
-// CLI's (cli/src/db/queries.sql) with the parameters that tell what a page is
-// of, or a query of one's own. Answers are Arrow IPC, read into rows of plain
-// values: integers as numbers (times in ns fit: 2^53 ns is 104 days), ids as
-// the text the queries make of them. A report in one file has the answers
-// asked ahead in it (cli/src/db/bake.rs), gzipped, by the same keys.
-
-import { tableFromIPC, type Table } from "apache-arrow";
+// What the pages show, asked of gnumonic serve: a named query of the CLI's
+// (cli/src/db/queries.sql) with the parameters that tell what a page is of;
+// a list's window, a part of a tree, the include
+// map, as the server shapes them. Answers are JSON: integers as numbers
+// (times in ns fit: 2^53 ns is 104 days), ids as the text the queries make
+// of them. A report in one file has the answers asked ahead in it
+// (cli/src/db/bake.rs), gzipped, by the same keys.
 
 export type Value = number | string | boolean | null | Value[];
 export type Row = Record<string, Value>;
@@ -65,9 +64,9 @@ async function bakedBytes(key: string): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-/** A baked answer of a named query: Arrow IPC. */
-async function bakedAnswer(key: string): Promise<Table> {
-  return tableFromIPC(await bakedBytes(key));
+/** A baked answer: JSON, as served. */
+async function bakedJson<T>(key: string): Promise<T> {
+  return JSON.parse(new TextDecoder().decode(await bakedBytes(key))) as T;
 }
 
 /** What a list's page is given (cli/src/db/lists.rs): of the rows a search and filter keep, a window, in an order. */
@@ -113,7 +112,7 @@ async function json<T>(response: Response): Promise<T> {
  * is that, whatever the asking.
  */
 export async function list<R>(name: string, ask: ListAsk): Promise<ListAnswer<R>> {
-  if (!served()) return JSON.parse(new TextDecoder().decode(await bakedBytes(`list/${name}`))) as ListAnswer<R>;
+  if (!served()) return bakedJson<ListAnswer<R>>(`list/${name}`);
   const search = listSearch(ask);
   return json<ListAnswer<R>>(await fetch(`api/list/${encodeURIComponent(name)}${search ? "?" + search : ""}`));
 }
@@ -190,7 +189,7 @@ export async function tree(name: TreeName, ask: TreeAsk): Promise<TreeAnswer> {
   if (!served()) {
     const key = `tree/${name}`;
     if (ask.run !== "" || ask.below !== "") throw new NotBaked(key);
-    return JSON.parse(new TextDecoder().decode(await bakedBytes(key))) as TreeAnswer;
+    return bakedJson<TreeAnswer>(key);
   }
   const q = new URLSearchParams(name === "compile" ? { run: ask.run, below: ask.below } : { below: ask.below });
   if (ask.depth !== undefined) q.set("depth", String(ask.depth));
@@ -222,7 +221,7 @@ export async function includeMap(run: string, around?: string): Promise<MapAnswe
   if (!served()) {
     const key = "map/includes";
     if (run !== "" || around !== undefined) throw new NotBaked(key);
-    return JSON.parse(new TextDecoder().decode(await bakedBytes(key))) as MapAnswer;
+    return bakedJson<MapAnswer>(key);
   }
   const q = new URLSearchParams({ run });
   if (around !== undefined) q.set("around", around);
@@ -234,32 +233,6 @@ export interface Rows<R = Row> {
   rows: R[];
 }
 
-function plain(v: unknown): Value {
-  if (v === null || v === undefined) return null;
-  if (typeof v === "bigint") return Number(v);
-  if (typeof v === "number" || typeof v === "string" || typeof v === "boolean") return v;
-  // A list: Arrow's vector of it.
-  if (typeof v === "object" && v !== null && "toArray" in v) return [...(v as { toArray(): unknown[] }).toArray()].map(plain);
-  return String(v);
-}
-
-function rowsOf<R>(table: Table): Rows<R> {
-  const columns = table.schema.fields.map((f) => f.name);
-  const vectors = columns.map((_, i) => table.getChildAt(i)!);
-  const rows: R[] = new Array(table.numRows);
-  for (let r = 0; r < table.numRows; r++) {
-    const row: Row = {};
-    for (let c = 0; c < columns.length; c++) row[columns[c]] = plain(vectors[c].get(r));
-    rows[r] = row as R;
-  }
-  return { columns, rows };
-}
-
-async function answer<R>(response: Response): Promise<Rows<R>> {
-  if (!response.ok) throw new Error(await response.text());
-  return rowsOf<R>(tableFromIPC(new Uint8Array(await response.arrayBuffer())));
-}
-
 const asked = new Map<string, Promise<Rows<unknown>>>();
 
 /** A named query's rows; the same question is asked once. */
@@ -268,7 +241,7 @@ export function named<R = Row>(name: string, params: Record<string, string | num
   const url = `api/q/${encodeURIComponent(name)}${key.includes("?") ? key.slice(key.indexOf("?")) : ""}`;
   let answered = asked.get(url);
   if (!answered) {
-    answered = served() ? fetch(url).then((r) => answer<unknown>(r)) : bakedAnswer(key).then((t) => rowsOf<unknown>(t));
+    answered = served() ? fetch(url).then((r) => json<Rows<unknown>>(r)) : bakedJson<Rows<unknown>>(key);
     asked.set(url, answered);
     answered.catch(() => asked.delete(url));
   }

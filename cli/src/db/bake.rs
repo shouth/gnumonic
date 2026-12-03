@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result};
 
-use super::query::{Db, ipc};
+use super::query::{Db, json};
 
 /// How much is baked.
 pub struct Policy {
@@ -93,11 +93,11 @@ fn asks() -> Vec<Ask> {
     ]
 }
 
-/// An answer: its question's place among those asked, its key, and its
-/// gzipped Arrow IPC stream.
+/// An answer: its question's place among those asked, its key, and it
+/// gzipped (JSON).
 type Answer = (usize, String, Vec<u8>);
 
-/// The answers, by key, gzipped Arrow IPC streams: asked on as many threads
+/// The answers, by key, gzipped JSON: asked on as many threads
 /// as there are CPUs. `tick` is told of each answered.
 pub fn bake(
     db: &Db,
@@ -131,7 +131,7 @@ pub fn bake(
                         let rows = db
                             .named(a.name, &a.params)
                             .with_context(|| key(a.name, &a.params))?;
-                        out.push((i, key(a.name, &a.params), gzip(&ipc(&rows)?)?));
+                        out.push((i, key(a.name, &a.params), gzip(&json(&rows)?)?));
                         tick(done.fetch_add(1, Ordering::Relaxed) + 1, asks.len());
                     }
                     Ok(out)

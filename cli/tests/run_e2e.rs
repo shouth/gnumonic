@@ -183,25 +183,16 @@ fn check_html(dir: &Path) {
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&packed[..]), &mut bytes)
             .unwrap();
-        // A list's window and a tree are JSON, as served; a named query's an
-        // Arrow IPC stream.
-        if key.starts_with("list/") || key.starts_with("tree/") || key.starts_with("map/") {
-            let json: serde_json::Value =
-                serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{key}: {e}"));
-            let ok = match &key[..5] {
-                "list/" => json["rows"].is_array() && json["total"].is_u64(),
-                "tree/" => json["nodes"][0]["kind"] == "root" && json["what"].is_object(),
-                _ => json["files"].is_array() && json["edges"].is_array(),
-            };
-            assert!(ok, "{key}: {json}");
-            answers += 1;
-            continue;
-        }
-        let reader = datafusion::arrow::ipc::reader::StreamReader::try_new(&bytes[..], None)
-            .unwrap_or_else(|e| panic!("{key}: {e}"));
-        for batch in reader {
-            batch.unwrap_or_else(|e| panic!("{key}: {e}"));
-        }
+        // JSON, as served.
+        let json: serde_json::Value =
+            serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{key}: {e}"));
+        let ok = match key.split('/').next().unwrap_or_default() {
+            "list" => json["rows"].is_array() && json["total"].is_u64(),
+            "tree" => json["nodes"][0]["kind"] == "root" && json["what"].is_object(),
+            "map" => json["files"].is_array() && json["edges"].is_array(),
+            _ => json["columns"].is_array() && json["rows"].is_array(),
+        };
+        assert!(ok, "{key}: {json}");
         answers += 1;
     }
     // The overview and the lists; no page of one unit.
@@ -524,10 +515,10 @@ fn check_serve(dir: &Path) {
             .unwrap();
         assert_eq!(unpacked.as_bytes(), &page[..]);
     }
-    // Arrow IPC streams begin with a continuation marker.
+    // JSON: the columns, and the rows.
     let (head, rows) = ask("GET", "/api/q/build", &address, "");
     assert!(
-        head.starts_with("HTTP/1.1 200") && rows.starts_with(&[0xff; 4]),
+        head.starts_with("HTTP/1.1 200") && rows.starts_with(br#"{"columns":["#),
         "{head}"
     );
     // Asked again on the same connection: a browser keeps it.
@@ -556,7 +547,7 @@ fn check_serve(dir: &Path) {
             }
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
-            assert!(body.starts_with(&[0xff; 4]));
+            assert!(body.starts_with(br#"{"columns":["#));
         }
     }
     // The lists, as the page asks them: a window in an order, of a search.
@@ -706,7 +697,7 @@ fn check_scope(dir: &Path) {
 
     let (ok, path, _) = gnumonic(&["report", "a.cc", "--html", "--out", "a.html"]);
     assert!(ok && path == "a.html\n");
-    // The answers asked ahead: each gzipped Arrow IPC, by its key.
+    // The answers asked ahead: each gzipped JSON, by its key.
     let page = fs::read_to_string(dir.join("a.html")).unwrap();
     assert!(page.contains("<meta name=\"gnumonic-baked\""));
     let answer = |key: &str| -> Vec<u8> {
@@ -722,7 +713,7 @@ fn check_scope(dir: &Path) {
             .unwrap();
         bytes
     };
-    assert!(answer("build").starts_with(&[0xff; 4]));
+    assert!(answer("build").starts_with(br#"{"columns":["#));
     assert!(answer("tree/compile").starts_with(b"{\"nodes\":[{"));
 
     let (ok, units, err) = gnumonic(&[

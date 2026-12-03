@@ -313,58 +313,61 @@ pub fn named_queries() -> Vec<(String, String)> {
     out
 }
 
-/// Rows as an Arrow IPC stream, as the page reads them: strings as plain
-/// UTF-8 and every column a copy of its own, so that no more is written than
-/// the rows (query results can be slices of all that was read).
-pub fn ipc(rows: &Rows) -> Result<Vec<u8>> {
-    let batches = &rows.batches;
-    use datafusion::arrow::array::{ArrayRef, make_array};
-    use datafusion::arrow::compute::concat;
+/// A query's answer as JSON, as gnumonic serve answers and a report in one
+/// file has it: its columns, and its rows as objects, with null where a
+/// value is.
+pub fn json(rows: &Rows) -> Result<Vec<u8>> {
     use datafusion::arrow::datatypes::{DataType, Field, Schema};
-    use datafusion::arrow::ipc::writer::StreamWriter;
+    use datafusion::arrow::json::{WriterBuilder, writer::JsonArray};
     use std::sync::Arc;
-    let plain = |t: &DataType| match t {
-        DataType::Utf8View | DataType::LargeUtf8 => DataType::Utf8,
-        DataType::BinaryView | DataType::LargeBinary => DataType::Binary,
-        t => t.clone(),
-    };
-    let mut out = Vec::new();
-    let mut writer: Option<StreamWriter<&mut Vec<u8>>> = None;
-    for b in batches {
-        let fields: Vec<Field> = b
-            .schema()
+    // Text as Utf8, which JSON writes.
+    fn plain(t: &DataType) -> DataType {
+        match t {
+            DataType::Utf8View | DataType::LargeUtf8 => DataType::Utf8,
+            DataType::List(f) | DataType::LargeList(f) | DataType::ListView(f) => {
+                DataType::List(Arc::new(Field::new(f.name(), plain(f.data_type()), true)))
+            }
+            t => t.clone(),
+        }
+    }
+    let schema = Arc::new(Schema::new(
+        rows.schema
             .fields()
             .iter()
-            .map(|f| Field::new(f.name(), plain(f.data_type()), f.is_nullable()))
-            .collect();
-        let schema = Arc::new(Schema::new(fields));
-        let columns: Vec<ArrayRef> = b
-            .columns()
+            .map(|f| Field::new(f.name(), plain(f.data_type()), true))
+            .collect::<Vec<_>>(),
+    ));
+    let mut out = br#"{"columns":"#.to_vec();
+    serde_json::to_writer(
+        &mut out,
+        &schema
+            .fields()
             .iter()
-            .zip(schema.fields())
-            .map(|(c, f)| -> Result<ArrayRef> {
-                let c = datafusion::arrow::compute::cast(c, f.data_type())?;
-                Ok(concat(&[make_array(c.to_data()).as_ref()])?)
-            })
-            .collect::<Result<_>>()?;
-        let batch = RecordBatch::try_new(schema.clone(), columns)?;
-        if writer.is_none() {
-            writer = Some(StreamWriter::try_new(&mut out, &schema)?);
-        }
-        writer.as_mut().expect("made").write(&batch)?;
-    }
-    match writer {
-        Some(mut w) => w.finish()?,
-        None => {
-            let fields: Vec<Field> = rows
-                .schema
-                .fields()
+            .map(|f| f.name().as_str())
+            .collect::<Vec<_>>(),
+    )?;
+    out.extend_from_slice(br#","rows":"#);
+    let mut body = Vec::new();
+    {
+        let mut writer = WriterBuilder::new()
+            .with_explicit_nulls(true)
+            .build::<_, JsonArray>(&mut body);
+        for b in &rows.batches {
+            let columns = b
+                .columns()
                 .iter()
-                .map(|f| Field::new(f.name(), plain(f.data_type()), f.is_nullable()))
-                .collect();
-            StreamWriter::try_new(&mut out, &Schema::new(fields))?.finish()?;
+                .zip(schema.fields())
+                .map(|(c, f)| datafusion::arrow::compute::cast(c, f.data_type()))
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            writer.write(&RecordBatch::try_new(schema.clone(), columns)?)?;
         }
+        writer.finish()?;
     }
+    if body.is_empty() {
+        body.extend_from_slice(b"[]");
+    }
+    out.extend_from_slice(&body);
+    out.push(b'}');
     Ok(out)
 }
 
