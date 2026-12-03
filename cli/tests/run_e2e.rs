@@ -190,9 +190,15 @@ fn check_html(dir: &Path) {
         }
         answers += 1;
     }
-    // The overview, lists, and the pages of three units and their sources.
-    assert!(answers > 50, "{answers} answers");
-    for key in ["build", "functions", "run?run=2", "source?file="] {
+    // The overview and the lists; no page of one unit.
+    assert!(answers > 20, "{answers} answers");
+    assert!(!page.contains("data-q=\"run?run="));
+    for key in [
+        "build",
+        "functions",
+        "list_sizes",
+        "caused_files?phase=front",
+    ] {
         assert!(page.contains(&format!("data-q=\"{key}")), "{key}");
     }
 }
@@ -623,8 +629,6 @@ fn check_scope(dir: &Path) {
     };
     assert!(answer("build").starts_with(&[0xff; 4]));
     assert!(answer("caused_files?phase=front&amp;run=").starts_with(&[0xff; 4]));
-    // A unit's page.
-    assert!(page.contains("data-q=\"run?run=0\""));
 
     let (ok, units, err) = gnumonic(&[
         "query",

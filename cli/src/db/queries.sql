@@ -867,3 +867,16 @@ from each e
 join file_names n on n.file = e.from_file
 left join files f on f.file = e.from_file
 group by e.from_file, n.display, f.kept, e.line;
+
+-- name: list_sizes
+-- How many rows each list has: a report that keeps the largest tells of how
+-- many.
+select 'functions' as list, count(*) as n from function_cost
+union all select 'templates', count(*) from template_cost
+union all select 'headers', count(*) from header_cost
+union all select 'request_lines', count(*) from (
+  select distinct c.file, c.line from caused c where c.part = 'request' and c.line is not null
+) l
+union all select 'passes', count(*) from (
+  select distinct r.pass from run_passes r join scope_runs s on s.run = r.run
+) p;

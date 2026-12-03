@@ -44,9 +44,9 @@ gnumonic serve              # the HTML report to explore, at the address it prin
 gnumonic report --html      # the same in one file, to open, send or keep
 ```
 
-The file has the largest of each kind (functions, templates, lines that
-request instances, passes); `gnumonic serve` shows all, and lets you ask
-your own questions of the data in its Query page.
+The file is for reading in a browser alone: the overview of the build, and
+the largest rows of each list. `gnumonic serve` shows all, with a page for
+each unit, header, function, template and file.
 
 Measurements are kept in `.gnumonic/` in the current directory. To report on
 part of a build, such as your own sources without their dependencies, name its

@@ -3,6 +3,7 @@
 // A sortable, filterable table. Rows are links when they lead to a page.
 // Only the visible rows are rendered, so it holds any number of rows.
 
+import { baked } from "../db/api";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { Icon } from "./ui";
 import { query, setQuery } from "../route";
@@ -164,7 +165,8 @@ export function Table<T>(p: Props<T>) {
               </span>
             ),
           );
-          const to = p.href?.(r);
+          // A report in one file has no page of one row.
+          const to = baked() ? undefined : p.href?.(r);
           return to ? (
             <a key={p.rowKey(r)} className="tr link-row" href={to} style={style}>
               {cells}

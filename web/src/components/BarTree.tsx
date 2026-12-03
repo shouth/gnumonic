@@ -6,6 +6,7 @@
 // hovered is in a state that a chart can share.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { baked } from "../db/api";
 import { layout, node, type FlameNode } from "../data/flame";
 import { dur, estimate, functionParts, pathParts, pct, plural } from "../format";
 import { colorClass, unitsOf } from "./Flame";
@@ -137,7 +138,9 @@ type Row = { kind: "node"; n: FlameNode; depth: number } | { kind: "loading"; de
 
 const INDENT = 16;
 
-export function BarTree({ tree, linkOf, facts, partition = true }: Props) {
+export function BarTree({ tree, linkOf: pageOf, facts, partition = true }: Props) {
+  // A report in one file has no page of one row.
+  const linkOf = (n: FlameNode) => (baked() ? undefined : pageOf(n));
   const { root, open: openRows, shown, selected, hovered, reveal } = tree;
   const elements = useRef(new Map<FlameNode, HTMLDivElement>());
 

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// A report without a server: the answers of the pages' named queries, asked
-// ahead and kept in the page, which reads them as served pages ask. What is
-// asked is a policy of its own, not of the queries: the overview, every
-// list, every unit, header and file of the project; of functions,
-// templates, lines and passes the largest; trees of requests cut to their
-// largest ways, the rest of each way together ("N others").
+// A report without a server, to read in a browser alone: the answers of
+// the pages' named queries, asked ahead and kept in the page, which reads
+// them as served pages ask. What is asked is a policy of its own, not of the
+// queries: the overview, of the whole build, with the largest files and
+// lines of its tree opened; and of each list the largest rows. Pages of one
+// unit, header, function... are for `gnumonic serve`.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -20,35 +20,25 @@ use datafusion::arrow::datatypes::{DataType, Field, Int64Type, Schema};
 
 use super::query::{Db, Rows, ipc};
 
-/// How much of each kind is baked.
+/// How much is baked.
 pub struct Policy {
-    /// Functions, templates and lines that request, the largest first.
-    pub functions: usize,
-    pub templates: usize,
-    pub lines: usize,
-    /// Passes, by their own time.
-    pub passes: usize,
+    /// Of each list, the rows kept, the largest first.
+    pub rows: usize,
     /// Of the overview's tree: the files opened, the largest of each phase,
     /// and the lines in them.
     pub tree_files: usize,
     pub tree_lines: usize,
-    /// The ways of a tree of requests kept, the largest first.
+    /// The ways below a line kept, the largest first.
     pub ways: usize,
-    /// Whether the pages of the project's files are baked, with their text.
-    pub sources: bool,
 }
 
 impl Default for Policy {
     fn default() -> Policy {
         Policy {
-            functions: 50,
-            templates: 50,
-            lines: 100,
-            passes: 40,
+            rows: 100,
             tree_files: 30,
             tree_lines: 50,
             ways: 600,
-            sources: true,
         }
     }
 }
@@ -58,7 +48,10 @@ impl Default for Policy {
 struct Ask {
     name: &'static str,
     params: Vec<(String, String)>,
+    /// A tree of ways, cut to its largest.
     cut: bool,
+    /// A list, of which the largest rows are kept: by the sum of these columns.
+    top: Option<&'static [&'static str]>,
 }
 
 fn ask(name: &'static str, params: &[(&str, &str)]) -> Ask {
@@ -69,11 +62,17 @@ fn ask(name: &'static str, params: &[(&str, &str)]) -> Ask {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect(),
         cut: false,
+        top: None,
     }
 }
 
 fn cut(mut a: Ask) -> Ask {
     a.cut = true;
+    a
+}
+
+fn top(mut a: Ask, by: &'static [&'static str]) -> Ask {
+    a.top = Some(by);
     a
 }
 
@@ -123,8 +122,8 @@ fn ids(db: &Db, sql: &str) -> Result<Vec<String>> {
     Ok(out)
 }
 
-/// What is asked: of the whole, of each unit, header and file, and of the
-/// largest of the rest.
+/// What is asked: the overview, with its tree's largest parts opened, and
+/// the lists.
 fn asks(db: &Db, p: &Policy) -> Result<Vec<Ask>> {
     let all = [("run", "")];
     let mut out = vec![
@@ -135,11 +134,12 @@ fn asks(db: &Db, p: &Policy) -> Result<Vec<Ask>> {
         ask("changed_files", &[]),
         ask("scope", &[]),
         ask("file_groups", &[]),
-        ask("functions", &[]),
-        ask("templates", &[]),
-        ask("headers", &[]),
-        ask("request_lines", &[]),
-        ask("passes", &[]),
+        ask("list_sizes", &[]),
+        top(ask("functions", &[]), &["front_ns", "passes_ns"]),
+        top(ask("templates", &[]), &["own_est_ns", "passes_ns"]),
+        top(ask("headers", &[]), &["front_ns", "passes_ns"]),
+        top(ask("request_lines", &[]), &["front_ns", "back_ns"]),
+        top(ask("passes", &[]), &["self_ns"]),
         ask("pass_tree", &[]),
         ask("phases", &all),
         ask("timevars", &all),
@@ -190,125 +190,40 @@ fn asks(db: &Db, p: &Policy) -> Result<Vec<Ask>> {
             )));
         }
     }
-    // Every unit.
-    for run in ids(db, "select run from scope_runs order by run")? {
-        let r = [("run", run.as_str())];
-        out.push(ask("run", &r));
-        for name in [
-            "phases",
-            "timevars",
-            "compile_parts",
-            "include_edges",
-            "include_edge_runs",
-            "include_files",
-            "include_tree",
-            "whole_passes",
-        ] {
-            out.push(ask(name, &r));
-        }
-        for phase in ["front", "back"] {
-            out.push(ask("caused_files", &[("phase", phase), ("run", &run)]));
-        }
-    }
-    // Every header.
-    for file in ids(db, "select file from header_cost order by file")? {
-        let f = [("file", file.as_str())];
-        out.push(ask("header", &f));
-        out.push(ask("header_units", &f));
-        for phase in ["front", "back"] {
-            out.push(ask(
-                "caused_in_file",
-                &[("phase", phase), ("file", &file), ("run", "")],
-            ));
-        }
-    }
-    // Every file of the project the session keeps that the report's runs read.
-    let sources = ids(
-        db,
-        "select f.file from files f join file_names n on n.file = f.file
-         where f.kept = 'kept' and n.project
-           and (f.file in (select i.file from include_nodes i join scope_runs s on s.run = i.run)
-                or f.file in (select r.source from runs r join scope_runs s on s.run = r.run))
-         order by f.file",
-    )?;
-    for file in sources.into_iter().filter(|_| p.sources) {
-        let f = [("file", file.as_str())];
-        for name in ["source", "source_text", "source_units"] {
-            out.push(ask(name, &f));
-        }
-        for name in ["source_parts", "source_includes", "source_includers"] {
-            out.push(ask(name, &[("file", &file), ("run", "")]));
-        }
-    }
-    // The largest functions, templates and lines.
-    for f in ids(
-        db,
-        &format!(
-            "select function from function_cost order by own_ns desc, function limit {}",
-            p.functions
-        ),
-    )? {
-        let k = [("function", f.as_str())];
-        for name in ["function", "function_units", "function_origins"] {
-            out.push(ask(name, &k));
-        }
-        out.push(cut(ask("function_requests", &k)));
-        out.push(ask(
-            "function_inlined",
-            &[("function", &f), ("way", "into")],
-        ));
-        out.push(ask(
-            "function_inlined",
-            &[("function", &f), ("way", "from")],
-        ));
-        out.push(ask("function_passes", &[("function", &f), ("run", "")]));
-    }
-    for t in ids(
-        db,
-        &format!(
-            "select template from template_cost order by own_est_ns + passes_ns desc, template limit {}",
-            p.templates
-        ),
-    )? {
-        let k = [("template", t.as_str())];
-        for name in [
-            "template",
-            "template_instances",
-            "template_origins",
-            "template_code",
-            "template_inlined",
-        ] {
-            out.push(ask(name, &k));
-        }
-        out.push(cut(ask("template_requests", &k)));
-    }
-    for fl in ids(
-        db,
-        &format!(
-            "select cast(file as varchar) || ':' || cast(line as varchar) from caused
-             where part = 'request' and line is not null
-             group by file, line order by sum(ns) desc limit {}",
-            p.lines
-        ),
-    )? {
-        let (f, l) = fl.split_once(':').context("a line")?;
-        out.push(ask("request_line", &[("file", f), ("line", l)]));
-        out.push(cut(ask("line_requests", &[("file", f), ("line", l)])));
-    }
-    // The largest passes.
-    for pass in ids(
-        db,
-        &format!(
-            "select r.pass from run_passes r join scope_runs s on s.run = r.run
-             group by r.pass order by sum(r.self_ns) desc, r.pass limit {}",
-            p.passes
-        ),
-    )? {
-        out.push(ask("pass_units", &[("pass", &pass)]));
-        out.push(ask("pass_functions", &[("pass", &pass), ("run", "")]));
-        out.push(ask("pass_nested", &[("pass", &pass), ("run", "")]));
-    }
     Ok(out)
+}
+
+/// The `keep` rows of a list largest by the sum of the columns `by`, the
+/// largest first.
+fn largest(rows: Rows, keep: usize, by: &[&str]) -> Result<Rows> {
+    if rows.batches.is_empty() {
+        return Ok(rows);
+    }
+    let batch = concat_batches(&rows.schema, &rows.batches)?;
+    let columns = by
+        .iter()
+        .map(|c| -> Result<ArrayRef> {
+            let i = rows.schema.index_of(c)?;
+            Ok(cast(batch.column(i), &DataType::Int64)?)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let size = |r: usize| -> i64 {
+        columns
+            .iter()
+            .map(|c| {
+                let c = c.as_primitive::<Int64Type>();
+                if c.is_valid(r) { c.value(r) } else { 0 }
+            })
+            .sum()
+    };
+    let mut order: Vec<u32> = (0..batch.num_rows() as u32).collect();
+    order.sort_by_key(|&r| std::cmp::Reverse(size(r as usize)));
+    order.truncate(keep);
+    let batch = take_rows(&batch, &order)?;
+    Ok(Rows {
+        schema: rows.schema,
+        batches: vec![batch],
+    })
 }
 
 /// An answer: its question's place among those asked, its key, and its
@@ -327,23 +242,17 @@ pub fn bake(
         "scope_runs",
         "project_files",
         "file_names",
-        "run_names",
         "file_spelled",
         "caused",
-        "file_itself",
-        "header_cost",
-        "function_cost",
-        "template_cost",
-        "include_edges",
-        "node_bodies",
     ])?;
     let asks = asks(db, policy)?;
     let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
-    // Not more: each question holds what it joins.
+    // Not more: each question holds what it joins, and more take more memory
+    // than they save time.
     let threads = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
-        .min(6);
+        .min(2);
     let results: Vec<Result<Vec<Answer>>> = std::thread::scope(|s| {
         let workers: Vec<_> = (0..threads)
             .map(|_| {
@@ -359,6 +268,10 @@ pub fn bake(
                             cut_ways(rows, policy.ways)?
                         } else {
                             rows
+                        };
+                        let rows = match a.top {
+                            Some(by) => largest(rows, policy.rows, by)?,
+                            None => rows,
                         };
                         out.push((i, key(a.name, &a.params), gzip(&ipc(&rows)?)?));
                         tick(done.fetch_add(1, Ordering::Relaxed) + 1, asks.len());

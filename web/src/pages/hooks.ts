@@ -7,11 +7,12 @@ import { useEffect, useMemo, useState } from "react";
 import { named } from "../db/api";
 import type { FileGroupSource } from "../components/Filter";
 
-/** A query's rows once they are there; null until then. */
+/** A query's rows once they are there; null until then, and for no name (nothing asked). */
 export function useNamed<R>(name: string, params: Record<string, string | number> = {}): R[] | null {
   const key = JSON.stringify(params);
   const [rows, setRows] = useState<{ key: string; rows: R[] } | null>(null);
   useEffect(() => {
+    if (!name) return;
     let live = true;
     named<R>(name, JSON.parse(key)).then(
       (r) => live && setRows({ key: name + key, rows: r }),

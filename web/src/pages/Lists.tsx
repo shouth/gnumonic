@@ -10,19 +10,33 @@ import { useFileFilter } from "../components/Filter";
 import { Table } from "../components/Table";
 import { CppName, Name, PageHead } from "../components/ui";
 import { abbreviate, bytes, dur, functionParts, partlyEstimated, pathParts, pct } from "../format";
+import { baked } from "../db/api";
 import { useFiles, useNamed, type Files } from "./hooks";
 
 const loading = <div className="splash loading muted">Loading…</div>;
 
 /** A list's page once its rows and the files are there. */
-function ListPage<R>({ title, name, children }: { title: string; name: string; children: (rows: R[], files: Files) => ReactNode }) {
+function ListPage<R>({ title, name, noun, children }: { title: string; name: string; noun: string; children: (rows: R[], files: Files) => ReactNode }) {
   const rows = useNamed<R>(name);
   const files = useFiles();
   return (
     <div className="page">
       <PageHead title={title} />
+      {rows && <Kept list={name} rows={rows.length} noun={noun} />}
       {rows && files ? children(rows, files) : loading}
     </div>
+  );
+}
+
+/** In a report in one file, which keeps the largest rows of a list: how many of how many. */
+function Kept({ list, rows, noun }: { list: string; rows: number; noun: string }) {
+  const sizes = useNamed<{ list: string; n: number }>(baked() ? "list_sizes" : "", {});
+  const all = sizes?.find((s) => s.list === list)?.n;
+  if (!baked() || all === undefined || all <= rows) return null;
+  return (
+    <p className="note">
+      The largest {rows.toLocaleString("en-US")} of {all.toLocaleString("en-US")} {noun}: this report keeps the largest of each list. <span className="mono">gnumonic serve</span> shows all, and the pages of each.
+    </p>
   );
 }
 
@@ -103,7 +117,8 @@ interface FunctionRow {
 
 /** Functions by their time; or, to tell what their optimization takes the time of, by the code they were compiled to. */
 export function FunctionsPage({ by }: { by: "time" | "code" }) {
-  const modes = (
+  // A report in one file keeps the functions largest by time only.
+  const modes = baked() ? undefined : (
     <nav className="modes" aria-label="List functions by">
       <a href="#/functions" className={by === "time" ? "active" : undefined}>Time</a>
       <a href="#/functions/code" className={by === "code" ? "active" : undefined} title="The instructions GCC compiled them to, and those that inlining copied of them into others: what their optimization takes the time of">
@@ -112,7 +127,7 @@ export function FunctionsPage({ by }: { by: "time" | "code" }) {
     </nav>
   );
   return (
-    <ListPage<FunctionRow> title="Functions" name="functions">
+    <ListPage<FunctionRow> title="Functions" name="functions" noun="functions">
       {(rows, files) => (by === "time" ? <FunctionsByTime rows={rows} files={files} modes={modes} /> : <FunctionsByCode rows={rows} files={files} modes={modes} />)}
     </ListPage>
   );
@@ -215,7 +230,7 @@ interface TemplateRow {
 export function TemplatesPage() {
   const time = (t: TemplateRow) => t.own_est_ns + t.passes_ns;
   return (
-    <ListPage<TemplateRow> title="Templates" name="templates">
+    <ListPage<TemplateRow> title="Templates" name="templates" noun="templates">
       {(rows, files) => <Templates rows={rows} files={files} time={time} />}
     </ListPage>
   );
@@ -263,7 +278,7 @@ interface HeaderRow {
 
 export function HeadersPage() {
   return (
-    <ListPage<HeaderRow> title="Headers" name="headers">
+    <ListPage<HeaderRow> title="Headers" name="headers" noun="headers">
       {(rows, files) => <Headers rows={rows} files={files} />}
     </ListPage>
   );
@@ -316,7 +331,7 @@ interface LineRow {
  */
 export function RequestsPage() {
   return (
-    <ListPage<LineRow> title="Requests" name="request_lines">
+    <ListPage<LineRow> title="Requests" name="request_lines" noun="lines">
       {(rows, files) => <Requests rows={rows} files={files} />}
     </ListPage>
   );
@@ -374,6 +389,7 @@ export function PassesPage() {
   return (
     <div className="page">
       <PageHead title="Passes" />
+      {rows && <Kept list="passes" rows={rows.length} noun="passes" />}
       {rows ? (
         <Table<PassRow>
           inUrl

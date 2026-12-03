@@ -5,6 +5,8 @@
 // the project enters them. Which files lead where is told unit by unit, as
 // recorded: two includes that exist in different units make no path.
 
+import { baked } from "../db/api";
+
 /** A file, by its number in a map. */
 export type Sid = number;
 
@@ -150,7 +152,8 @@ export function includeMapOf(edgeRows: EdgeRow[], runRows: EdgeRunRow[], fileRow
   const files: MapFiles = {
     str: (file) => info.get(file)?.name ?? ids[file],
     fileName: (file) => info.get(file)?.spelled ?? info.get(file)?.name ?? ids[file],
-    pages: (n) => (n.kind === "source" ? [] : [{ label: "Open page", to: `#/headers/${ids[n.file]}` }]),
+    // A report in one file has no page of a header.
+    pages: (n) => (n.kind === "source" || baked() ? [] : [{ label: "Open page", to: `#/headers/${ids[n.file]}` }]),
     all: () => [...nodes.keys()],
   };
   return { map: { nodes, edges, columns: deepest + 2, byUnit }, files, ids };

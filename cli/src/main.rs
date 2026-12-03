@@ -125,18 +125,19 @@ enum Cmd {
         /// compiler and the system (CMake's try_compile, say).
         #[arg(long)]
         configure_checks: bool,
-        /// Make an HTML report in one file, to open, send or keep: the pages
-        /// of `gnumonic serve` with what they show in it, of the largest of
-        /// each kind; `gnumonic serve` shows all.
+        /// Make an HTML report in one file, to read in a browser alone: the
+        /// overview of the build, and the largest rows of each list.
+        /// `gnumonic serve` shows all, with the pages of each unit, header,
+        /// function and file.
         #[arg(long, conflicts_with = "brief")]
         html: bool,
         /// Where to write the report (default: the terminal; with --html,
         /// <session>/report.html).
         #[arg(long, value_name = "PATH")]
         out: Option<PathBuf>,
-        /// With --html, the files of the project whose text the report has,
-        /// as the build read them, with what their lines took: those of the
-        /// project, or none (then no line's text either).
+        /// With --html, whether the report tells what is written on the lines
+        /// it tells of, as the build read them: on those of the project's
+        /// files, or none.
         #[arg(long, value_enum, value_name = "FILES", default_value_t = SourceFiles::Project, requires = "html")]
         sources: SourceFiles,
     },
@@ -285,11 +286,8 @@ fn baked_report(
     let _shown = gnumonic::progress::start("writing the report");
     let db = gnumonic::db::query::Db::open(&dir, &scope, configure_checks)?;
     gnumonic::db::report::check_scope(&db, &scope)?;
-    let policy = gnumonic::db::bake::Policy {
-        sources: sources == SourceFiles::Project,
-        ..Default::default()
-    };
-    if !policy.sources {
+    let policy = gnumonic::db::bake::Policy::default();
+    if sources == SourceFiles::None {
         db.without_source_text()?;
     }
     let started = std::sync::Once::new();

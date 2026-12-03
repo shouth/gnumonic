@@ -6,6 +6,7 @@
 // selects it: the selected units stand out and the rest fade. Processes that the
 // report is not of are drawn the faintest, and cannot be selected.
 
+import { baked } from "../db/api";
 import { useMemo } from "react";
 
 /** A compiler run on the timeline. Runs the report is of are numbered first, from 0: their numbers select them. */
@@ -116,7 +117,7 @@ export function Timeline({ runs, wall, highlight, lane = 12, selected = null, on
               key={u}
               {...place(u)}
               className={"bar" + (on ? "" : " off") + (runs[u].errors ? " error" : "") + (selected?.has(u) ? " sel" : "") + (hovered?.has(u) ? " hov" : "")}
-              onClick={() => (onSelect ? onSelect(u) : runs[u].link && (location.hash = runs[u].link))}
+              onClick={() => (onSelect ? onSelect(u) : runs[u].link && !baked() && (location.hash = runs[u].link))}
               onMouseEnter={() => onHover?.(u)}
               onMouseMove={(e) => pointer.point(e, u)}
             />
