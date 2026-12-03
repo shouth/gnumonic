@@ -9,6 +9,7 @@
 
 pub mod bake;
 pub mod flame;
+pub mod includes;
 pub mod ingest;
 pub mod key;
 pub mod lists;

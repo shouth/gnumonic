@@ -3,24 +3,37 @@
 // Sections that pages of all units and of one show alike: the include map
 // and GCC's own timers.
 
-import { useMemo, type ReactNode } from "react";
-import { BarTree, useTree, useTreesQuiet } from "../components/BarTree";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { BarTree, useTree } from "../components/BarTree";
 import { node, withParents, type FlameNode } from "../data/flame";
 import { IncludeMap } from "../components/IncludeMap";
 import { Table } from "../components/Table";
 import { FoldedSection, Section } from "../components/ui";
-import { includeMapOf, mapAround, type EdgeRow, type EdgeRunRow, type MapFileRow } from "../data/includeMap";
+import { includeMapOf } from "../data/includeMap";
+import { includeMap } from "../db/api";
 import { bytes, dur, pct } from "../format";
 import { useNamed } from "./hooks";
 
+/** The include map of a run, or all (''), or of the paths through a file: undefined till it comes, null for none. */
+function useIncludeMap(run: string, around?: string): ReturnType<typeof includeMapOf> | undefined {
+  const [map, setMap] = useState<{ key: string; map: ReturnType<typeof includeMapOf> } | undefined>(undefined);
+  const key = `${run} ${around ?? ""}`;
+  useEffect(() => {
+    let live = true;
+    includeMap(run, around).then(
+      (a) => live && setMap({ key, map: includeMapOf(a) }),
+      () => live && setMap({ key, map: null }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [run, around, key]);
+  return map?.key === key ? map.map : undefined;
+}
+
 /** The includes of the project's files, as a map: of all the report's runs (run ''), or of one, its source where one is. */
 export function Includes({ run, title, source }: { run: string; title: string; source?: string }) {
-  const edges = useNamed<EdgeRow>("include_edges", { run });
-  const runs = useNamed<EdgeRunRow>("include_edge_runs", { run });
-  const files = useNamed<MapFileRow>("include_files", { run });
-  // Laid out once the chart of time above has what it shows: laying it out holds the page a moment.
-  const ready = useTreesQuiet();
-  const map = useMemo(() => (ready && edges && runs && files ? includeMapOf(edges, runs, files) : undefined), [ready, edges, runs, files]);
+  const map = useIncludeMap(run);
   if (map === null) return null;
   const focus = map && source !== undefined ? map.ids.indexOf(source) : -1;
   return (
@@ -36,21 +49,12 @@ export function Includes({ run, title, source }: { run: string; title: string; s
 
 /** The includes that lead to a file and that it leads to, of all the report's runs; null where it has none. */
 export function IncludesAround({ file }: { file: string }) {
-  const run = "";
-  const edges = useNamed<EdgeRow>("include_edges", { run });
-  const runs = useNamed<EdgeRunRow>("include_edge_runs", { run });
-  const files = useNamed<MapFileRow>("include_files", { run });
-  const around = useMemo(() => {
-    if (!edges || !runs || !files) return undefined;
-    const all = includeMapOf(edges, runs, files);
-    const at = all ? all.ids.indexOf(file) : -1;
-    const map = all && at >= 0 ? mapAround(all.map, at) : null;
-    return map ? { map, files: all!.files, at } : null;
-  }, [edges, runs, files, file]);
+  const around = useIncludeMap("", file);
   if (around === null) return null;
+  const at = around ? around.ids.indexOf(file) : -1;
   return (
     <Section title="Includes around it">
-      {around ? <IncludeMap key={file} m={around.files} graph={around.map} focus={around.at} /> : <div className="splash loading muted">Loading…</div>}
+      {around ? <IncludeMap key={file} m={around.files} graph={around.map} focus={at >= 0 ? at : undefined} /> : <div className="splash loading muted">Loading…</div>}
     </Section>
   );
 }

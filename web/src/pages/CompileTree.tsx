@@ -8,7 +8,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { tree, type TreeName } from "../db/api";
-import { BarTree, treeAsked, useTree } from "../components/BarTree";
+import { BarTree, useTree } from "../components/BarTree";
 import { Flame } from "../components/Flame";
 import { layout, node, type FlameNode } from "../data/flame";
 import { treeOf } from "../data/tree";
@@ -39,7 +39,7 @@ export function useBuiltTree(name: TreeName, run: string, below: string): FlameN
   const key = `${name} ${run} ${below}`;
   useEffect(() => {
     let live = true;
-    treeAsked(tree(name, { run, below, least: SHOWN })).then(
+    tree(name, { run, below, least: SHOWN }).then(
       (a) => {
         const r = treeOf(a, run, name);
         if (live) setRoot({ key, root: r && layout(r) });

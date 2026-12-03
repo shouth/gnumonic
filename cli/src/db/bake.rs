@@ -90,9 +90,6 @@ fn asks() -> Vec<Ask> {
         ask("scope", &[]),
         ask("pass_tree", &[]),
         ask("timevars", &all),
-        ask("include_edges", &all),
-        ask("include_edge_runs", &all),
-        ask("include_files", &all),
     ]
 }
 
@@ -174,6 +171,12 @@ pub fn bake(
         all.len(),
         "tree/compile".to_owned(),
         gzip(&super::flame::json(&tree)?)?,
+    ));
+    // The map of includes, laid out: JSON, as served.
+    all.push((
+        all.len(),
+        "map/includes".to_owned(),
+        gzip(&super::includes::Includes::default().answer(db, "", None)?)?,
     ));
     // The same question asked twice is kept once.
     let mut seen = std::collections::HashSet::new();

@@ -43,7 +43,7 @@ pub fn run(args: Args) -> Result<()> {
         "source_lines",
     ])?;
     let db = Arc::new(db);
-    let lists = Arc::new(Lists::default());
+    let shapes = Arc::new(Shapes::default());
     let listener = TcpListener::bind(("127.0.0.1", args.port))
         .with_context(|| format!("cannot listen on port {}", args.port))?;
     let port = listener.local_addr()?.port();
@@ -52,10 +52,13 @@ pub fn run(args: Args) -> Result<()> {
         "gnumonic: serving the report of {} (Ctrl-C ends it)",
         args.session.display()
     );
-    // The lists, asked while the page opens.
+    // The lists and the map of includes, asked while the page opens.
     {
-        let (db, lists) = (Arc::clone(&db), Arc::clone(&lists));
-        std::thread::spawn(move || lists.warm(&db));
+        let (db, shapes) = (Arc::clone(&db), Arc::clone(&shapes));
+        std::thread::spawn(move || {
+            shapes.lists.warm(&db);
+            let _ = shapes.includes.answer(&db, "", None);
+        });
     }
     // The tree of all units, asked while the page opens.
     {
@@ -70,12 +73,20 @@ pub fn run(args: Args) -> Result<()> {
     let page: Arc<str> = crate::html::served().into();
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
-        let (db, lists, page) = (Arc::clone(&db), Arc::clone(&lists), Arc::clone(&page));
+        let (db, shapes, page) = (Arc::clone(&db), Arc::clone(&shapes), Arc::clone(&page));
         std::thread::spawn(move || {
-            let _ = serve(stream, &db, &lists, &page, port);
+            let _ = serve(stream, &db, &shapes, &page, port);
         });
     }
     Ok(())
+}
+
+/// What the pages are shown, shaped here and kept: the lists, the include
+/// maps.
+#[derive(Default)]
+struct Shapes {
+    lists: Lists,
+    includes: crate::db::includes::Includes,
 }
 
 struct Request {
@@ -184,7 +195,7 @@ fn decode(s: &str) -> String {
 /// keeps a few open and asks on them, where opening one can take long
 /// (300 ms to localhost from a browser that tries IPv6 first). One left
 /// unused for a while is closed.
-fn serve(stream: TcpStream, db: &Db, lists: &Lists, page: &str, port: u16) -> Result<()> {
+fn serve(stream: TcpStream, db: &Db, shapes: &Shapes, page: &str, port: u16) -> Result<()> {
     stream.set_read_timeout(Some(std::time::Duration::from_secs(30)))?;
     let mut out = stream.try_clone()?;
     let mut reader = BufReader::new(&stream);
@@ -195,7 +206,7 @@ fn serve(stream: TcpStream, db: &Db, lists: &Lists, page: &str, port: u16) -> Re
             Err(e) => return respond(&mut out, 400, "text/plain", e.to_string().as_bytes()),
         };
         let close = request.close;
-        answer(&mut out, request, db, lists, page, port)?;
+        answer(&mut out, request, db, shapes, page, port)?;
         if close {
             return Ok(());
         }
@@ -206,7 +217,7 @@ fn answer(
     stream: &mut TcpStream,
     request: Request,
     db: &Db,
-    lists: &Lists,
+    shapes: &Shapes,
     page: &str,
     port: u16,
 ) -> Result<()> {
@@ -228,11 +239,34 @@ fn answer(
             const JSON: &str = "application/json";
             let name = &path["/api/list/".len()..];
             let answered = match name.strip_suffix("/files") {
-                Some(name) => lists.files(db, name),
-                None => lists.answer(db, name, &crate::db::lists::Ask::of(&request.query)),
+                Some(name) => shapes.lists.files(db, name),
+                None => shapes
+                    .lists
+                    .answer(db, name, &crate::db::lists::Ask::of(&request.query)),
             };
             return match answered {
                 Ok(body) => respond_ok(stream, JSON, &body, request.gzip),
+                Err(e) => respond(
+                    stream,
+                    400,
+                    "text/plain; charset=utf-8",
+                    format!("{e:#}").as_bytes(),
+                ),
+            };
+        }
+        ("GET", "/api/map/includes") => {
+            let value = |k: &str| {
+                request
+                    .query
+                    .iter()
+                    .find(|(q, _)| q == k)
+                    .map(|(_, v)| v.as_str())
+            };
+            let answered = shapes
+                .includes
+                .answer(db, value("run").unwrap_or(""), value("around"));
+            return match answered {
+                Ok(body) => respond_ok(stream, "application/json", &body, request.gzip),
                 Err(e) => respond(
                     stream,
                     400,

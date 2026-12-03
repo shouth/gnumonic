@@ -34,41 +34,6 @@ function orderedChildren(n: FlameNode): { parts: FlameNode[]; kids: FlameNode[];
   };
 }
 
-/** How many trees are asking for what their charts show, and what waits for none to be. */
-let filling = 0;
-const quiet = new Set<() => void>();
-const filled = () => {
-  if (--filling === 0) quiet.forEach((f) => f());
-};
-
-/** A tree's data being asked for: the heavy work waits for it too. */
-export function treeAsked<T>(asked: Promise<T>): Promise<T> {
-  filling++;
-  return asked.finally(filled);
-}
-
-/**
- * Whether no tree is asking for what its chart shows, for heavy work that is not to slow it down (the include map);
- * waited for at most `most` ms.
- */
-export function useTreesQuiet(most = 4000): boolean {
-  const [ok, setOk] = useState(false);
-  useEffect(() => {
-    if (ok) return;
-    const done = () => setOk(true);
-    // A tree starts asking as its data comes: not before the page has had a moment.
-    const start = setTimeout(() => filling === 0 && done(), 300);
-    const late = setTimeout(done, most);
-    quiet.add(done);
-    return () => {
-      clearTimeout(start);
-      clearTimeout(late);
-      quiet.delete(done);
-    };
-  }, [ok, most]);
-  return ok;
-}
-
 /** Which rows are open, selected (the whole when none is) and hovered. */
 export interface TreeState {
   root: FlameNode;
@@ -183,8 +148,7 @@ export function useTree(root: FlameNode, initiallyOpen: (n: FlameNode) => boolea
       }
     };
     // As many as a browser asks of one server at once.
-    filling++;
-    void Promise.all(Array.from({ length: 6 }, next)).finally(filled);
+    void Promise.all(Array.from({ length: 6 }, next));
     return () => {
       live = false;
     };

@@ -185,12 +185,13 @@ fn check_html(dir: &Path) {
             .unwrap();
         // A list's window and a tree are JSON, as served; a named query's an
         // Arrow IPC stream.
-        if key.starts_with("list/") || key.starts_with("tree/") {
+        if key.starts_with("list/") || key.starts_with("tree/") || key.starts_with("map/") {
             let json: serde_json::Value =
                 serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{key}: {e}"));
-            let ok = match key.starts_with("list/") {
-                true => json["rows"].is_array() && json["total"].is_u64(),
-                false => json["nodes"][0]["kind"] == "root" && json["what"].is_object(),
+            let ok = match &key[..5] {
+                "list/" => json["rows"].is_array() && json["total"].is_u64(),
+                "tree/" => json["nodes"][0]["kind"] == "root" && json["what"].is_object(),
+                _ => json["files"].is_array() && json["edges"].is_array(),
             };
             assert!(ok, "{key}: {json}");
             answers += 1;
@@ -591,6 +592,20 @@ fn check_serve(dir: &Path) {
     assert!(nodes.iter().any(|n| n["id"] == "front"), "{tree}");
     let (head, _) = ask("GET", "/api/tree/compile?run=x", &address, "");
     assert!(head.starts_with("HTTP/1.1 400"), "{head}");
+    // The map of includes, laid out; around no such file, empty.
+    let (head, body) = ask("GET", "/api/map/includes?run=", &address, "");
+    let map: serde_json::Value =
+        serde_json::from_slice(&body).unwrap_or_else(|e| panic!("{head}: {e}"));
+    assert!(
+        map["files"][0]["row"].is_u64() && map["edges"][0]["units"].is_string(),
+        "{map}"
+    );
+    let (_, body) = ask("GET", "/api/map/includes?run=&around=0", &address, "");
+    assert!(
+        body.starts_with(b"{\"columns\":0,\"files\":[]"),
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
     // The chains of requests: of no such root, none.
     let (head, body) = ask("GET", "/api/tree/requests?below=line:0:1", &address, "");
     assert!(

@@ -13,7 +13,7 @@
 // selected shows the paths through it; on a file's page, a second one how it comes in through that file or leads to it.
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from "react";
-import { arrange, highlightNode, pairOf, type Highlight, type IncludeMap as Graph, type MapEdge, type MapFiles, type MapNode } from "../data/includeMap";
+import { highlightNode, pairOf, type Highlight, type IncludeMap as Graph, type MapEdge, type MapFiles, type MapNode } from "../data/includeMap";
 import type { Sid } from "../data/includeMap";
 import { dur, pathParts, plural } from "../format";
 import { Tooltip, usePointer, useWidth } from "./hooks";
@@ -186,7 +186,10 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
   const [selected, setSelected] = useState<Target | null>(null);
 
   const layout = useMemo(() => {
-    const columns = arrange(graph);
+    // In the server's order (it lays the map out).
+    const columns: MapNode[][] = Array.from({ length: graph.columns }, () => []);
+    for (const n of graph.nodes.values()) columns[n.column].push(n);
+    for (const list of columns) list.sort((a, b) => a.row - b.row);
     const rows = Math.max(...columns.map((l) => l.length));
     const y = new Map<MapNode, number>();
     columns.forEach((list) => {

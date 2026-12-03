@@ -198,6 +198,37 @@ export async function tree(name: TreeName, ask: TreeAsk): Promise<TreeAnswer> {
   return json<TreeAnswer>(await fetch(`api/tree/${name}?${q}`));
 }
 
+/** The include map as the server lays it out (cli/src/db/includes.rs). */
+export interface MapAnswer {
+  columns: number;
+  files: {
+    file: string;
+    name: string;
+    spelled: string | null;
+    kind: "source" | "project" | "external";
+    column: number;
+    row: number;
+    value: number;
+    own: number;
+    back: number;
+    back_own: number;
+  }[];
+  /** `from` and `to` are of `files`; the units, base64 of 32-bit words (little endian), bit r for run r. */
+  edges: { id: number; from: number; to: number; units: string; read: string }[];
+}
+
+/** The include map of a run, or all (''); or of the paths through a file (`around`). A report in one file has the whole build's. */
+export async function includeMap(run: string, around?: string): Promise<MapAnswer> {
+  if (!served()) {
+    const key = "map/includes";
+    if (run !== "" || around !== undefined) throw new NotBaked(key);
+    return JSON.parse(new TextDecoder().decode(await bakedBytes(key))) as MapAnswer;
+  }
+  const q = new URLSearchParams({ run });
+  if (around !== undefined) q.set("around", around);
+  return json<MapAnswer>(await fetch(`api/map/includes?${q}`));
+}
+
 export interface Rows<R = Row> {
   columns: string[];
   rows: R[];

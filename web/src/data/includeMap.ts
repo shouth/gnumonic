@@ -3,9 +3,11 @@
 // The includes of the project's files as a graph: units' sources, project
 // headers by how deep they are included, and the headers from outside where
 // the project enters them. Which files lead where is told unit by unit, as
-// recorded: two includes that exist in different units make no path.
+// recorded: two includes that exist in different units make no path. The
+// server lays the files out (cli/src/db/includes.rs); here what a selection
+// is about is followed.
 
-import { baked } from "../db/api";
+import { baked, type MapAnswer } from "../db/api";
 
 /** A file, by its number in a map. */
 export type Sid = number;
@@ -24,6 +26,8 @@ export interface MapNode {
   kind: MapKind;
   /** 0 for sources, then by depth; externals last. */
   column: number;
+  /** Its place in its column, from the top. */
+  row: number;
   /**
    * Time: of a source, its units' compiler runs; of a header, the front end's for it and what is below it, and optimizing the
    * functions defined in those; not the instances of templates their lines request.
@@ -81,122 +85,47 @@ export interface Highlight {
   alsoOtherwise?: Set<Sid>;
 }
 
-/** Rows of the queries the map is made of (served). */
-export interface EdgeRow {
-  edge: number;
-  from_file: string;
-  to_file: string;
-  to_project: boolean;
-}
-export interface EdgeRunRow {
-  run: number;
-  edge: number;
-  read: boolean;
-}
-export interface MapFileRow {
-  file: string;
-  name: string;
-  spelled: string | null;
-  source: boolean;
-  value: number;
-  own: number;
-  back: number;
-  back_own: number;
+/** The units of an include, as the server tells them: base64 of 32-bit words, little endian. */
+function unitsOf(text: string): Set<number> {
+  const bytes = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+  const words = new DataView(bytes.buffer);
+  const units = new Set<number>();
+  for (let w = 0; w * 4 < bytes.length; w++) {
+    const word = words.getUint32(w * 4, true);
+    if (word === 0) continue;
+    for (let b = 0; b < 32; b++) if (word & (1 << b)) units.add(w * 32 + b);
+  }
+  return units;
 }
 
 /**
- * The map from the database's answers: files are numbered here (their ids are
- * text), and told by `files`, which is returned with it.
+ * The map from the server's answer: files are numbered here (their ids are text), and told by `files`, which is
+ * returned with it. Null where there are no includes.
  */
-export function includeMapOf(edgeRows: EdgeRow[], runRows: EdgeRunRow[], fileRows: MapFileRow[]): { map: IncludeMap; files: MapFiles; ids: string[] } | null {
-  if (edgeRows.length === 0) return null;
-  const ids: string[] = [];
-  const index = new Map<string, Sid>();
-  const sid = (id: string) => {
-    let n = index.get(id);
-    if (n === undefined) {
-      n = ids.length;
-      ids.push(id);
-      index.set(id, n);
-    }
-    return n;
-  };
-  const info = new Map(fileRows.map((f) => [sid(f.file), f]));
-  const nodes = new Map<Sid, MapNode>();
-  const node = (id: string, project: boolean) => {
-    const file = sid(id);
-    let n = nodes.get(file);
-    if (!n) {
-      const f = info.get(file);
-      const kind: MapKind = f?.source ? "source" : project ? "project" : "external";
-      n = { file, kind, column: 0, value: f?.value ?? 0, own: f?.own ?? 0, back: f?.back ?? 0, backOwn: f?.back_own ?? 0, units: new Set() };
-      nodes.set(file, n);
-    }
-    return n;
-  };
-  const edges: MapEdge[] = edgeRows.map((e) => ({ id: e.edge, from: node(e.from_file, true), to: node(e.to_file, e.to_project), units: new Set(), read: new Set() }));
+export function includeMapOf(a: MapAnswer): { map: IncludeMap; files: MapFiles; ids: string[] } | null {
+  if (a.edges.length === 0) return null;
+  const ids = a.files.map((f) => f.file);
+  const nodes = new Map<Sid, MapNode>(
+    a.files.map((f, i) => [i, { file: i, kind: f.kind, column: f.column, row: f.row, value: f.value, own: f.own, back: f.back, backOwn: f.back_own, units: new Set<number>() }]),
+  );
   const byUnit = new Map<number, MapEdge[]>();
-  const byId = new Map(edges.map((e) => [e.id, e]));
-  for (const r of runRows) {
-    const e = byId.get(r.edge);
-    if (!e) continue;
-    e.units.add(r.run);
-    if (r.read) e.read.add(r.run);
-    e.from.units.add(r.run);
-    e.to.units.add(r.run);
-    const list = byUnit.get(r.run);
-    if (list) list.push(e);
-    else byUnit.set(r.run, [e]);
-  }
-  const deepest = layColumns(nodes.values(), edges);
+  const edges: MapEdge[] = a.edges.map((r) => {
+    const e: MapEdge = { id: r.id, from: nodes.get(r.from)!, to: nodes.get(r.to)!, units: unitsOf(r.units), read: unitsOf(r.read) };
+    for (const u of e.units) {
+      e.from.units.add(u);
+      e.to.units.add(u);
+      at(byUnit, u, () => []).push(e);
+    }
+    return e;
+  });
   const files: MapFiles = {
-    str: (file) => info.get(file)?.name ?? ids[file],
-    fileName: (file) => info.get(file)?.spelled ?? info.get(file)?.name ?? ids[file],
+    str: (file) => a.files[file]?.name ?? ids[file],
+    fileName: (file) => a.files[file]?.spelled ?? a.files[file]?.name ?? ids[file],
     // A report in one file has no page of a header.
     pages: (n) => (n.kind === "source" || baked() ? [] : [{ label: "Open page", to: `#/headers/${ids[n.file]}` }]),
     all: () => [...nodes.keys()],
   };
-  return { map: { nodes, edges, columns: deepest + 2, byUnit }, files, ids };
-}
-
-/**
- * Puts files in columns by their includes: sources first, then the project's headers by the longest way from a source
- * (without going around a circle), so that every include goes to the right, and headers from outside last. Returns
- * the deepest column of the project's.
- */
-function layColumns(nodes: Iterable<MapNode>, edges: MapEdge[]): number {
-  const list = [...nodes];
-  const next = new Map<MapNode, MapNode[]>();
-  for (const e of edges) {
-    if (e.to.kind !== "project") continue;
-    const to = next.get(e.from);
-    if (to) to.push(e.to);
-    else next.set(e.from, [e.to]);
-  }
-  const order: MapNode[] = [];
-  const state = new Map<MapNode, 1 | 2>();
-  const back = new Set<string>();
-  const visit = (n: MapNode) => {
-    state.set(n, 1);
-    for (const t of next.get(n) ?? []) {
-      if (state.get(t) === 1) back.add(n.file + ":" + t.file);
-      else if (!state.has(t)) visit(t);
-    }
-    state.set(n, 2);
-    order.push(n);
-  };
-  for (const n of list) if (n.kind === "source" && !state.has(n)) visit(n);
-  for (const n of list) if (n.kind !== "external" && !state.has(n)) visit(n);
-  order.reverse();
-  for (const n of list) n.column = 0;
-  for (const n of order) if (n.kind === "project") n.column = 1;
-  for (const n of order) for (const t of next.get(n) ?? []) if (!back.has(n.file + ":" + t.file)) t.column = Math.max(t.column, n.column + 1);
-  const deepest = Math.max(0, ...order.map((n) => n.column));
-  for (const n of list) {
-    if (n.kind === "external") n.column = deepest + 1;
-    if (n.kind === "source") n.column = 0;
-  }
-  return deepest;
+  return { map: { nodes, edges, columns: a.columns, byUnit }, files, ids };
 }
 
 /** A set of units: which lead where is told for all of them at once. */
@@ -298,112 +227,6 @@ function highlight(nodes: MapNode[], edges: Iterable<MapEdge>): Highlight {
 /** Everything that leads to a file, and what it leads to, in each unit. */
 export function highlightNode(map: IncludeMap, n: MapNode): Highlight {
   return highlight([n], throughNode(map, n).keys());
-}
-
-type Times = Pick<MapNode, "value" | "own" | "back" | "backOwn">;
-
-/** A part of a graph: edges with the units they are in there, and the nodes at their ends, in columns laid out anew. */
-function part(nodes: Iterable<MapNode>, edges: { edge: MapEdge; units: Set<number> }[], time: (n: MapNode) => Times): IncludeMap {
-  const list = [...new Set(nodes)];
-  const copy = new Map<MapNode, MapNode>(list.map((n) => [n, { ...n, ...time(n), units: new Set<number>() }]));
-  const byUnit = new Map<number, MapEdge[]>();
-  const out = edges.map(({ edge, units }) => {
-    const e: MapEdge = { id: edge.id, from: copy.get(edge.from)!, to: copy.get(edge.to)!, units, read: new Set([...units].filter((u) => edge.read.has(u))) };
-    for (const u of units) {
-      e.from.units.add(u);
-      e.to.units.add(u);
-      const of = byUnit.get(u);
-      if (of) of.push(e);
-      else byUnit.set(u, [e]);
-    }
-    return e;
-  });
-  // Columns of its own, by its includes only; without those that get empty.
-  layColumns(copy.values(), out);
-  const used = [...new Set([...copy.values()].map((n) => n.column))].sort((a, b) => a - b);
-  for (const n of copy.values()) n.column = used.indexOf(n.column);
-  return { nodes: new Map([...copy.values()].map((n) => [n.file, n])), edges: out, columns: used.length, byUnit };
-}
-
-/** The paths that lead to a file and those it leads to; null when it is not in the graph. */
-export function mapAround(map: IncludeMap, file: Sid): IncludeMap | null {
-  const n = map.nodes.get(file);
-  if (!n) return null;
-  const edges = throughNode(map, n);
-  return part(
-    [n, ...[...edges.keys()].flatMap((e) => [e.from, e.to])],
-    map.edges.flatMap((edge) => {
-      const bits = edges.get(edge);
-      return bits ? [{ edge, units: unitsIn(bits) }] : [];
-    }),
-    (x) => x,
-  );
-}
-
-/**
- * The files of each column, from top to bottom: heaviest first, then moved
- * towards what they are connected to (each to the mean place of the files at
- * the other ends of its includes, weighed by the units that have them), to
- * cross fewer lines: column by column from the left with what is to the left
- * of each, then from the right, again and again, keeping the order that
- * crosses least.
- */
-export function arrange(map: IncludeMap, rounds = 12): MapNode[][] {
-  const columns: MapNode[][] = Array.from({ length: map.columns }, () => []);
-  for (const n of map.nodes.values()) columns[n.column].push(n);
-  for (const list of columns) list.sort((a, b) => b.value - a.value);
-  const rows = Math.max(...columns.map((l) => l.length));
-  const y = new Map<MapNode, number>();
-  const put = (list: MapNode[]) => list.forEach((n, i) => y.set(n, (rows - list.length) / 2 + i));
-  columns.forEach(put);
-  const near = new Map<MapNode, [MapNode, number][]>();
-  for (const e of map.edges) {
-    at(near, e.from, () => []).push([e.to, e.units.size]);
-    at(near, e.to, () => []).push([e.from, e.units.size]);
-  }
-  const sweep = (c: number, side: (o: MapNode) => boolean) => {
-    const list = columns[c];
-    const place = new Map<MapNode, number>();
-    for (const n of list) {
-      let [sum, weight] = [0, 0];
-      for (const [o, units] of near.get(n) ?? []) {
-        if (!side(o)) continue;
-        sum += y.get(o)! * units;
-        weight += units;
-      }
-      place.set(n, weight ? sum / weight : y.get(n)!);
-    }
-    // Stable: those at the same place keep their order.
-    list.sort((a, b) => place.get(a)! - place.get(b)!);
-    put(list);
-  };
-  let best = columns.map((l) => [...l]);
-  let least = crossings(map, y);
-  for (let r = 0; r < rounds; r++) {
-    for (let c = 1; c < columns.length; c++) sweep(c, (o) => o.column < c);
-    for (let c = columns.length - 2; c >= 0; c--) sweep(c, (o) => o.column > c);
-    const now = crossings(map, y);
-    if (now < least) [least, best] = [now, columns.map((l) => [...l])];
-  }
-  return best;
-}
-
-/**
- * About how many pairs of includes cross, their lines taken as straight:
- * of two that span the same columns, those whose ends are in the other
- * order; counted by the columns they span, which is quick.
- */
-export function crossings(map: IncludeMap, y: Map<MapNode, number>): number {
-  const spans = new Map<string, [number, number, number][]>();
-  for (const e of map.edges) at(spans, `${e.from.column}:${e.to.column}`, () => []).push([y.get(e.from)!, y.get(e.to)!, e.units.size]);
-  let count = 0;
-  for (const list of spans.values()) {
-    // Inversions of the ends' order, by the starts' order: merge sort would
-    // do, but spans are small.
-    list.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) if (list[i][0] < list[j][0] && list[i][1] > list[j][1]) count++;
-  }
-  return count;
 }
 
 /** Two files selected together: the one above (that leads to the other), and the one below. */
