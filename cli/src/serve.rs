@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 
+use crate::db::lists::Lists;
 use crate::db::query::{Db, ipc};
 use crate::scope::Scope;
 
@@ -42,6 +43,7 @@ pub fn run(args: Args) -> Result<()> {
         "source_lines",
     ])?;
     let db = Arc::new(db);
+    let lists = Arc::new(Lists::default());
     let listener = TcpListener::bind(("127.0.0.1", args.port))
         .with_context(|| format!("cannot listen on port {}", args.port))?;
     let port = listener.local_addr()?.port();
@@ -50,12 +52,17 @@ pub fn run(args: Args) -> Result<()> {
         "gnumonic: serving the report of {} (Ctrl-C ends it)",
         args.session.display()
     );
+    // The lists, asked while the page opens.
+    {
+        let (db, lists) = (Arc::clone(&db), Arc::clone(&lists));
+        std::thread::spawn(move || lists.warm(&db));
+    }
     let page: Arc<str> = crate::html::served().into();
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
-        let (db, page) = (Arc::clone(&db), Arc::clone(&page));
+        let (db, lists, page) = (Arc::clone(&db), Arc::clone(&lists), Arc::clone(&page));
         std::thread::spawn(move || {
-            let _ = serve(stream, &db, &page, port);
+            let _ = serve(stream, &db, &lists, &page, port);
         });
     }
     Ok(())
@@ -167,7 +174,7 @@ fn decode(s: &str) -> String {
 /// keeps a few open and asks on them, where opening one can take long
 /// (300 ms to localhost from a browser that tries IPv6 first). One left
 /// unused for a while is closed.
-fn serve(stream: TcpStream, db: &Db, page: &str, port: u16) -> Result<()> {
+fn serve(stream: TcpStream, db: &Db, lists: &Lists, page: &str, port: u16) -> Result<()> {
     stream.set_read_timeout(Some(std::time::Duration::from_secs(30)))?;
     let mut out = stream.try_clone()?;
     let mut reader = BufReader::new(&stream);
@@ -178,14 +185,21 @@ fn serve(stream: TcpStream, db: &Db, page: &str, port: u16) -> Result<()> {
             Err(e) => return respond(&mut out, 400, "text/plain", e.to_string().as_bytes()),
         };
         let close = request.close;
-        answer(&mut out, request, db, page, port)?;
+        answer(&mut out, request, db, lists, page, port)?;
         if close {
             return Ok(());
         }
     }
 }
 
-fn answer(stream: &mut TcpStream, request: Request, db: &Db, page: &str, port: u16) -> Result<()> {
+fn answer(
+    stream: &mut TcpStream,
+    request: Request,
+    db: &Db,
+    lists: &Lists,
+    page: &str,
+    port: u16,
+) -> Result<()> {
     let allowed = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
     if !allowed.contains(&request.host) {
         return respond(stream, 403, "text/plain", b"not this server's name");
@@ -199,6 +213,23 @@ fn answer(stream: &mut TcpStream, request: Request, db: &Db, page: &str, port: u
                 page.as_bytes(),
                 request.gzip,
             );
+        }
+        ("GET", path) if path.starts_with("/api/list/") => {
+            const JSON: &str = "application/json";
+            let name = &path["/api/list/".len()..];
+            let answered = match name.strip_suffix("/files") {
+                Some(name) => lists.files(db, name),
+                None => lists.answer(db, name, &crate::db::lists::Ask::of(&request.query)),
+            };
+            return match answered {
+                Ok(body) => respond_ok(stream, JSON, &body, request.gzip),
+                Err(e) => respond(
+                    stream,
+                    400,
+                    "text/plain; charset=utf-8",
+                    format!("{e:#}").as_bytes(),
+                ),
+            };
         }
         ("GET", path) if path.starts_with("/api/q/") => db
             .named(&path["/api/q/".len()..], &request.query)

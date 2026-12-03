@@ -50,8 +50,6 @@ struct Ask {
     params: Vec<(String, String)>,
     /// A tree of ways, cut to its largest.
     cut: bool,
-    /// A list, of which the largest rows are kept: by the sum of these columns.
-    top: Option<&'static [&'static str]>,
 }
 
 fn ask(name: &'static str, params: &[(&str, &str)]) -> Ask {
@@ -62,17 +60,11 @@ fn ask(name: &'static str, params: &[(&str, &str)]) -> Ask {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect(),
         cut: false,
-        top: None,
     }
 }
 
 fn cut(mut a: Ask) -> Ask {
     a.cut = true;
-    a
-}
-
-fn top(mut a: Ask, by: &'static [&'static str]) -> Ask {
-    a.top = Some(by);
     a
 }
 
@@ -133,13 +125,6 @@ fn asks(db: &Db, p: &Policy) -> Result<Vec<Ask>> {
         ask("unmeasured", &[]),
         ask("changed_files", &[]),
         ask("scope", &[]),
-        ask("file_groups", &[]),
-        ask("list_sizes", &[]),
-        top(ask("functions", &[]), &["front_ns", "passes_ns"]),
-        top(ask("templates", &[]), &["own_est_ns", "passes_ns"]),
-        top(ask("headers", &[]), &["front_ns", "passes_ns"]),
-        top(ask("request_lines", &[]), &["front_ns", "back_ns"]),
-        top(ask("passes", &[]), &["self_ns"]),
         ask("pass_tree", &[]),
         ask("phases", &all),
         ask("timevars", &all),
@@ -193,39 +178,6 @@ fn asks(db: &Db, p: &Policy) -> Result<Vec<Ask>> {
     Ok(out)
 }
 
-/// The `keep` rows of a list largest by the sum of the columns `by`, the
-/// largest first.
-fn largest(rows: Rows, keep: usize, by: &[&str]) -> Result<Rows> {
-    if rows.batches.is_empty() {
-        return Ok(rows);
-    }
-    let batch = concat_batches(&rows.schema, &rows.batches)?;
-    let columns = by
-        .iter()
-        .map(|c| -> Result<ArrayRef> {
-            let i = rows.schema.index_of(c)?;
-            Ok(cast(batch.column(i), &DataType::Int64)?)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let size = |r: usize| -> i64 {
-        columns
-            .iter()
-            .map(|c| {
-                let c = c.as_primitive::<Int64Type>();
-                if c.is_valid(r) { c.value(r) } else { 0 }
-            })
-            .sum()
-    };
-    let mut order: Vec<u32> = (0..batch.num_rows() as u32).collect();
-    order.sort_by_key(|&r| std::cmp::Reverse(size(r as usize)));
-    order.truncate(keep);
-    let batch = take_rows(&batch, &order)?;
-    Ok(Rows {
-        schema: rows.schema,
-        batches: vec![batch],
-    })
-}
-
 /// An answer: its question's place among those asked, its key, and its
 /// gzipped Arrow IPC stream.
 type Answer = (usize, String, Vec<u8>);
@@ -269,10 +221,6 @@ pub fn bake(
                         } else {
                             rows
                         };
-                        let rows = match a.top {
-                            Some(by) => largest(rows, policy.rows, by)?,
-                            None => rows,
-                        };
                         out.push((i, key(a.name, &a.params), gzip(&ipc(&rows)?)?));
                         tick(done.fetch_add(1, Ordering::Relaxed) + 1, asks.len());
                     }
@@ -290,6 +238,20 @@ pub fn bake(
         all.extend(r?);
     }
     all.sort_by_key(|(i, _, _)| *i);
+    // The lists, their largest rows in their first order: JSON, as served.
+    let lists = super::lists::Lists::default();
+    let first = super::lists::Ask {
+        limit: policy.rows,
+        ..Default::default()
+    };
+    let first_list = all.len();
+    for (at, name) in (first_list..).zip(super::lists::names()) {
+        all.push((
+            at,
+            format!("list/{name}"),
+            gzip(&lists.answer(db, name, &first)?)?,
+        ));
+    }
     // The same question asked twice is kept once.
     let mut seen = std::collections::HashSet::new();
     Ok(all

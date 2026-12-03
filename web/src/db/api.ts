@@ -53,8 +53,8 @@ function keyOf(name: string, params: Record<string, string | number>): string {
 
 let scripts: Map<string, HTMLScriptElement> | null = null;
 
-/** A baked answer: base64 of gzipped Arrow IPC. */
-async function bakedAnswer(key: string): Promise<Table> {
+/** A baked answer's bytes: it is base64 of them gzipped. */
+async function bakedBytes(key: string): Promise<Uint8Array> {
   scripts ??= new Map([...document.querySelectorAll<HTMLScriptElement>("script[data-q]")].map((s) => [s.dataset.q!, s]));
   const script = scripts.get(key);
   if (!script) throw new NotBaked(key);
@@ -62,7 +62,79 @@ async function bakedAnswer(key: string): Promise<Table> {
   const packed = new Uint8Array(text.length);
   for (let i = 0; i < text.length; i++) packed[i] = text.charCodeAt(i);
   const stream = new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip"));
-  return tableFromIPC(new Uint8Array(await new Response(stream).arrayBuffer()));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+/** A baked answer of a named query: Arrow IPC. */
+async function bakedAnswer(key: string): Promise<Table> {
+  return tableFromIPC(await bakedBytes(key));
+}
+
+/** What a list's page is given (cli/src/db/lists.rs): of the rows a search and filter keep, a window, in an order. */
+export interface ListAnswer<R> {
+  /** The list's rows, and those the search and filter keep. */
+  total: number;
+  matched: number;
+  /** The largest of each numeric order over all rows: the scale of its bars. */
+  max: Record<string, number>;
+  rows: R[];
+}
+
+/** What a list's page asks: the order, a search, files taken in and left out, the window. */
+export interface ListAsk {
+  sort?: string;
+  asc?: boolean;
+  q?: string;
+  in?: string[];
+  out?: string[];
+  offset?: number;
+  limit?: number;
+}
+
+function listSearch(a: ListAsk): string {
+  const q = new URLSearchParams();
+  if (a.sort) q.set("sort", a.sort);
+  if (a.asc) q.set("asc", "1");
+  if (a.q) q.set("q", a.q);
+  for (const k of a.in ?? []) q.append("in", k);
+  for (const k of a.out ?? []) q.append("out", k);
+  if (a.offset) q.set("offset", String(a.offset));
+  if (a.limit !== undefined) q.set("limit", String(a.limit));
+  return q.toString();
+}
+
+async function json<T>(response: Response): Promise<T> {
+  if (!response.ok) throw new Error(await response.text());
+  return (await response.json()) as T;
+}
+
+/**
+ * A window of a list. A report in one file has the list's largest rows only, in its first order: what is asked of it
+ * is that, whatever the asking.
+ */
+export async function list<R>(name: string, ask: ListAsk): Promise<ListAnswer<R>> {
+  if (!served()) return JSON.parse(new TextDecoder().decode(await bakedBytes(`list/${name}`))) as ListAnswer<R>;
+  const search = listSearch(ask);
+  return json<ListAnswer<R>>(await fetch(`api/list/${encodeURIComponent(name)}${search ? "?" + search : ""}`));
+}
+
+/** A group, a directory or a file of where a list's files were found, with what the list's rows in it come to. */
+export interface FileNode {
+  key: string;
+  label: string;
+  mono: boolean;
+  title?: string;
+  file: boolean;
+  rows: number;
+  sum: number;
+  /** The keys it is in. */
+  above: string[];
+  children: FileNode[];
+}
+
+/** The tree of where a list's files were found. */
+export async function listFiles(name: string): Promise<FileNode[]> {
+  return json<FileNode[]>(await fetch(`api/list/${encodeURIComponent(name)}/files`));
 }
 
 /** A query's answer: its columns, in order, and its rows. */

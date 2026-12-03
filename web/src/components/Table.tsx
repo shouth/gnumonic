@@ -2,17 +2,23 @@
 //
 // A sortable, filterable table. Rows are links when they lead to a page.
 // Only the visible rows are rendered, so it holds any number of rows.
+//
+// Its rows are given (`rows`), or are a list of the server's (`list`): then
+// the server sorts, searches and filters them, and the table asks for the
+// windows of them that come into view. A report in one file has a list's
+// largest rows only, which the table sorts and searches itself.
 
-import { baked } from "../db/api";
+import { baked, list as askList, served, type ListAnswer } from "../db/api";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { Icon } from "./ui";
 import { query, setQuery } from "../route";
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 /** What is measured: units and the front end, optimization, passes, or GCC's own timers. */
 export type Tone = "unit" | "front" | "back" | "other" | "pass" | "timer";
 
 export interface Column<T> {
+  /** Of a list's, the order the server knows it by. */
   id: string;
   label: string;
   /** What the value measures (shown on hover). */
@@ -33,7 +39,11 @@ export interface Column<T> {
 }
 
 interface Props<T> {
-  rows: T[];
+  /** The rows, or the server's list they are of. */
+  rows?: T[];
+  list?: string;
+  /** Of a list's: the files taken in and left out (see Filter). */
+  files?: { in: string[]; out: string[] };
   columns: Column<T>[];
   rowKey: (r: T) => string | number;
   href?: (r: T) => string | undefined;
@@ -51,8 +61,31 @@ interface Props<T> {
 }
 
 const ROW = 30;
+const NONE: never[] = [];
+/** Rows asked of the server at once. */
+const WINDOW = 200;
+
+/** What the server has told of a list, for one order, search and filter. */
+interface Window<T> {
+  key: string;
+  total: number;
+  matched: number;
+  max: Record<string, number>;
+  rows: Map<number, T>;
+}
+
+/** The search as it is when typing pauses. */
+function useSettled(text: string, ms = 200): string {
+  const [settled, setSettled] = useState(text);
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(text), ms);
+    return () => clearTimeout(t);
+  }, [text, ms]);
+  return settled;
+}
 
 export function Table<T>(p: Props<T>) {
+  const remote = p.list !== undefined && served();
   const first = p.sort ?? p.columns.find((c) => c.num)?.id ?? p.columns[0].id;
   const kept = p.inUrl ? query() : null;
   const [sort, setSortState] = useState(() => {
@@ -77,8 +110,43 @@ export function Table<T>(p: Props<T>) {
   const body = useRef<HTMLDivElement>(null);
   const [offset, setOffset] = useState(0);
 
+  // A report in one file: the list's largest rows, and how many it has.
+  const [bakedList, setBakedList] = useState<ListAnswer<T> | null>(null);
+  useEffect(() => {
+    if (p.list === undefined || served()) return;
+    askList<T>(p.list, {}).then(setBakedList, () => setBakedList({ total: 0, matched: 0, max: {}, rows: [] }));
+  }, [p.list]);
+  const given = (p.list === undefined ? p.rows : bakedList?.rows) ?? NONE;
+
+  // Of the server's list: the windows asked for this order, search and filter.
+  const settled = useSettled(filter);
+  const askKey = JSON.stringify({ sort, asc, q: settled, files: p.files });
+  const [win, setWin] = useState<Window<T> | null>(null);
+  const asking = useRef(new Set<string>());
+  const ask = (start: number) => {
+    const at = `${askKey} ${start}`;
+    if (!remote || asking.current.has(at)) return;
+    asking.current.add(at);
+    askList<T>(p.list!, { sort, asc, q: settled, in: p.files?.in, out: p.files?.out, offset: start, limit: WINDOW }).then(
+      (a) =>
+        setWin((w) => {
+          const rows = w && w.key === askKey ? new Map(w.rows) : new Map<number, T>();
+          a.rows.forEach((r, i) => rows.set(start + i, r));
+          return { key: askKey, total: a.total, matched: a.matched, max: a.max, rows };
+        }),
+      () => asking.current.delete(at),
+    );
+  };
+  useEffect(() => {
+    asking.current.clear();
+    ask(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askKey, remote]);
+  const current = win && win.key === askKey ? win : null;
+
   const sorted = useMemo(() => {
-    let rows = p.rows;
+    if (remote) return [];
+    let rows = given;
     if (filter && p.search) {
       const q = filter.toLowerCase();
       rows = rows.filter((r) => p.search!(r).toLowerCase().includes(q));
@@ -90,10 +158,13 @@ export function Table<T>(p: Props<T>) {
       return asc ? c : -c;
     });
     return keyed.map((k) => k[1]);
-  }, [p.rows, p.columns, p.search, filter, sort, asc]);
+  }, [remote, given, p.columns, p.search, filter, sort, asc]);
 
-  const limited = p.limit !== undefined && !all && !filter && sorted.length > p.limit;
-  const rows = limited ? sorted.slice(0, p.limit) : sorted;
+  const limited = !remote && p.limit !== undefined && !all && !filter && sorted.length > p.limit;
+  const localRows = limited ? sorted.slice(0, p.limit) : sorted;
+  const count = remote ? (current?.matched ?? 0) : localRows.length;
+  const total = remote ? (current?.total ?? 0) : given.length;
+  const rowAt = (i: number): T | undefined => (remote ? current?.rows.get(i) : localRows[i]);
 
   useLayoutEffect(() => {
     const el = body.current;
@@ -101,28 +172,49 @@ export function Table<T>(p: Props<T>) {
   });
 
   const virt = useWindowVirtualizer({
-    count: rows.length,
+    count,
     estimateSize: () => ROW,
     overscan: 10,
     scrollMargin: offset,
+  });
+  // The windows that come into view, asked for.
+  const items = virt.getVirtualItems();
+  useEffect(() => {
+    if (!remote || !current) return;
+    for (const v of items) if (!current.rows.has(v.index)) ask(Math.floor(v.index / WINDOW) * WINDOW);
   });
 
   const grid = p.columns.map((c) => c.width ?? (c.bar ? "240px" : c.num ? "120px" : "minmax(0, 1fr)")).join(" ");
   // The largest value of each bar column, over all rows (filtering keeps the scale).
   const maxOf = useMemo(() => {
     const m = new Map<string, number>();
-    for (const c of p.columns) if (c.bar) m.set(c.id, p.rows.reduce((a, r) => Math.max(a, Number(c.value(r)) || 0), 1));
+    for (const c of p.columns) {
+      if (!c.bar) continue;
+      m.set(c.id, remote ? Math.max(current?.max[c.id] ?? 1, 1) : given.reduce((a, r) => Math.max(a, Number(c.value(r)) || 0), 1));
+    }
     return m;
-  }, [p.rows, p.columns]);
-  const showTools = (p.search && p.rows.length > 10) || p.tools || p.filter;
+  }, [remote, current, given, p.columns]);
+  const searchable = p.search !== undefined && total > 10;
+  const showTools = searchable || p.tools || p.filter;
+  const narrowed = remote ? current !== null && current.matched < current.total : filter !== "";
 
   return (
     <div className="table">
+      {bakedList && bakedList.total > bakedList.rows.length && (
+        <p className="note">
+          The largest {bakedList.rows.length.toLocaleString("en-US")} of {bakedList.total.toLocaleString("en-US")} {p.noun}: this report keeps the largest of each list.{" "}
+          <span className="mono">gnumonic serve</span> shows all, and the pages of each.
+        </p>
+      )}
       {showTools && (
         <div className="table-tools">
-          {p.search && p.rows.length > 10 && <input type="search" placeholder={`Filter ${p.noun}…`} value={filter} onChange={(e) => setFilter(e.target.value)} />}
+          {searchable && <input type="search" placeholder={`Filter ${p.noun}…`} value={filter} onChange={(e) => setFilter(e.target.value)} />}
           {p.filter}
-          {filter && <span className="muted">{sorted.length} of {p.rows.length}</span>}
+          {narrowed && (
+            <span className="muted">
+              {count.toLocaleString("en-US")} of {total.toLocaleString("en-US")}
+            </span>
+          )}
           {p.tools && <div className="table-tools-end">{p.tools}</div>}
         </div>
       )}
@@ -146,9 +238,11 @@ export function Table<T>(p: Props<T>) {
         ))}
       </div>
       <div ref={body} className="tbody" style={{ height: virt.getTotalSize() }}>
-        {virt.getVirtualItems().map((v) => {
-          const r = rows[v.index];
+        {items.map((v) => {
+          const r = rowAt(v.index);
           const style = { gridTemplateColumns: grid, transform: `translateY(${v.start - offset}px)`, height: ROW };
+          // Not here yet: asked for.
+          if (r === undefined) return <div key={`row ${v.index}`} className="tr pending" style={style} />;
           const cells = p.columns.map((c) =>
             c.bar ? (
               <span key={c.id} className="td num with-bar">
@@ -178,7 +272,7 @@ export function Table<T>(p: Props<T>) {
           );
         })}
       </div>
-      {rows.length === 0 && <div className="empty muted">No {p.noun}</div>}
+      {count === 0 && (!remote || current) && <div className="empty muted">No {p.noun}</div>}
       {limited && (
         <button className="more" onClick={() => setAll(true)}>
           Show all {sorted.length} {p.noun}

@@ -10,6 +10,7 @@
 pub mod bake;
 pub mod ingest;
 pub mod key;
+pub mod lists;
 pub mod query;
 pub mod report;
 pub mod table;

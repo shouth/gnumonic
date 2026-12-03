@@ -183,6 +183,14 @@ fn check_html(dir: &Path) {
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&packed[..]), &mut bytes)
             .unwrap();
+        // A list's window is JSON, as served; a named query's an Arrow IPC stream.
+        if key.starts_with("list/") {
+            let list: serde_json::Value =
+                serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{key}: {e}"));
+            assert!(list["rows"].is_array() && list["total"].is_u64(), "{key}");
+            answers += 1;
+            continue;
+        }
         let reader = datafusion::arrow::ipc::reader::StreamReader::try_new(&bytes[..], None)
             .unwrap_or_else(|e| panic!("{key}: {e}"));
         for batch in reader {
@@ -195,8 +203,8 @@ fn check_html(dir: &Path) {
     assert!(!page.contains("data-q=\"run?run="));
     for key in [
         "build",
-        "functions",
-        "list_sizes",
+        "list/functions",
+        "list/units",
         "caused_files?phase=front",
     ] {
         assert!(page.contains(&format!("data-q=\"{key}")), "{key}");
@@ -547,6 +555,30 @@ fn check_serve(dir: &Path) {
             assert!(body.starts_with(&[0xff; 4]));
         }
     }
+    // The lists, as the page asks them: a window in an order, of a search.
+    for list in [
+        "units",
+        "functions?sort=name&asc=1&limit=1",
+        "functions_code",
+        "templates?q=x",
+        "headers?in=:beside",
+        "request_lines?offset=1",
+        "passes",
+        "functions/files",
+    ] {
+        let (head, body) = ask("GET", &format!("/api/list/{list}"), &address, "");
+        let body = String::from_utf8_lossy(&body);
+        assert!(
+            head.starts_with("HTTP/1.1 200") && body.starts_with(['{', '[']),
+            "{list}: {head}{body}"
+        );
+    }
+    let (_, body) = ask("GET", "/api/list/functions?limit=1", &address, "");
+    let body = String::from_utf8_lossy(&body);
+    assert!(
+        body.contains("\"total\":") && body.contains("\"rows\":[{"),
+        "{body}"
+    );
     // Every named query plans, with the parameters a page gives it.
     for name in [
         "compilers",

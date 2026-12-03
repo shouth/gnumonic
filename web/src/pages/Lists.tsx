@@ -2,41 +2,23 @@
 //
 // Every item of a kind, in one table, as the session's database answers:
 // units, headers, templates, the lines that request instances, functions and
-// passes. Each list asks for all of its rows; sorting, searching and
-// filtering by files are the page's.
+// passes. The server sorts, searches and filters each (cli/src/db/lists.rs),
+// and the table asks for what comes into view.
 
-import { useMemo, type ReactNode } from "react";
-import { useFileFilter } from "../components/Filter";
+import { type ReactNode } from "react";
+import { useListFilter } from "../components/Filter";
 import { Table } from "../components/Table";
 import { CppName, Name, PageHead } from "../components/ui";
 import { abbreviate, bytes, dur, functionParts, partlyEstimated, pathParts, pct } from "../format";
 import { baked } from "../db/api";
-import { useFiles, useNamed, type Files } from "./hooks";
 
-const loading = <div className="splash loading muted">Loading…</div>;
-
-/** A list's page once its rows and the files are there. */
-function ListPage<R>({ title, name, noun, children }: { title: string; name: string; noun: string; children: (rows: R[], files: Files) => ReactNode }) {
-  const rows = useNamed<R>(name);
-  const files = useFiles();
+/** A list's page: its title, and its table. */
+function ListPage({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="page">
       <PageHead title={title} />
-      {rows && <Kept list={name} rows={rows.length} noun={noun} />}
-      {rows && files ? children(rows, files) : loading}
+      {children}
     </div>
-  );
-}
-
-/** In a report in one file, which keeps the largest rows of a list: how many of how many. */
-function Kept({ list, rows, noun }: { list: string; rows: number; noun: string }) {
-  const sizes = useNamed<{ list: string; n: number }>(baked() ? "list_sizes" : "", {});
-  const all = sizes?.find((s) => s.list === list)?.n;
-  if (!baked() || all === undefined || all <= rows) return null;
-  return (
-    <p className="note">
-      The largest {rows.toLocaleString("en-US")} of {all.toLocaleString("en-US")} {noun}: this report keeps the largest of each list. <span className="mono">gnumonic serve</span> shows all, and the pages of each.
-    </p>
   );
 }
 
@@ -45,6 +27,7 @@ interface RunRow {
   name: string;
   start_ns: number;
   end_ns: number;
+  wall_ns: number;
   share_ns: number;
   peak_rss_bytes: number;
   errors: boolean;
@@ -54,16 +37,12 @@ interface RunRow {
 }
 
 export function UnitsPage({ wall }: { wall: number }) {
-  const rows = useNamed<RunRow>("runs");
-  const units = useMemo(() => rows?.filter((r) => r.in_report) ?? null, [rows]);
-  const time = (u: RunRow) => u.end_ns - u.start_ns;
+  const time = (u: RunRow) => u.wall_ns;
   return (
-    <div className="page">
-      <PageHead title="Units" />
-      {units ? (
-        <Table<RunRow>
+    <ListPage title="Units">
+      <Table<RunRow>
           inUrl
-          rows={units}
+          list="units"
           rowKey={(u) => u.run}
           href={(u) => `#/units/${u.run}`}
           noun="units"
@@ -93,11 +72,8 @@ export function UnitsPage({ wall }: { wall: number }) {
             { id: "share", label: "Of the build", num: true, title: "The build's wall time divided among the compilers running at each instant", value: (u) => u.share_ns, render: (u) => pct(u.share_ns, wall) },
             { id: "rss", label: "Peak memory", num: true, title: "Peak RSS", value: (u) => u.peak_rss_bytes, render: (u) => bytes(u.peak_rss_bytes) },
           ]}
-        />
-      ) : (
-        loading
-      )}
-    </div>
+      />
+    </ListPage>
   );
 }
 
@@ -127,9 +103,7 @@ export function FunctionsPage({ by }: { by: "time" | "code" }) {
     </nav>
   );
   return (
-    <ListPage<FunctionRow> title="Functions" name="functions" noun="functions">
-      {(rows, files) => (by === "time" ? <FunctionsByTime rows={rows} files={files} modes={modes} /> : <FunctionsByCode rows={rows} files={files} modes={modes} />)}
-    </ListPage>
+    <ListPage title="Functions">{by === "time" ? <FunctionsByTime modes={modes} /> : <FunctionsByCode modes={modes} />}</ListPage>
   );
 }
 
@@ -139,15 +113,16 @@ const fnName = (f: FunctionRow) => (
   </span>
 );
 
-function FunctionsByTime({ rows, files, modes }: { rows: FunctionRow[]; files: Files; modes: ReactNode }) {
+function FunctionsByTime({ modes }: { modes: ReactNode }) {
   const time = (f: FunctionRow) => f.front_ns + f.passes_ns;
-  const { rows: shown, control } = useFileFilter(files, rows, (f) => files.number(f.file), { of: "itself", value: time, format: dur });
+  const { files, control } = useListFilter("functions", { of: "itself", format: dur });
   return (
     <Table<FunctionRow>
       inUrl
       filter={control}
       tools={modes}
-      rows={shown}
+      list="functions"
+      files={files}
       rowKey={(f) => f.function}
       href={(f) => `#/functions/${f.function}`}
       noun="functions"
@@ -176,16 +151,16 @@ function FunctionsByTime({ rows, files, modes }: { rows: FunctionRow[]; files: F
  * the units that compiled them, and those that inlining copied of them into
  * other functions, which are in those functions' own, too.
  */
-function FunctionsByCode({ rows, files, modes }: { rows: FunctionRow[]; files: Files; modes: ReactNode }) {
-  const withCode = useMemo(() => rows.filter((f) => f.insns + f.inlined_insns > 0), [rows]);
-  const { rows: shown, control } = useFileFilter(files, withCode, (f) => files.number(f.file), { of: "its own instructions", value: (f) => f.insns, format: (n) => n.toLocaleString("en-US") });
+function FunctionsByCode({ modes }: { modes: ReactNode }) {
+  const { files, control } = useListFilter("functions_code", { of: "its own instructions", format: (n) => n.toLocaleString("en-US") });
   const n = (x: number) => x.toLocaleString("en-US");
   return (
     <Table<FunctionRow>
       inUrl
       filter={control}
       tools={modes}
-      rows={shown}
+      list="functions_code"
+      files={files}
       rowKey={(f) => f.function}
       href={(f) => `#/functions/${f.function}`}
       noun="functions"
@@ -230,18 +205,19 @@ interface TemplateRow {
 export function TemplatesPage() {
   const time = (t: TemplateRow) => t.own_est_ns + t.passes_ns;
   return (
-    <ListPage<TemplateRow> title="Templates" name="templates" noun="templates">
-      {(rows, files) => <Templates rows={rows} files={files} time={time} />}
+    <ListPage title="Templates">
+      <Templates time={time} />
     </ListPage>
   );
 }
 
-function Templates({ rows, files, time }: { rows: TemplateRow[]; files: Files; time: (t: TemplateRow) => number }) {
-  const { rows: shown, control } = useFileFilter(files, rows, (t) => files.number(t.file), { of: "itself", value: (t) => t.own_est_ns, format: dur });
+function Templates({ time }: { time: (t: TemplateRow) => number }) {
+  const { files, control } = useListFilter("templates", { of: "itself", format: dur });
   return (
     <Table<TemplateRow>
       inUrl
-      rows={shown}
+      list="templates"
+      files={files}
       rowKey={(t) => t.template}
       href={(t) => `#/templates/${t.template}`}
       noun="templates"
@@ -278,19 +254,20 @@ interface HeaderRow {
 
 export function HeadersPage() {
   return (
-    <ListPage<HeaderRow> title="Headers" name="headers" noun="headers">
-      {(rows, files) => <Headers rows={rows} files={files} />}
+    <ListPage title="Headers">
+      <Headers />
     </ListPage>
   );
 }
 
-function Headers({ rows, files }: { rows: HeaderRow[]; files: Files }) {
+function Headers() {
   const time = (h: HeaderRow) => h.front_ns + h.passes_ns;
-  const { rows: shown, control } = useFileFilter(files, rows, (h) => files.number(h.file), { of: "itself", value: time, format: dur });
+  const { files, control } = useListFilter("headers", { of: "itself", format: dur });
   return (
     <Table<HeaderRow>
       inUrl
-      rows={shown}
+      list="headers"
+      files={files}
       rowKey={(h) => h.file}
       href={(h) => `#/headers/${h.file}`}
       noun="headers"
@@ -331,20 +308,21 @@ interface LineRow {
  */
 export function RequestsPage() {
   return (
-    <ListPage<LineRow> title="Requests" name="request_lines" noun="lines">
-      {(rows, files) => <Requests rows={rows} files={files} />}
+    <ListPage title="Requests">
+      <Requests />
     </ListPage>
   );
 }
 
-function Requests({ rows, files }: { rows: LineRow[]; files: Files }) {
+function Requests() {
   const brings = (l: LineRow) => l.front_ns + l.back_ns;
-  const { rows: shown, control } = useFileFilter(files, rows, (l) => files.number(l.file), { of: "brings", value: brings, format: dur });
+  const { files, control } = useListFilter("request_lines", { of: "brings", format: dur });
   const place = (l: LineRow) => `${l.path}:${l.line}`;
   return (
     <Table<LineRow>
       inUrl
-      rows={shown}
+      list="request_lines"
+      files={files}
       rowKey={place}
       href={(l) => `#/requests/${l.file}/${l.line}`}
       noun="lines"
@@ -385,15 +363,11 @@ interface PassRow {
 }
 
 export function PassesPage() {
-  const rows = useNamed<PassRow>("passes");
   return (
-    <div className="page">
-      <PageHead title="Passes" />
-      {rows && <Kept list="passes" rows={rows.length} noun="passes" />}
-      {rows ? (
-        <Table<PassRow>
+    <ListPage title="Passes">
+      <Table<PassRow>
           inUrl
-          rows={rows}
+          list="passes"
           rowKey={(r) => r.pass}
           href={(r) => `#/passes/${r.pass}`}
           noun="passes"
@@ -405,10 +379,7 @@ export function PassesPage() {
             { id: "incl", label: "With nested", num: true, title: "With the passes nested in it, summed over units; without garbage collection", value: (r) => r.incl_ns, render: (r) => dur(r.incl_ns) },
             { id: "runs", label: "Runs", num: true, title: "Times it ran, over all units (once per function for most passes)", value: (r) => r.runs },
           ]}
-        />
-      ) : (
-        loading
-      )}
-    </div>
+      />
+    </ListPage>
   );
 }
