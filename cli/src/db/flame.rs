@@ -102,6 +102,8 @@ pub struct Node {
     pub in_order: bool,
     /// There is more below it than is answered.
     pub more: bool,
+    /// Of a node that stands for several left out ("N others"): how many.
+    pub count: Option<i64>,
     /// What is below it, where it is known with it.
     #[serde(skip)]
     children: Option<Vec<Node>>,
@@ -770,8 +772,9 @@ fn place(
         n.samples += k.samples;
         n.est_ns += k.est_ns;
         n.ns += k.ns;
-        n.ord += 1;
-        n.label = format!("{} more", n.ord);
+        let count = n.count.unwrap_or(0) + 1;
+        n.count = Some(count);
+        n.label = format!("{count} others");
         return;
     }
     let list = k.kind == "list";
@@ -1658,6 +1661,7 @@ fn schema() -> SchemaRef {
         text("name"),
         flag("in_order"),
         flag("more"),
+        int("count"),
     ]))
 }
 
@@ -1710,6 +1714,7 @@ fn batch(nodes: &[Node]) -> Result<RecordBatch> {
             texts(|n| n.name.as_deref()),
             flags(|n| n.in_order),
             flags(|n| n.more),
+            ints(|n| n.count),
         ],
     )?)
 }

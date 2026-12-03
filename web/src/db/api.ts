@@ -162,6 +162,8 @@ export interface TreeRow {
   in_order: boolean;
   /** There is more below it than was answered. */
   more: boolean;
+  /** Of a node that stands for several left out ("N others"): how many. */
+  count: number | null;
 }
 
 export interface TreeAnswer {

@@ -25,6 +25,8 @@ export interface FlameNode {
   gloss?: string;
   /** The gloss is code, like a line of the source: it gets room of its own. */
   glossIsCode?: boolean;
+  /** Of a node that stands for several left out: how many. */
+  count?: number;
   /** Its whole name, when the label is shortened. */
   name?: string;
   /** The value is a sum of times that can overlap. */

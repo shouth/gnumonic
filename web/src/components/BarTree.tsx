@@ -201,6 +201,8 @@ export function useTree(root: FlameNode, initiallyOpen: (n: FlameNode) => boolea
     });
   };
   const select = (n: FlameNode, from?: "chart") => {
+    // The smaller ones together ("N others"): all of them asked for, in the chart where they are; nothing else moves.
+    if (n.count !== undefined && n.parent?.load) return expand(n.parent);
     if (n === state.selected) return set({ selected: root });
     if (from === undefined) return set({ selected: n });
     const open = new Set(state.open);
@@ -243,26 +245,24 @@ export function BarTree({ tree, linkOf: pageOf, facts, partition = true }: Props
   }, [reveal]);
 
   const rows: Row[] = [];
-  const partly: FlameNode[] = [];
   const walk = (n: FlameNode, depth: number) => {
     rows.push({ kind: "node", n, depth });
     if (n !== root && !isOpen(openRows, n)) return;
-    if (n.load) {
-      if (n.children.length === 0) return void rows.push({ kind: "loading", depth: depth + 1 });
-      // Open with part of what is below it: the rest asked for.
-      partly.push(n);
-    }
+    // What is below it comes when opened; where part of it came with it, that is shown till the rest is asked for.
+    if (n.load && n.children.length === 0) return void rows.push({ kind: "loading", depth: depth + 1 });
     const { parts, kids, unattributed } = orderedChildren(n);
     parts.forEach((c) => walk(c, depth + 1));
     const limit = shown.get(n) ?? STEP;
     kids.slice(0, limit).forEach((c) => walk(c, depth + 1));
-    const more = kids.slice(limit);
+    // With those not here yet ("N others", asked for when shown): one row. Where they are not to be had, they are told apart.
+    const later = n.load ? unattributed.filter((c) => c.count !== undefined) : [];
+    const more = [...kids.slice(limit), ...later];
+    const count = more.reduce((a, c) => a + (c.count ?? 1), 0);
     const fewer = limit > STEP && kids.length > STEP;
-    if (more.length || fewer) rows.push({ kind: "more", parent: n, depth: depth + 1, count: more.length, fewer, value: more.reduce((a, c) => a + c.value, 0), samples: more.every((c) => c.samples !== undefined) ? more.reduce((a, c) => a + c.samples!, 0) : undefined });
-    unattributed.forEach((c) => walk(c, depth + 1));
+    if (count || fewer) rows.push({ kind: "more", parent: n, depth: depth + 1, count, fewer, value: more.reduce((a, c) => a + c.value, 0), samples: more.every((c) => c.samples !== undefined) ? more.reduce((a, c) => a + c.samples!, 0) : undefined });
+    unattributed.filter((c) => !later.includes(c)).forEach((c) => walk(c, depth + 1));
   };
   walk(root, 0);
-  useEffect(() => partly.forEach((n) => tree.expand(n)));
 
   const toggle = (n: FlameNode) => {
     const next = new Set(openRows);
@@ -270,7 +270,11 @@ export function BarTree({ tree, linkOf: pageOf, facts, partition = true }: Props
     if (isOpen(next, n)) tree.expand(n);
     tree.set({ open: next });
   };
-  const show = (n: FlameNode, count: number) => tree.set({ shown: new Map(shown).set(n, count) });
+  const show = (n: FlameNode, count: number) => {
+    // Those not here yet, asked for.
+    if (n.load) tree.expand(n);
+    tree.set({ shown: new Map(shown).set(n, count) });
+  };
   const fewer = (n: FlameNode) => {
     const next = new Map(shown);
     next.delete(n);

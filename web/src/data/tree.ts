@@ -29,6 +29,7 @@ function flameNode(r: TreeRow, what: Record<string, string>, run: string): Flame
   if (r.est_ns * 2 > r.ns) n.samples = r.samples;
   if (!run && r.units !== null) n.unitCount = r.units;
   if (r.in_order) n.inOrder = true;
+  if (r.count !== null) n.count = r.count;
   return n;
 }
 
