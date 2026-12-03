@@ -57,6 +57,16 @@ pub fn run(args: Args) -> Result<()> {
         let (db, lists) = (Arc::clone(&db), Arc::clone(&lists));
         std::thread::spawn(move || lists.warm(&db));
     }
+    // The tree of all units, asked while the page opens.
+    {
+        let db = Arc::clone(&db);
+        std::thread::spawn(move || {
+            let _ = db.flame(&crate::db::flame::Ask {
+                depth: Some(0),
+                ..Default::default()
+            });
+        });
+    }
     let page: Arc<str> = crate::html::served().into();
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
@@ -223,6 +233,20 @@ fn answer(
             };
             return match answered {
                 Ok(body) => respond_ok(stream, JSON, &body, request.gzip),
+                Err(e) => respond(
+                    stream,
+                    400,
+                    "text/plain; charset=utf-8",
+                    format!("{e:#}").as_bytes(),
+                ),
+            };
+        }
+        ("GET", "/api/tree/compile") => {
+            let answered = crate::db::flame::Ask::of(&request.query)
+                .and_then(|ask| db.flame(&ask))
+                .and_then(|nodes| crate::db::flame::json(&nodes));
+            return match answered {
+                Ok(body) => respond_ok(stream, "application/json", &body, request.gzip),
                 Err(e) => respond(
                     stream,
                     400,

@@ -41,6 +41,12 @@ const filled = () => {
   if (--filling === 0) quiet.forEach((f) => f());
 };
 
+/** A tree's data being asked for: the heavy work waits for it too. */
+export function treeAsked<T>(asked: Promise<T>): Promise<T> {
+  filling++;
+  return asked.finally(filled);
+}
+
 /**
  * Whether no tree is asking for what its chart shows, for heavy work that is not to slow it down (the include map);
  * waited for at most `most` ms.
@@ -237,10 +243,15 @@ export function BarTree({ tree, linkOf: pageOf, facts, partition = true }: Props
   }, [reveal]);
 
   const rows: Row[] = [];
+  const partly: FlameNode[] = [];
   const walk = (n: FlameNode, depth: number) => {
     rows.push({ kind: "node", n, depth });
     if (n !== root && !isOpen(openRows, n)) return;
-    if (n.load) return void rows.push({ kind: "loading", depth: depth + 1 });
+    if (n.load) {
+      if (n.children.length === 0) return void rows.push({ kind: "loading", depth: depth + 1 });
+      // Open with part of what is below it: the rest asked for.
+      partly.push(n);
+    }
     const { parts, kids, unattributed } = orderedChildren(n);
     parts.forEach((c) => walk(c, depth + 1));
     const limit = shown.get(n) ?? STEP;
@@ -251,6 +262,7 @@ export function BarTree({ tree, linkOf: pageOf, facts, partition = true }: Props
     unattributed.forEach((c) => walk(c, depth + 1));
   };
   walk(root, 0);
+  useEffect(() => partly.forEach((n) => tree.expand(n)));
 
   const toggle = (n: FlameNode) => {
     const next = new Set(openRows);

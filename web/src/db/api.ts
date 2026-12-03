@@ -138,6 +138,58 @@ export async function listFiles(name: string): Promise<FileNode[]> {
 }
 
 /** A query's answer: its columns, in order, and its rows. */
+/** A node of a tree the server builds (cli/src/db/flame.rs), depth first. */
+export interface TreeRow {
+  id: string;
+  parent: string | null;
+  ord: number;
+  label: string;
+  kind: string;
+  /** What kind of node it is: the answer's `what` tells it. */
+  what: string;
+  ns: number;
+  est_ns: number;
+  samples: number;
+  units: number | null;
+  file: string | null;
+  function: string | null;
+  line: number | null;
+  template: string | null;
+  pass: string | null;
+  gloss: string | null;
+  code: boolean;
+  name: string | null;
+  in_order: boolean;
+  /** There is more below it than was answered. */
+  more: boolean;
+}
+
+export interface TreeAnswer {
+  nodes: TreeRow[];
+  what: Record<string, string>;
+}
+
+/** Of one run or all (''): below a node ('' the root), to a depth, without items smaller than a part of it. */
+export interface TreeAsk {
+  run: string;
+  below: string;
+  depth?: number;
+  least?: number;
+}
+
+/** A tree the server builds; a report in one file has the whole build's, from the root. */
+export async function tree(name: "compile", ask: TreeAsk): Promise<TreeAnswer> {
+  if (!served()) {
+    const key = `tree/${name}`;
+    if (ask.run !== "" || ask.below !== "") throw new NotBaked(key);
+    return JSON.parse(new TextDecoder().decode(await bakedBytes(key))) as TreeAnswer;
+  }
+  const q = new URLSearchParams({ run: ask.run, below: ask.below });
+  if (ask.depth !== undefined) q.set("depth", String(ask.depth));
+  if (ask.least !== undefined) q.set("least", String(ask.least));
+  return json<TreeAnswer>(await fetch(`api/tree/${name}?${q}`));
+}
+
 export interface Rows<R = Row> {
   columns: string[];
   rows: R[];

@@ -183,11 +183,16 @@ fn check_html(dir: &Path) {
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&packed[..]), &mut bytes)
             .unwrap();
-        // A list's window is JSON, as served; a named query's an Arrow IPC stream.
-        if key.starts_with("list/") {
-            let list: serde_json::Value =
+        // A list's window and a tree are JSON, as served; a named query's an
+        // Arrow IPC stream.
+        if key.starts_with("list/") || key.starts_with("tree/") {
+            let json: serde_json::Value =
                 serde_json::from_slice(&bytes).unwrap_or_else(|e| panic!("{key}: {e}"));
-            assert!(list["rows"].is_array() && list["total"].is_u64(), "{key}");
+            let ok = match key.starts_with("list/") {
+                true => json["rows"].is_array() && json["total"].is_u64(),
+                false => json["nodes"][0]["kind"] == "root" && json["what"].is_object(),
+            };
+            assert!(ok, "{key}: {json}");
             answers += 1;
             continue;
         }
@@ -199,14 +204,9 @@ fn check_html(dir: &Path) {
         answers += 1;
     }
     // The overview and the lists; no page of one unit.
-    assert!(answers > 20, "{answers} answers");
+    assert!(answers > 15, "{answers} answers");
     assert!(!page.contains("data-q=\"run?run="));
-    for key in [
-        "build",
-        "list/functions",
-        "list/units",
-        "caused_files?phase=front",
-    ] {
+    for key in ["build", "list/functions", "list/units", "tree/compile"] {
         assert!(page.contains(&format!("data-q=\"{key}")), "{key}");
     }
 }
@@ -412,6 +412,8 @@ fn check_capture(cxx: &Path) {
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
     assert_eq!(query("select count(*) as n from scope_units"), "n\n3\n");
+    // The trees, in SQL.
+    query("select count(*) as n from flame_tree('', 'front', null, 0) join tree_what using (what)");
     // Each run's share of the build's time adds up to the time any ran,
     // rounded per run.
     let shares = query("select (select sum(share_ns) from runs) - busy_ns as d from build");
@@ -579,6 +581,15 @@ fn check_serve(dir: &Path) {
         body.contains("\"total\":") && body.contains("\"rows\":[{"),
         "{body}"
     );
+    // The tree of compile time, served: the root, its phases.
+    let (head, body) = ask("GET", "/api/tree/compile?run=&below=&depth=1", &address, "");
+    let tree: serde_json::Value =
+        serde_json::from_slice(&body).unwrap_or_else(|e| panic!("{head}: {e}"));
+    let nodes = tree["nodes"].as_array().unwrap();
+    assert_eq!(nodes[0]["kind"], "root");
+    assert!(nodes.iter().any(|n| n["id"] == "front"), "{tree}");
+    let (head, _) = ask("GET", "/api/tree/compile?run=x", &address, "");
+    assert!(head.starts_with("HTTP/1.1 400"), "{head}");
     // Every named query plans, with the parameters a page gives it.
     for name in [
         "compilers",
@@ -689,7 +700,7 @@ fn check_scope(dir: &Path) {
         bytes
     };
     assert!(answer("build").starts_with(&[0xff; 4]));
-    assert!(answer("caused_files?phase=front&amp;run=").starts_with(&[0xff; 4]));
+    assert!(answer("tree/compile").starts_with(b"{\"nodes\":[{"));
 
     let (ok, units, err) = gnumonic(&[
         "query",

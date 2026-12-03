@@ -8,6 +8,8 @@
 export type FlameKind = "root" | "phase" | "part" | "list" | "source" | "header" | "group" | "fn" | "pass" | "whole" | "unit" | "request" | "place" | "rest" | "omitted" | "gc";
 
 export interface FlameNode {
+  /** Of a tree the server builds: where it is in it. */
+  id?: string;
   label: string;
   kind: FlameKind;
   /** Time in ns. */

@@ -10,7 +10,6 @@ import { useNamed } from "./hooks";
 import { Includes, Timers } from "./shared";
 
 /** Of all the report's runs. */
-const ALL = { run: "" };
 import { Timeline, type TimelineRun } from "../components/Timeline";
 import { Fact, Section } from "../components/ui";
 import { node, withParents, type FlameNode } from "../data/flame";
@@ -69,7 +68,6 @@ interface RunRow {
 
 export function Overview({ b }: { b: BuildRow }) {
   const runs = useNamed<RunRow>("runs");
-  const phases = useNamed<{ phase: string; ns: number }>("phases", ALL);
   const scoped = b.other_runs > 0;
   return (
     <div className="page">
@@ -99,11 +97,7 @@ export function Overview({ b }: { b: BuildRow }) {
       </Section>
 
       <Section title="Compile time" aside={<span className="head-value" title="Wall time of all compiler runs, summed">{dur(b.compile_ns)}</span>}>
-        {phases ? (
-          <CompileTree total={b.compile_ns} phases={phases} facts={<Fact value={dur(b.cpu_ns)} label="CPU" title="User and system time of the compiler runs" />} />
-        ) : (
-          <div className="splash loading muted">Loading…</div>
-        )}
+        <CompileTree facts={<Fact value={dur(b.cpu_ns)} label="CPU" title="User and system time of the compiler runs" />} />
       </Section>
 
       <Includes run="" title="Includes of the project" />
