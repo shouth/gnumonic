@@ -386,7 +386,8 @@ export function CompileTree({ run = "", label = "all units", total, phases, fact
 
 /** A tree as a flame chart and bars; rows lead where their `link` is. */
 export function Tree({ root, facts, initiallyOpen = frontAndBack }: { root: FlameNode; facts: ReactNode; initiallyOpen?: (n: FlameNode) => boolean }) {
-  const tree = useTree(root, initiallyOpen);
+  // What is wide enough to see in the chart, there from the first.
+  const tree = useTree(root, initiallyOpen, 0.002);
   return (
     <div className="time-tree">
       <Flame root={root} selected={tree.selected} onSelect={(n) => tree.select(n, "chart")} hovered={tree.hovered} onHover={tree.hover} version={tree.version} />

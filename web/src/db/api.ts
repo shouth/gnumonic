@@ -33,6 +33,11 @@ export function onMissing(f: () => void): () => void {
   return () => missing.delete(f);
 }
 
+/** Tells that what a page shows is not all there, where the cause is an answer not baked. */
+export function noteMissing(cause: unknown) {
+  if (cause instanceof NotBaked) missing.forEach((f) => f());
+}
+
 /** The key of a named query with its parameters: the parameters sorted by name. */
 function keyOf(name: string, params: Record<string, string | number>): string {
   const sorted = Object.entries(params).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
@@ -46,10 +51,7 @@ let scripts: Map<string, HTMLScriptElement> | null = null;
 async function bakedAnswer(key: string): Promise<Table> {
   scripts ??= new Map([...document.querySelectorAll<HTMLScriptElement>("script[data-q]")].map((s) => [s.dataset.q!, s]));
   const script = scripts.get(key);
-  if (!script) {
-    missing.forEach((f) => f());
-    throw new NotBaked(key);
-  }
+  if (!script) throw new NotBaked(key);
   const text = atob(script.textContent!.trim());
   const packed = new Uint8Array(text.length);
   for (let i = 0; i < text.length; i++) packed[i] = text.charCodeAt(i);

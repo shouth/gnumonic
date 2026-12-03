@@ -4,7 +4,7 @@
 // lists are filtered by.
 
 import { useEffect, useMemo, useState } from "react";
-import { named } from "../db/api";
+import { named, noteMissing } from "../db/api";
 import type { FileGroupSource } from "../components/Filter";
 
 /** A query's rows once they are there; null until then, and for no name (nothing asked). */
@@ -16,7 +16,10 @@ export function useNamed<R>(name: string, params: Record<string, string | number
     let live = true;
     named<R>(name, JSON.parse(key)).then(
       (r) => live && setRows({ key: name + key, rows: r }),
-      () => live && setRows({ key: name + key, rows: [] }),
+      (e) => {
+        noteMissing(e);
+        if (live) setRows({ key: name + key, rows: [] });
+      },
     );
     return () => {
       live = false;

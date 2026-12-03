@@ -6,7 +6,7 @@
 // hovered is in a state that a chart can share.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { baked } from "../db/api";
+import { baked, noteMissing } from "../db/api";
 import { layout, node, type FlameNode } from "../data/flame";
 import { dur, estimate, functionParts, pathParts, pct, plural } from "../format";
 import { colorClass, unitsOf } from "./Flame";
@@ -77,34 +77,84 @@ function openFrom(root: FlameNode, open: (n: FlameNode) => boolean): Set<FlameNo
   return rows;
 }
 
-/** The state of a tree, which starts anew with another root. */
-export function useTree(root: FlameNode, initiallyOpen: (n: FlameNode) => boolean = () => false): Tree {
+/**
+ * The state of a tree, which starts anew with another root. Rows whose children come when opened (`load`) and that
+ * are at least `fill` of the whole are asked for at once, and theirs in turn, for the chart to show them; quietly,
+ * where they are not to be had.
+ */
+export function useTree(root: FlameNode, initiallyOpen: (n: FlameNode) => boolean = () => false, fill?: number): Tree {
   const initial = (): TreeState => ({ root, open: openFrom(root, initiallyOpen), shown: new Map(), selected: root, hovered: null, reveal: null, version: 0 });
   const [held, setHeld] = useState(initial);
   const state = held.root === root ? held : initial();
   const set = (change: Partial<TreeState>) => setHeld({ ...state, ...change });
-  const asked = useRef(new Set<FlameNode>());
+  // Of each row whose children are asked for, the asking: shared by what asks.
+  const pending = useRef(new Map<FlameNode, Promise<void>>());
+  const loaded = (n: FlameNode, children: FlameNode[]) => {
+    n.children = children;
+    n.load = undefined;
+    layout(root);
+    setHeld((h) => ({ ...h, version: h.version + 1 }));
+  };
+  const children = (n: FlameNode): Promise<void> => {
+    let asking = pending.current.get(n);
+    if (!asking) {
+      asking = n.load!().then(
+        (c) => loaded(n, c),
+        (e) => {
+          // Asked again when wanted.
+          pending.current.delete(n);
+          throw e;
+        },
+      );
+      pending.current.set(n, asking);
+    }
+    return asking;
+  };
+  useEffect(() => {
+    if (fill === undefined) return;
+    let live = true;
+    const least = root.value * fill;
+    const queue: FlameNode[] = [];
+    const big = (n: FlameNode) => {
+      for (const c of n.children) {
+        if (c.value < least) continue;
+        if (c.load) queue.push(c);
+        else big(c);
+      }
+    };
+    big(root);
+    // A few at once, the largest first; at most so many in all; quietly where not to be had.
+    let left = 300;
+    const next = async (): Promise<void> => {
+      while (live && left > 0) {
+        queue.sort((a, b) => b.value - a.value);
+        const n = queue.shift();
+        if (!n) return;
+        if (!n.load) continue;
+        left--;
+        try {
+          await children(n);
+          big(n);
+        } catch {
+          // Told of when opened.
+        }
+      }
+    };
+    void Promise.all([next(), next(), next(), next()]);
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [root, fill]);
   const expand = (n: FlameNode) => {
-    const load = n.load;
-    if (!load || asked.current.has(n)) return;
-    asked.current.add(n);
-    load().then(
-      (children) => {
-        n.children = children;
-        n.load = undefined;
-        layout(root);
-        setHeld((h) => ({ ...h, version: h.version + 1 }));
-      },
-      () => {
-        // Not to be had (a report that keeps the largest): told so, in place of what is below.
-        const none = node("not in this report", "omitted", n.value);
-        none.title = "This report keeps the largest of each kind; gnumonic serve shows all of it";
-        n.children = [none];
-        n.load = undefined;
-        layout(root);
-        setHeld((h) => ({ ...h, version: h.version + 1 }));
-      },
-    );
+    if (!n.load) return;
+    children(n).catch((e) => {
+      noteMissing(e);
+      // Not to be had (a report that keeps the largest): told so, in place of what is below.
+      const none = node("not in this report", "omitted", n.value);
+      none.title = "This report keeps the largest of each kind; gnumonic serve shows all of it";
+      loaded(n, [none]);
+    });
   };
   const select = (n: FlameNode, from?: "chart") => {
     if (n === state.selected) return set({ selected: root });
