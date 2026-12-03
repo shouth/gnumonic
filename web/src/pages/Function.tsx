@@ -10,7 +10,7 @@ import { CppName, Fact, Name, NotFound, PageHead, Section } from "../components/
 import { layout, node, withParents, withRest, type FlameNode } from "../data/flame";
 import { abbreviate, dur, functionParts, pathParts, pct, plural } from "../format";
 import { query, setQuery } from "../route";
-import { instanceName, KINDS, Tree } from "./CompileTree";
+import { Tree, useBuiltTree } from "./CompileTree";
 import { useNamed } from "./hooks";
 import { functionPasses } from "./passes";
 import type { UnitShare } from "./shared";
@@ -219,92 +219,10 @@ function Times({ f, units, compile, time }: { f: FunctionRow; units: UnitShare[]
   );
 }
 
-export interface WayRow {
-  path: string;
-  parent: string | null;
-  instance: string | null;
-  kind: string | null;
-  name: string | null;
-  arguments: string | null;
-  template: string | null;
-  front_ns: number;
-  est_ns: number;
-  samples: number;
-  back_ns: number;
-  units: number;
-}
-
-/**
- * The instances it requests, and what they request in turn, over all units: the same instance under the same one
- * together, wherever it was requested from; each with its front end's time (blue) and optimization's (orange) and all
- * below it.
- */
-export function requestsTree(label: string, kind: FlameNode["kind"], rows: WayRow[], units?: number): FlameNode {
-  interface Acc {
-    row?: WayRow;
-    front: number;
-    back: number;
-    est: number;
-    samples: number;
-    units: number;
-    children: Map<string, Acc>;
-  }
-  const make = (row?: WayRow): Acc => ({ row, front: 0, back: 0, est: 0, samples: 0, units: 0, children: new Map() });
-  const byPath = new Map(rows.map((r) => [r.path, r]));
-  const top = make();
-  const at = new Map<string, Acc>();
-  // Parents first: a way's place is that of the one above it.
-  const place = (r: WayRow): Acc => {
-    const known = at.get(r.path);
-    if (known) return known;
-    const parentRow = r.parent !== null ? byPath.get(r.parent) : undefined;
-    const up = parentRow ? place(parentRow) : top;
-    const id = r.instance ?? `p${r.path}`;
-    let a = up.children.get(id);
-    if (!a) up.children.set(id, (a = make(r)));
-    a.front += r.front_ns;
-    a.back += r.back_ns;
-    a.est += r.est_ns;
-    a.samples += r.samples;
-    a.units = Math.max(a.units, r.units);
-    at.set(r.path, a);
-    return a;
-  };
-  rows.forEach(place);
-  const build = (a: Acc, root: boolean): { n: FlameNode; est: number; samples: number } => {
-    const kids = [...a.children.values()].map((c) => build(c, false)).filter((c) => c.n.value > 0);
-    const front = a.front + kids.reduce((s, c) => s + (c.n.parts?.[0].value ?? 0), 0);
-    const back = a.back + kids.reduce((s, c) => s + (c.n.parts?.[1].value ?? 0), 0);
-    const est = a.est + kids.reduce((s, c) => s + c.est, 0);
-    const samples = a.samples + kids.reduce((s, c) => s + c.samples, 0);
-    const others = a.row?.kind === "others";
-    const n = root
-      ? node(label, kind, front + back)
-      : others
-        ? node(a.row?.name ?? "others", "omitted", front + back)
-        : node(instanceName({ name: a.row?.name ?? "?", arguments: a.row?.arguments ?? null }), "request", front + back);
-    n.parts = [
-      { value: front, tone: "front" },
-      { value: back, tone: "back" },
-    ];
-    if (others) n.title = "Each smaller than those shown: this report keeps the largest; gnumonic serve shows all";
-    else if (!root) {
-      n.title = KINDS[a.row?.kind ?? ""] ?? "Its front end's time and optimization, with all it requests in turn";
-      if (a.row?.template) n.link = `#/templates/${a.row.template}`;
-      if (a.units > 0) n.unitCount = a.units;
-      if (est * 2 > n.value) n.samples = samples;
-    }
-    n.children = kids.map((c) => c.n).sort((x, y) => y.value - x.value);
-    if (root && units) n.unitCount = units;
-    return { n, est, samples };
-  };
-  return layout(build(top, true).n);
-}
-
 function Requests({ f, compile }: { f: FunctionRow; compile: number }) {
-  const rows = useNamed<WayRow>("function_requests", { function: f.function });
-  const root = useMemo(() => (rows ? requestsTree(f.name, "fn", rows, f.units) : null), [rows, f.name]);
+  const root = useBuiltTree("requests", "", `function:${f.function}`);
   if (!root || root.value === 0) return null;
+  root.unitCount = f.units;
   return (
     <Section
       title="What it requests"
@@ -316,6 +234,7 @@ function Requests({ f, compile }: { f: FunctionRow; compile: number }) {
     >
       <Tree
         root={root}
+        fill={false}
         initiallyOpen={(n) => n === root}
         facts={
           <>

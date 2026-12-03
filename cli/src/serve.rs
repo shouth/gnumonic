@@ -241,8 +241,12 @@ fn answer(
                 ),
             };
         }
-        ("GET", "/api/tree/compile") => {
-            let answered = crate::db::flame::Ask::of(&request.query)
+        ("GET", path @ ("/api/tree/compile" | "/api/tree/requests")) => {
+            let of = match path {
+                "/api/tree/compile" => crate::db::flame::Of::Compile,
+                _ => crate::db::flame::Of::Requests,
+            };
+            let answered = crate::db::flame::Ask::of(of, &request.query)
                 .and_then(|ask| db.flame(&ask))
                 .and_then(|nodes| crate::db::flame::json(&nodes));
             return match answered {

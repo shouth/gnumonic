@@ -10,8 +10,7 @@ import { CppName, Fact, Name, NotFound, PageHead, Section, SelectionBar } from "
 import { node, withParents, type FlameNode } from "../data/flame";
 import { dur, estimate, functionParts, partlyEstimated, pathParts, pct, plural } from "../format";
 import { query, setQuery } from "../route";
-import { instanceName, Tree } from "./CompileTree";
-import { requestsTree, type WayRow } from "./Function";
+import { instanceName, Tree, useBuiltTree } from "./CompileTree";
 import { useNamed } from "./hooks";
 
 interface TemplateRow {
@@ -194,9 +193,9 @@ function OriginBars({ root }: { root: FlameNode }) {
 }
 
 function Requests({ t, compile }: { t: TemplateRow; compile: number }) {
-  const rows = useNamed<WayRow>("template_requests", { template: t.template });
-  const root = useMemo(() => (rows ? requestsTree(t.name, "group", rows, t.units) : null), [rows, t.name]);
+  const root = useBuiltTree("requests", "", `template:${t.template}`);
   if (!root || root.value === 0) return null;
+  root.unitCount = t.units;
   return (
     <Section
       title="What its instances request"
@@ -208,6 +207,7 @@ function Requests({ t, compile }: { t: TemplateRow; compile: number }) {
     >
       <Tree
         root={root}
+        fill={false}
         initiallyOpen={(n) => n === root}
         facts={
           <>

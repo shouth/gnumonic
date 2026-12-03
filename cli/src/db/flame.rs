@@ -10,6 +10,12 @@
 // SQL as `flame_tree(run, below, depth, least)`, gnumonic serve as
 // /api/tree/compile. Each node's id says where it is, and is what is asked
 // below it. What each kind of node is (`what`) is told in `tree_what`.
+//
+// So are the chains of requests (`request_tree(below, depth, least)`,
+// /api/tree/requests): what a function, a template's instances or a line
+// request, and what those request in turn, over all the report's runs; the
+// same instance under the same one together. Its root is in `below`:
+// 'function:<id>', 'template:<id>' or 'line:<file>:<line>'.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -34,6 +40,8 @@ use serde::Serialize;
 /// What is asked of a tree.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ask {
+    /// Which tree.
+    pub of: Of,
     /// One run, or all the report's ('').
     pub run: String,
     /// The node whose part is asked: '' the root.
@@ -47,10 +55,21 @@ pub struct Ask {
     pub least: f64,
 }
 
+/// The trees: of compile time, and of the chains of requests.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Of {
+    #[default]
+    Compile,
+    Requests,
+}
+
 impl Ask {
     /// Of a URL's query: run, below, depth, least.
-    pub fn of(params: &[(String, String)]) -> Result<Ask> {
-        let mut ask = Ask::default();
+    pub fn of(tree: Of, params: &[(String, String)]) -> Result<Ask> {
+        let mut ask = Ask {
+            of: tree,
+            ..Default::default()
+        };
         for (k, v) in params {
             match k.as_str() {
                 "run" => ask.run = v.clone(),
@@ -104,6 +123,9 @@ pub struct Node {
     pub more: bool,
     /// Of a node that stands for several left out ("N others"): how many.
     pub count: Option<i64>,
+    /// Of a chain of requests: of `ns`, the front end's and optimization's.
+    pub front_ns: Option<i64>,
+    pub back_ns: Option<i64>,
     /// What is below it, where it is known with it.
     #[serde(skip)]
     children: Option<Vec<Node>>,
@@ -254,6 +276,14 @@ pub const WHAT: &[(&str, &str)] = &[
         "Matching a template's arguments: overload resolution, partial specializations, aliases",
     ),
     ("request", "What a line requests"),
+    (
+        "request_chain",
+        "Its front end's time and optimization, with all it requests in turn",
+    ),
+    (
+        "requests",
+        "What it requests first, and all they request in turn",
+    ),
     ("request_rest_front", "Without what it requests"),
     (
         "request_rest_back",
@@ -443,6 +473,8 @@ pub struct Flames {
     ways: Mutex<HashMap<LineKey, Arc<Vec<WayRow>>>>,
     /// By run and function.
     passes: Mutex<HashMap<(String, String), Arc<PassTimes>>>,
+    /// The chains of requests, by their root.
+    requests: Mutex<HashMap<String, Arc<Node>>>,
 }
 
 const KEPT: usize = 50_000;
@@ -451,8 +483,32 @@ impl Flames {
     /// The nodes of the tree of `ask`: the one asked below first, then what
     /// is below it, depth first.
     pub async fn tree(&self, ctx: &SessionContext, ask: &Ask) -> Result<Vec<Node>> {
-        let d = self.run_data(ctx, &ask.run).await?;
-        let Some(start) = self.find(ctx, &d, &ask.below).await? else {
+        match ask.of {
+            Of::Compile => {
+                let d = self.run_data(ctx, &ask.run).await?;
+                self.walk(ctx, Some(&d), root(&d), ask).await
+            }
+            Of::Requests => {
+                let key = ask.below.split('/').next().unwrap_or_default();
+                match self.requests_of(ctx, key).await? {
+                    Some(root) => self.walk(ctx, None, (*root).clone(), ask).await,
+                    None => Ok(Vec::new()),
+                }
+            }
+        }
+    }
+
+    /// The part of a tree asked: below the node of `ask.below` (found from
+    /// `root` down), to its depth, the smaller left out. What comes when a
+    /// node is opened is of the run's data `d`; a tree without is whole.
+    async fn walk(
+        &self,
+        ctx: &SessionContext,
+        d: Option<&RunData>,
+        root: Node,
+        ask: &Ask,
+    ) -> Result<Vec<Node>> {
+        let Some(start) = self.find(ctx, d, root, &ask.below).await? else {
             return Ok(Vec::new());
         };
         let least = if ask.least > 0.0 {
@@ -483,14 +539,17 @@ impl Flames {
                     n.more = n.opens || n.children.as_ref().is_some_and(|c| !c.is_empty());
                 }
             }
-            let asked: Vec<&Node> = open.iter().map(|&i| &arena[i].node).collect();
-            self.fetch(ctx, &d, &asked).await?;
+            if let Some(d) = d {
+                let asked: Vec<&Node> = open.iter().map(|&i| &arena[i].node).collect();
+                self.fetch(ctx, d, &asked).await?;
+            }
             let mut next = Vec::new();
             let mut smaller = HashMap::new();
             for i in open {
-                let kids = match arena[i].node.children.take() {
-                    Some(kids) => kids,
-                    None => self.expand(&d, &arena[i].node),
+                let kids = match (arena[i].node.children.take(), d) {
+                    (Some(kids), _) => kids,
+                    (None, Some(d)) => self.expand(d, &arena[i].node),
+                    (None, None) => Vec::new(),
                 };
                 for k in kids {
                     place(&mut arena, i, k, depth == 0, least, &mut next, &mut smaller);
@@ -529,6 +588,113 @@ impl Flames {
         Ok(out)
     }
 
+    /// The whole chain of requests of a root ('function:<id>',
+    /// 'template:<id>', 'line:<file>:<line>'), asked once; None for no such
+    /// root.
+    async fn requests_of(&self, ctx: &SessionContext, key: &str) -> Result<Option<Arc<Node>>> {
+        if let Some(t) = self.requests.lock().unwrap().get(key) {
+            return Ok(Some(Arc::clone(t)));
+        }
+        let parts: Vec<&str> = key.split(':').collect();
+        let (query, params, label_sql, kind): (
+            &str,
+            Vec<(&str, &str)>,
+            Option<String>,
+            &'static str,
+        ) = match parts[..] {
+            ["function", f] => (
+                "function_requests",
+                vec![("function", digits(f)?)],
+                Some(format!(
+                    "select name from functions where function = {}",
+                    digits(f)?
+                )),
+                "fn",
+            ),
+            ["template", t] => (
+                "template_requests",
+                vec![("template", digits(t)?)],
+                Some(format!(
+                    "select name from templates where template = {}",
+                    digits(t)?
+                )),
+                "group",
+            ),
+            ["line", f, l] => (
+                "line_requests",
+                vec![("file", digits(f)?), ("line", digits(l)?)],
+                None,
+                "place",
+            ),
+            _ => return Ok(None),
+        };
+        let label = match label_sql {
+            Some(sql) => {
+                let mut name = None;
+                for b in &sql_of(ctx, &sql, &[]).await? {
+                    let names = text(b, "name")?;
+                    if b.num_rows() > 0 {
+                        name = s(&names, 0);
+                    }
+                }
+                match name {
+                    Some(name) => name,
+                    None => return Ok(None),
+                }
+            }
+            None => format!("line {}", parts[2]),
+        };
+        let batches = sql_of(ctx, &named_sql(query)?, &params).await?;
+        let mut rows = Vec::new();
+        for b in &batches {
+            let (path, parent, instance, kind) = (
+                text(b, "path")?,
+                text(b, "parent")?,
+                text(b, "instance")?,
+                text(b, "kind")?,
+            );
+            let (name, arguments, template) = (
+                text(b, "name")?,
+                text(b, "arguments")?,
+                text(b, "template")?,
+            );
+            let (front, est, samples, back, units) = (
+                int(b, "front_ns")?,
+                int(b, "est_ns")?,
+                int(b, "samples")?,
+                int(b, "back_ns")?,
+                int(b, "units")?,
+            );
+            for i in 0..b.num_rows() {
+                rows.push(ChainRow {
+                    path: path.value(i).to_owned(),
+                    parent: s(&parent, i),
+                    instance: s(&instance, i),
+                    kind: s(&kind, i),
+                    name: s(&name, i),
+                    arguments: s(&arguments, i),
+                    template: s(&template, i),
+                    front_ns: front.value(i),
+                    est_ns: est.value(i),
+                    samples: samples.value(i),
+                    back_ns: back.value(i),
+                    units: units.value(i),
+                });
+            }
+        }
+        // Of what requests nothing, no tree.
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        let tree = Arc::new(chains(key, &label, kind, &rows));
+        let mut kept = self.requests.lock().unwrap();
+        if kept.len() > 64 {
+            kept.clear();
+        }
+        kept.insert(key.to_owned(), Arc::clone(&tree));
+        Ok(Some(tree))
+    }
+
     /// Of a run, or all (''), what its trees are made of, asked once.
     async fn run_data(&self, ctx: &SessionContext, run: &str) -> Result<Arc<RunData>> {
         if let Some(d) = self.runs.lock().unwrap().get(run) {
@@ -544,19 +710,25 @@ impl Flames {
     }
 
     /// The node of an id, from the root down; None where there is none.
-    async fn find(&self, ctx: &SessionContext, d: &RunData, below: &str) -> Result<Option<Node>> {
-        let mut at = root(d);
+    async fn find(
+        &self,
+        ctx: &SessionContext,
+        d: Option<&RunData>,
+        root: Node,
+        below: &str,
+    ) -> Result<Option<Node>> {
+        let mut at = root;
         loop {
             if at.id == below {
                 return Ok(Some(at));
             }
-            let kids = match at.children.take() {
-                Some(kids) => kids,
-                None if at.opens => {
+            let kids = match (at.children.take(), d) {
+                (Some(kids), _) => kids,
+                (None, Some(d)) if at.opens => {
                     self.fetch(ctx, d, &[&at]).await?;
                     self.expand(d, &at)
                 }
-                None => return Ok(None),
+                _ => return Ok(None),
             };
             let on_way = |n: &Node| n.id == below || below.starts_with(&format!("{}/", n.id));
             let mut next = None;
@@ -1105,6 +1277,151 @@ fn in_file(d: &RunData, phase: &'static str, file: &str, at: &str) -> Vec<Node> 
     out.sort_by_key(|n| std::cmp::Reverse(n.ns));
     listed_of(at, &mut out);
     out
+}
+
+struct ChainRow {
+    path: String,
+    parent: Option<String>,
+    instance: Option<String>,
+    kind: Option<String>,
+    name: Option<String>,
+    arguments: Option<String>,
+    template: Option<String>,
+    front_ns: i64,
+    est_ns: i64,
+    samples: i64,
+    back_ns: i64,
+    units: i64,
+}
+
+/// The ways of requests as one tree: the same instance under the same one
+/// together, wherever it was requested from; each with its front end's
+/// time and optimization's, and all below it.
+fn chains(key: &str, label: &str, kind: &'static str, rows: &[ChainRow]) -> Node {
+    struct Acc<'a> {
+        row: Option<&'a ChainRow>,
+        front: i64,
+        back: i64,
+        est: i64,
+        samples: i64,
+        units: i64,
+        kids: Vec<usize>,
+        by: HashMap<String, usize>,
+    }
+    fn new(row: Option<&ChainRow>) -> Acc<'_> {
+        Acc {
+            row,
+            front: 0,
+            back: 0,
+            est: 0,
+            samples: 0,
+            units: 0,
+            kids: Vec::new(),
+            by: HashMap::new(),
+        }
+    }
+    let by_path: HashMap<&str, usize> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, r)| (r.path.as_str(), i))
+        .collect();
+    let mut accs = vec![new(None)];
+    let mut at: HashMap<usize, usize> = HashMap::new();
+    // A way's place is that of the one above it: those above first.
+    for start in 0..rows.len() {
+        let mut up = Vec::new();
+        let mut i = start;
+        loop {
+            if at.contains_key(&i) {
+                break;
+            }
+            up.push(i);
+            match rows[i].parent.as_deref().and_then(|p| by_path.get(p)) {
+                Some(&p) if !up.contains(&p) => i = p,
+                _ => break,
+            }
+        }
+        for &i in up.iter().rev() {
+            let r = &rows[i];
+            let above = r
+                .parent
+                .as_deref()
+                .and_then(|p| by_path.get(p))
+                .and_then(|p| at.get(p))
+                .copied()
+                .unwrap_or(0);
+            let id = r.instance.clone().unwrap_or_else(|| format!("p{}", r.path));
+            let a = match accs[above].by.get(&id) {
+                Some(&a) => a,
+                None => {
+                    accs.push(new(Some(r)));
+                    let a = accs.len() - 1;
+                    accs[above].by.insert(id, a);
+                    accs[above].kids.push(a);
+                    a
+                }
+            };
+            let acc = &mut accs[a];
+            acc.front += r.front_ns;
+            acc.back += r.back_ns;
+            acc.est += r.est_ns;
+            acc.samples += r.samples;
+            acc.units = acc.units.max(r.units);
+            at.insert(i, a);
+        }
+    }
+    fn build(accs: &[Acc], a: usize, id: String) -> Node {
+        let acc = &accs[a];
+        let mut kids: Vec<Node> = acc
+            .kids
+            .iter()
+            .map(|&k| {
+                let r = accs[k].row.expect("a way");
+                let step = match &r.instance {
+                    Some(i) => format!("i:{i}"),
+                    None => format!("p:{}", r.path),
+                };
+                build(accs, k, format!("{id}/{step}"))
+            })
+            .filter(|k| k.ns > 0)
+            .collect();
+        kids.sort_by_key(|k| std::cmp::Reverse(k.ns));
+        let front = acc.front + kids.iter().filter_map(|k| k.front_ns).sum::<i64>();
+        let back = acc.back + kids.iter().filter_map(|k| k.back_ns).sum::<i64>();
+        let est = acc.est + kids.iter().map(|k| k.est_ns).sum::<i64>();
+        let samples = acc.samples + kids.iter().map(|k| k.samples).sum::<i64>();
+        let mut n = match acc.row {
+            Some(r) => {
+                let kind = r.kind.as_deref().unwrap_or("");
+                let what = match kind {
+                    "function" | "class" | "variable" | "match" => format!("request_{kind}"),
+                    _ => "request_chain".to_owned(),
+                };
+                Node {
+                    template: r.template.clone(),
+                    units: (acc.units > 0).then_some(acc.units),
+                    ..node(
+                        id,
+                        instance_name(r.name.as_deref(), r.arguments.as_deref()),
+                        "request",
+                        what,
+                        front + back,
+                    )
+                }
+            }
+            None => node(id, "", "root", "requests", front + back),
+        };
+        n.front_ns = Some(front);
+        n.back_ns = Some(back);
+        n.est_ns = est;
+        n.samples = samples;
+        n.children = Some(kids);
+        n
+    }
+    let mut root = build(&accs, 0, key.to_owned());
+    root.label = label.to_owned();
+    root.kind = kind;
+    root
 }
 
 /// An instance by its name, with its arguments where the name leaves them out.
@@ -1662,6 +1979,8 @@ fn schema() -> SchemaRef {
         flag("in_order"),
         flag("more"),
         int("count"),
+        int("front_ns"),
+        int("back_ns"),
     ]))
 }
 
@@ -1715,6 +2034,8 @@ fn batch(nodes: &[Node]) -> Result<RecordBatch> {
             flags(|n| n.in_order),
             flags(|n| n.more),
             ints(|n| n.count),
+            ints(|n| n.front_ns),
+            ints(|n| n.back_ns),
         ],
     )?)
 }
@@ -1723,16 +2044,20 @@ fn batch(nodes: &[Node]) -> Result<RecordBatch> {
 
 pub struct FlameTree {
     pub flames: Arc<Flames>,
+    pub of: Of,
 }
 
 impl fmt::Debug for FlameTree {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("flame_tree")
+        f.write_str(match self.of {
+            Of::Compile => "flame_tree",
+            Of::Requests => "request_tree",
+        })
     }
 }
 
 fn plan_error(e: impl fmt::Display) -> DataFusionError {
-    DataFusionError::Plan(format!("flame_tree(run, below, depth, least): {e}"))
+    DataFusionError::Plan(format!("tree: {e}"))
 }
 
 impl TableFunctionImpl for FlameTree {
@@ -1740,9 +2065,21 @@ impl TableFunctionImpl for FlameTree {
         &self,
         args: TableFunctionArgs,
     ) -> datafusion::error::Result<Arc<dyn TableProvider>> {
-        let exprs = args.exprs();
+        let all = args.exprs();
+        // The tree of requests is of all runs: no run.
+        let exprs: Vec<Expr> = match self.of {
+            Of::Compile => all.to_vec(),
+            Of::Requests => {
+                std::iter::once(Expr::Literal(ScalarValue::Utf8(Some(String::new())), None))
+                    .chain(all.iter().cloned())
+                    .collect()
+            }
+        };
         if exprs.len() != 4 {
-            return Err(plan_error("four arguments"));
+            return Err(plan_error(match self.of {
+                Of::Compile => "flame_tree(run, below, depth, least)",
+                Of::Requests => "request_tree(below, depth, least)",
+            }));
         }
         let value = |i: usize| -> datafusion::error::Result<ScalarValue> {
             match &exprs[i] {
@@ -1769,6 +2106,7 @@ impl TableFunctionImpl for FlameTree {
             }
         };
         let ask = Ask {
+            of: self.of,
             run: text(value(0)?)?,
             below: text(value(1)?)?,
             depth: number(value(2)?)?.map(|d| d.max(0.0) as u32),
@@ -1858,22 +2196,26 @@ mod tests {
     #[test]
     fn asks_read_from_a_query() {
         let p = |k: &str, v: &str| (k.to_owned(), v.to_owned());
-        let ask = Ask::of(&[
-            p("run", "3"),
-            p("below", "front"),
-            p("depth", "1"),
-            p("least", "0.01"),
-        ])
+        let ask = Ask::of(
+            Of::Compile,
+            &[
+                p("run", "3"),
+                p("below", "front"),
+                p("depth", "1"),
+                p("least", "0.01"),
+            ],
+        )
         .unwrap();
         assert_eq!(
             ask,
             Ask {
+                of: Of::Compile,
                 run: "3".into(),
                 below: "front".into(),
                 depth: Some(1),
                 least: 0.01
             }
         );
-        assert!(Ask::of(&[p("run", "x")]).is_err());
+        assert!(Ask::of(Of::Compile, &[p("run", "x")]).is_err());
     }
 }

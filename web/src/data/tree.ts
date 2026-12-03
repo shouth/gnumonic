@@ -4,7 +4,7 @@
 // below a node that was not answered with it is asked for when it is opened;
 // a report in one file has only what it keeps.
 
-import { served, tree, type TreeAnswer, type TreeRow } from "../db/api";
+import { served, tree, type TreeAnswer, type TreeName, type TreeRow } from "../db/api";
 import { node, PASS_GLOSS, type FlameKind, type FlameNode } from "./flame";
 
 function linkOf(r: TreeRow, run: string): string | undefined {
@@ -30,11 +30,16 @@ function flameNode(r: TreeRow, what: Record<string, string>, run: string): Flame
   if (!run && r.units !== null) n.unitCount = r.units;
   if (r.in_order) n.inOrder = true;
   if (r.count !== null) n.count = r.count;
+  if (r.front_ns !== null && r.back_ns !== null)
+    n.parts = [
+      { value: r.front_ns, tone: "front" },
+      { value: r.back_ns, tone: "back" },
+    ];
   return n;
 }
 
 /** The node an answer is below, with what was answered below it; null for none. */
-export function treeOf(a: TreeAnswer, run: string): FlameNode | null {
+export function treeOf(a: TreeAnswer, run: string, name: TreeName = "compile"): FlameNode | null {
   const byId = new Map<string, FlameNode>();
   let start: FlameNode | null = null;
   for (const r of a.nodes) {
@@ -48,7 +53,7 @@ export function treeOf(a: TreeAnswer, run: string): FlameNode | null {
   if (served()) {
     for (const r of a.nodes) {
       const n = byId.get(r.id)!;
-      if (r.more) n.load = () => below(n, r.id, run);
+      if (r.more) n.load = () => below(name, n, r.id, run);
     }
   } else {
     for (const n of byId.values()) {
@@ -59,8 +64,8 @@ export function treeOf(a: TreeAnswer, run: string): FlameNode | null {
 }
 
 /** All that is right below a node: those it has kept as they are, with what is below them. */
-async function below(n: FlameNode, id: string, run: string): Promise<FlameNode[]> {
-  const fresh = treeOf(await tree("compile", { run, below: id, depth: 1 }), run);
+async function below(name: TreeName, n: FlameNode, id: string, run: string): Promise<FlameNode[]> {
+  const fresh = treeOf(await tree(name, { run, below: id, depth: 1 }), run, name);
   const had = new Map(n.children.map((c) => [c.id, c]));
   return (fresh?.children ?? []).map((c) => had.get(c.id) ?? c);
 }

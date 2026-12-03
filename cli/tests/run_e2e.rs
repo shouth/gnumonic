@@ -414,6 +414,7 @@ fn check_capture(cxx: &Path) {
     assert_eq!(query("select count(*) as n from scope_units"), "n\n3\n");
     // The trees, in SQL.
     query("select count(*) as n from flame_tree('', 'front', null, 0) join tree_what using (what)");
+    query("select count(*) as n from request_tree('function:0', null, 0)");
     // Each run's share of the build's time adds up to the time any ran,
     // rounded per run.
     let shares = query("select (select sum(share_ns) from runs) - busy_ns as d from build");
@@ -590,6 +591,13 @@ fn check_serve(dir: &Path) {
     assert!(nodes.iter().any(|n| n["id"] == "front"), "{tree}");
     let (head, _) = ask("GET", "/api/tree/compile?run=x", &address, "");
     assert!(head.starts_with("HTTP/1.1 400"), "{head}");
+    // The chains of requests: of no such root, none.
+    let (head, body) = ask("GET", "/api/tree/requests?below=line:0:1", &address, "");
+    assert!(
+        head.starts_with("HTTP/1.1 200") && body.starts_with(b"{\"nodes\":[]"),
+        "{head}{}",
+        String::from_utf8_lossy(&body)
+    );
     // Every named query plans, with the parameters a page gives it.
     for name in [
         "compilers",

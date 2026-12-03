@@ -3,11 +3,9 @@
 // A line of the sources that requests instances of templates: what it brings
 // in over all units, as a chain.
 
-import { useMemo } from "react";
 import { Fact, NotFound, PageHead, Section } from "../components/ui";
 import { dur, partlyEstimated, pct, plural } from "../format";
-import { Tree } from "./CompileTree";
-import { requestsTree, type WayRow } from "./Function";
+import { Tree, useBuiltTree } from "./CompileTree";
 import { useNamed } from "./hooks";
 
 interface LineRow {
@@ -27,9 +25,8 @@ interface LineRow {
 
 export function LinePage({ file, line, compile }: { file: string; line: number; compile: number }) {
   const rows = useNamed<LineRow>("request_line", { file, line });
-  const ways = useNamed<WayRow>("line_requests", { file, line });
-  const units = rows?.[0]?.units;
-  const root = useMemo(() => (ways ? requestsTree(`line ${line}`, "place", ways, units) : null), [ways, line, units]);
+  const root = useBuiltTree("requests", "", `line:${file}:${line}`);
+  if (root) root.unitCount = rows?.[0]?.units;
   if (rows === null) return <div className="splash loading muted">Loading…</div>;
   const l = rows[0];
   if (!l) return <NotFound />;
@@ -64,6 +61,7 @@ export function LinePage({ file, line, compile }: { file: string; line: number; 
         {root ? (
           <Tree
             root={root}
+            fill={false}
             initiallyOpen={(n) => n === root}
             facts={
               <>

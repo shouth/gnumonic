@@ -7,7 +7,7 @@
 // comes at once, and what is below a smaller node when it is opened.
 
 import { useEffect, useState, type ReactNode } from "react";
-import { tree } from "../db/api";
+import { tree, type TreeName } from "../db/api";
 import { BarTree, treeAsked, useTree } from "../components/BarTree";
 import { Flame } from "../components/Flame";
 import { layout, node, type FlameNode } from "../data/flame";
@@ -33,23 +33,29 @@ export const KINDS: Record<string, string> = {
 
 const frontAndBack = (n: FlameNode) => n.ref === "frontend" || n.ref === "backend";
 
-/** The compile time of all units (run ''), or of one run, as a flame chart and bars. */
-export function CompileTree({ run = "", facts }: { run?: string; facts: ReactNode }) {
-  const [root, setRoot] = useState<FlameNode | null | undefined>(undefined);
+/** A tree the server builds, below a node, with what the chart shows of it: undefined till it comes, null for none. */
+export function useBuiltTree(name: TreeName, run: string, below: string): FlameNode | null | undefined {
+  const [root, setRoot] = useState<{ key: string; root: FlameNode | null } | undefined>(undefined);
+  const key = `${name} ${run} ${below}`;
   useEffect(() => {
     let live = true;
-    setRoot(undefined);
-    treeAsked(tree("compile", { run, below: "", least: SHOWN })).then(
+    treeAsked(tree(name, { run, below, least: SHOWN })).then(
       (a) => {
-        const r = treeOf(a, run);
-        if (live) setRoot(r && layout(r));
+        const r = treeOf(a, run, name);
+        if (live) setRoot({ key, root: r && layout(r) });
       },
-      () => live && setRoot(null),
+      () => live && setRoot({ key, root: null }),
     );
     return () => {
       live = false;
     };
-  }, [run]);
+  }, [name, run, below, key]);
+  return root?.key === key ? root.root : undefined;
+}
+
+/** The compile time of all units (run ''), or of one run, as a flame chart and bars. */
+export function CompileTree({ run = "", facts }: { run?: string; facts: ReactNode }) {
+  const root = useBuiltTree("compile", run, "");
   if (root === undefined) return <div className="splash loading muted">Loading…</div>;
   if (root === null) return null;
   return <Tree root={root} facts={facts} fill={false} />;

@@ -164,6 +164,9 @@ export interface TreeRow {
   more: boolean;
   /** Of a node that stands for several left out ("N others"): how many. */
   count: number | null;
+  /** Of a chain of requests: of `ns`, the front end's and optimization's. */
+  front_ns: number | null;
+  back_ns: number | null;
 }
 
 export interface TreeAnswer {
@@ -179,14 +182,17 @@ export interface TreeAsk {
   least?: number;
 }
 
-/** A tree the server builds; a report in one file has the whole build's, from the root. */
-export async function tree(name: "compile", ask: TreeAsk): Promise<TreeAnswer> {
+/** The trees the server builds: of compile time, and the chains of requests (of all runs: no run). */
+export type TreeName = "compile" | "requests";
+
+/** A tree the server builds; a report in one file has the whole build's tree of compile time, from the root. */
+export async function tree(name: TreeName, ask: TreeAsk): Promise<TreeAnswer> {
   if (!served()) {
     const key = `tree/${name}`;
     if (ask.run !== "" || ask.below !== "") throw new NotBaked(key);
     return JSON.parse(new TextDecoder().decode(await bakedBytes(key))) as TreeAnswer;
   }
-  const q = new URLSearchParams({ run: ask.run, below: ask.below });
+  const q = new URLSearchParams(name === "compile" ? { run: ask.run, below: ask.below } : { below: ask.below });
   if (ask.depth !== undefined) q.set("depth", String(ask.depth));
   if (ask.least !== undefined) q.set("least", String(ask.least));
   return json<TreeAnswer>(await fetch(`api/tree/${name}?${q}`));
