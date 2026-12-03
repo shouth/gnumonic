@@ -27,7 +27,21 @@ pub struct Args<'a> {
 }
 
 pub fn run(args: Args) -> Result<()> {
-    let db = Arc::new(Db::open(args.session, &args.scope, args.configure_checks)?);
+    let db = Db::open(args.session, &args.scope, args.configure_checks)?;
+    // What the trees ask of again and again, once and in memory: they ask
+    // as rows open, and for the chart as the page opens.
+    db.materialize(&[
+        "scope_runs",
+        "project_files",
+        "file_names",
+        "file_spelled",
+        "caused",
+        "node_bodies",
+        "request_ways",
+        "functions",
+        "source_lines",
+    ])?;
+    let db = Arc::new(db);
     let listener = TcpListener::bind(("127.0.0.1", args.port))
         .with_context(|| format!("cannot listen on port {}", args.port))?;
     let port = listener.local_addr()?.port();

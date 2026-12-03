@@ -407,3 +407,13 @@ select f.run, f.request_node as node,
 from run_functions f join runs r on r.run = f.run
 where f.request_node is not null
 group by f.run, f.request_node;
+
+-- The nodes of request_nodes on an instance's way, with the way above each
+-- (parent_path, null below a place): the trees by place, as they are merged
+-- over runs.
+create view request_ways as
+select q.run, q.node, q.path_id, case when p.on_instance then p.path_id end as parent_path,
+       q.place_file, q.place_line, q.what, q.instance
+from request_nodes q
+left join request_nodes p on p.run = q.run and p.node = q.parent
+where q.on_instance;

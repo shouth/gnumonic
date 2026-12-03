@@ -118,9 +118,15 @@ impl Db {
                 .into_iter()
                 .map(|b| RecordBatch::try_new(plain.clone(), b.columns().to_vec()))
                 .collect::<std::result::Result<Vec<_>, _>>()?;
+            // Spread over partitions, for a question to read them at once.
+            let parts = std::thread::available_parallelism().map_or(1, |n| n.get());
+            let mut split: Vec<Vec<RecordBatch>> = vec![Vec::new(); parts];
+            for (i, b) in batches.into_iter().enumerate() {
+                split[i % parts].push(b);
+            }
             self.ctx.deregister_table(name)?;
             self.ctx
-                .register_table(name, Arc::new(MemTable::try_new(plain, vec![batches])?))
+                .register_table(name, Arc::new(MemTable::try_new(plain, split)?))
                 .with_context(|| format!("cannot keep {name}"))?;
         }
         Ok(())

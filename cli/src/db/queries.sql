@@ -105,17 +105,24 @@ select 'back', 'passes on whole units', sum(ns), count(distinct run) from whole 
 -- What each file of the source is the cause of in a phase ($phase: 'front' or
 -- 'back'): see the view caused.
 -- Of one run ($run), or of all the report's ('').
-with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int))
+with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int)),
+-- By run first: the runs are then counted, not told apart.
+by_run as (
+  select c.file, c.run, sum(c.ns) as ns, sum(c.est_ns) as est_ns, sum(c.samples) as samples
+  from caused c join picked k on k.run = c.run
+  where c.phase = $phase
+  group by c.file, c.run
+),
+by_file as (
+  select file, sum(ns) as ns, sum(est_ns) as est_ns, sum(samples) as samples, count(*) as units
+  from by_run group by file
+)
 select cast(c.file as varchar) as file, coalesce(sp.spelled, n.display, '?') as name, coalesce(n.project, false) as project,
-       coalesce(f.path, '?') = '?' as nowhere,
-       sum(c.ns) as ns, sum(c.est_ns) as est_ns, sum(c.samples) as samples,
-       count(distinct c.run) as units
-from caused c join picked k on k.run = c.run
+       coalesce(f.path, '?') = '?' as nowhere, c.ns, c.est_ns, c.samples, c.units
+from by_file c
 left join file_names n on n.file = c.file
 left join files f on f.file = c.file
-left join file_spelled sp on sp.file = c.file
-where c.phase = $phase
-group by c.file, sp.spelled, n.display, n.project, f.path;
+left join file_spelled sp on sp.file = c.file;
 
 -- name: caused_in_file
 -- What a file ($file) is the cause of in a phase ($phase), by function and
@@ -151,9 +158,9 @@ left join source_lines l on l.file = cast($file as bigint) and l.line = h.line;
 -- Of one run ($run), or of all the report's ('').
 with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int)),
 nodes as (
-  select q.run, q.node, q.path_id, q.parent, q.what, q.instance
-  from request_nodes q join picked s on s.run = q.run
-  where q.place_file = cast($file as bigint) and q.place_line = cast($line as int) and q.on_instance
+  select q.run, q.path_id, q.parent_path, q.what, q.instance
+  from request_ways q join picked s on s.run = q.run
+  where q.place_file = cast($file as bigint) and q.place_line = cast($line as int)
 ),
 own as (
   select c.path, sum(c.ns) as ns, sum(c.est_ns) as est_ns, sum(c.samples) as samples
@@ -161,12 +168,16 @@ own as (
   where c.phase = $phase and c.file = cast($file as bigint) and c.line = cast($line as int) and c.path is not null
   group by c.path
 ),
-ways as (
-  select n.path_id, min(p.path_id) as parent, min(n.what) as what, min(n.instance) as instance,
-         count(distinct n.run) as units
+-- By run first: the runs are then counted, not told apart.
+by_run as (
+  select n.path_id, n.run, min(n.parent_path) as parent, min(n.what) as what, min(n.instance) as instance
   from nodes n
-  left join request_nodes p on p.run = n.run and p.node = n.parent and p.on_instance
-  group by n.path_id
+  group by n.path_id, n.run
+),
+ways as (
+  select path_id, min(parent) as parent, min(what) as what, min(instance) as instance, count(*) as units
+  from by_run
+  group by path_id
 )
 select cast(w.path_id as varchar) as path, cast(w.parent as varchar) as parent, w.what,
        i.kind, i.name, i.arguments, cast(i.template as varchar) as template,

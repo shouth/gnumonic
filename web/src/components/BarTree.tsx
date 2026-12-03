@@ -123,7 +123,7 @@ export function useTree(root: FlameNode, initiallyOpen: (n: FlameNode) => boolea
       }
     };
     big(root);
-    // A few at once, the largest first; at most so many in all; quietly where not to be had.
+    // The largest first; at most so many in all; quietly where not to be had.
     let left = 300;
     const next = async (): Promise<void> => {
       while (live && left > 0) {
@@ -140,7 +140,8 @@ export function useTree(root: FlameNode, initiallyOpen: (n: FlameNode) => boolea
         }
       }
     };
-    void Promise.all([next(), next(), next(), next()]);
+    // As many as a browser asks of one server at once.
+    void Promise.all(Array.from({ length: 6 }, next));
     return () => {
       live = false;
     };
