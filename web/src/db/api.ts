@@ -111,10 +111,11 @@ async function json<T>(response: Response): Promise<T> {
  * A window of a list. A report in one file has the list's largest rows only, in its first order: what is asked of it
  * is that, whatever the asking.
  */
-export async function list<R>(name: string, ask: ListAsk): Promise<ListAnswer<R>> {
-  if (!served()) return bakedJson<ListAnswer<R>>(`list/${name}`);
-  const search = listSearch(ask);
-  return json<ListAnswer<R>>(await fetch(`api/list/${encodeURIComponent(name)}${search ? "?" + search : ""}`));
+export function list<R>(name: string, a: ListAsk): Promise<ListAnswer<R>> {
+  if (!served()) return ask(`list/${name}`, () => bakedJson<ListAnswer<R>>(`list/${name}`));
+  const search = listSearch(a);
+  const url = `api/list/${encodeURIComponent(name)}${search ? "?" + search : ""}`;
+  return ask(url, async () => json<ListAnswer<R>>(await fetch(url)));
 }
 
 /** A group, a directory or a file of where a list's files were found, with what the list's rows in it come to. */
@@ -132,11 +133,11 @@ export interface FileNode {
 }
 
 /** The tree of where a list's files were found. */
-export async function listFiles(name: string): Promise<FileNode[]> {
-  return json<FileNode[]>(await fetch(`api/list/${encodeURIComponent(name)}/files`));
+export function listFiles(name: string): Promise<FileNode[]> {
+  const url = `api/list/${encodeURIComponent(name)}/files`;
+  return ask(url, async () => json<FileNode[]>(await fetch(url)));
 }
 
-/** A query's answer: its columns, in order, and its rows. */
 /** A node of a tree the server builds (cli/src/db/flame.rs), depth first. */
 export interface TreeRow {
   id: string;
@@ -233,17 +234,51 @@ export interface Rows<R = Row> {
   rows: R[];
 }
 
-const asked = new Map<string, Promise<Rows<unknown>>>();
+/** How many answers are kept: what comes again (a page gone back to) is there at once. */
+const KEPT = 300;
+const asking = new Map<string, Promise<unknown>>();
+const kept = new Map<string, unknown>();
 
-/** A named query's rows; the same question is asked once. */
+/**
+ * An answer, by a key that tells the question: asked once and kept, as what the report shows does not change while it
+ * is open; the same question asked again while it is asked waits for that. One that fails is asked again next time.
+ */
+export function ask<T>(key: string, get: () => Promise<T>): Promise<T> {
+  const had = answered<T>(key);
+  if (had) return Promise.resolve(had.value);
+  let asked = asking.get(key) as Promise<T> | undefined;
+  if (!asked) {
+    asked = get().then((value) => {
+      kept.set(key, value);
+      // The longest unused go first.
+      for (const old of kept.keys()) {
+        if (kept.size <= KEPT) break;
+        kept.delete(old);
+      }
+      return value;
+    });
+    asking.set(key, asked);
+    void asked.then(
+      () => asking.delete(key),
+      () => asking.delete(key),
+    );
+  }
+  return asked;
+}
+
+/** An answer kept, at once; undefined where there is none yet. */
+export function answered<T>(key: string): { value: T } | undefined {
+  if (!kept.has(key)) return undefined;
+  const value = kept.get(key) as T;
+  // Used now: last to go.
+  kept.delete(key);
+  kept.set(key, value);
+  return { value };
+}
+
+/** A named query's rows. */
 export function named<R = Row>(name: string, params: Record<string, string | number> = {}): Promise<R[]> {
   const key = keyOf(name, params);
   const url = `api/q/${encodeURIComponent(name)}${key.includes("?") ? key.slice(key.indexOf("?")) : ""}`;
-  let answered = asked.get(url);
-  if (!answered) {
-    answered = served() ? fetch(url).then((r) => json<Rows<unknown>>(r)) : bakedJson<Rows<unknown>>(key);
-    asked.set(url, answered);
-    answered.catch(() => asked.delete(url));
-  }
-  return answered.then((a) => a.rows as R[]);
+  return ask(url, async () => (served() ? json<Rows<R>>(await fetch(url)) : bakedJson<Rows<R>>(key))).then((a) => a.rows);
 }

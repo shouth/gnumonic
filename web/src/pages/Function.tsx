@@ -3,7 +3,7 @@
 // One function: its body in the front end and its optimization, what it
 // requests, where it is requested from, and the code it was compiled to.
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { BarTree, useTree } from "../components/BarTree";
 import { Table } from "../components/Table";
 import { CppName, Fact, Name, NotFound, PageHead, Section } from "../components/ui";
@@ -11,7 +11,7 @@ import { layout, node, withParents, withRest, type FlameNode } from "../data/fla
 import { abbreviate, dur, functionParts, pathParts, pct, plural } from "../format";
 import { query, setQuery } from "../route";
 import { Tree, useBuiltTree } from "./CompileTree";
-import { useNamed } from "./hooks";
+import { useAnswer, useNamed } from "./hooks";
 import { functionPasses } from "./passes";
 import type { UnitShare } from "./shared";
 
@@ -136,10 +136,9 @@ function Times({ f, units, compile, time }: { f: FunctionRow; units: UnitShare[]
     setByUnitState(b);
     setQuery({ tree: b ? "units" : null });
   };
-  const [root, setRoot] = useState<FlameNode | null>(null);
-  useEffect(() => {
-    if (!units) return;
-    let live = true;
+  // Kept: going back to it, it has what was asked for below its rows too.
+  const root = useAnswer(units ? `function times ${f.function} ${byUnit}` : null, async () => {
+    if (!units) return null;
     const unitNode = (u: UnitShare, ns: number, children: FlameNode[] = []) => {
       const n = node(u.name, "unit", ns, undefined, children);
       n.link = `#/units/${u.run}`;
@@ -173,13 +172,10 @@ function Times({ f, units, compile, time }: { f: FunctionRow; units: UnitShare[]
       for (const n of [its, front, back]) n.summed = true;
       const r = node(f.name, "root", time, undefined, [front, back].filter((n) => n.value > 0));
       r.inOrder = true;
-      if (live) setRoot(layout(r));
+      return layout(r);
     };
-    build();
-    return () => {
-      live = false;
-    };
-  }, [f, units, byUnit, time]);
+    return build();
+  });
   if (time === 0) return null;
   return (
     <Section

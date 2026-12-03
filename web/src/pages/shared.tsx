@@ -3,7 +3,7 @@
 // Sections that pages of all units and of one show alike: the include map
 // and GCC's own timers.
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { BarTree, useTree } from "../components/BarTree";
 import { node, withParents, type FlameNode } from "../data/flame";
 import { IncludeMap } from "../components/IncludeMap";
@@ -12,23 +12,11 @@ import { FoldedSection, Section } from "../components/ui";
 import { includeMapOf } from "../data/includeMap";
 import { includeMap } from "../db/api";
 import { bytes, dur, pct } from "../format";
-import { useNamed } from "./hooks";
+import { useAnswer, useNamed } from "./hooks";
 
 /** The include map of a run, or all (''), or of the paths through a file: undefined till it comes, null for none. */
 function useIncludeMap(run: string, around?: string): ReturnType<typeof includeMapOf> | undefined {
-  const [map, setMap] = useState<{ key: string; map: ReturnType<typeof includeMapOf> } | undefined>(undefined);
-  const key = `${run} ${around ?? ""}`;
-  useEffect(() => {
-    let live = true;
-    includeMap(run, around).then(
-      (a) => live && setMap({ key, map: includeMapOf(a) }),
-      () => live && setMap({ key, map: null }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [run, around, key]);
-  return map?.key === key ? map.map : undefined;
+  return useAnswer(`map ${run} ${around ?? ""}`, () => includeMap(run, around).then(includeMapOf));
 }
 
 /** The includes of the project's files, as a map: of all the report's runs (run ''), or of one, its source where one is. */

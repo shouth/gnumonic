@@ -6,12 +6,13 @@
 // requests. The server builds the tree (flame_tree): what the chart shows
 // comes at once, and what is below a smaller node when it is opened.
 
-import { useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { tree, type TreeName } from "../db/api";
 import { BarTree, useTree } from "../components/BarTree";
 import { Flame } from "../components/Flame";
 import { layout, node, type FlameNode } from "../data/flame";
 import { treeOf } from "../data/tree";
+import { useAnswer } from "./hooks";
 
 /** What the chart shows at once: what is at least this part of the whole. */
 const SHOWN = 0.002;
@@ -33,24 +34,17 @@ export const KINDS: Record<string, string> = {
 
 const frontAndBack = (n: FlameNode) => n.ref === "frontend" || n.ref === "backend";
 
-/** A tree the server builds, below a node, with what the chart shows of it: undefined till it comes, null for none. */
+/**
+ * A tree the server builds, below a node, with what the chart shows of it: undefined till it comes, null for none. The
+ * tree is kept: going back to it, it has what was asked for below its rows too.
+ */
 export function useBuiltTree(name: TreeName, run: string, below: string): FlameNode | null | undefined {
-  const [root, setRoot] = useState<{ key: string; root: FlameNode | null } | undefined>(undefined);
-  const key = `${name} ${run} ${below}`;
-  useEffect(() => {
-    let live = true;
-    tree(name, { run, below, least: SHOWN }).then(
-      (a) => {
-        const r = treeOf(a, run, name);
-        if (live) setRoot({ key, root: r && layout(r) });
-      },
-      () => live && setRoot({ key, root: null }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [name, run, below, key]);
-  return root?.key === key ? root.root : undefined;
+  return useAnswer(`built ${name} ${run} ${below}`, () =>
+    tree(name, { run, below, least: SHOWN }).then((a) => {
+      const r = treeOf(a, run, name);
+      return r && layout(r);
+    }),
+  );
 }
 
 /** The compile time of all units (run ''), or of one run, as a flame chart and bars. */
@@ -78,32 +72,23 @@ export function Tree({ root, facts, initiallyOpen = frontAndBack, fill = true }:
  * optimizing the functions whose bodies the front end has there.
  */
 export function FileTree({ file, label, facts }: { file: string; label: string; facts: (root: FlameNode) => ReactNode }) {
-  const [root, setRoot] = useState<FlameNode | null | undefined>(undefined);
-  useEffect(() => {
-    let live = true;
-    // The file's node in a phase, as the phase's: what is below it comes with it.
-    const phase = (p: "front" | "back", label: string, ref: string, title: string) =>
-      tree("compile", { run: "", below: `${p}/file:${file}`, least: SHOWN }).then((a): FlameNode | null => {
-        const n = treeOf(a, "");
-        if (!n) return null;
-        Object.assign(n, { label, kind: "phase", ref, title, link: undefined, name: undefined, unitCount: undefined });
-        return n;
-      });
-    Promise.all([phase("front", "front end", "frontend", "The front end's time in the bodies"), phase("back", "optimization", "backend", "The time of the optimization passes")]).then(
-      (phases) => {
-        if (!live) return;
-        const kids = phases.filter((n): n is FlameNode => n !== null && n.value > 0);
-        if (kids.length === 0) return setRoot(null);
-        const r = node(label, "root", kids.reduce((a, c) => a + c.value, 0), undefined, kids);
-        r.inOrder = true;
-        setRoot(layout(r));
-      },
-      () => live && setRoot(null),
-    );
-    return () => {
-      live = false;
-    };
-  }, [file, label]);
+  // The file's node in a phase, as the phase's: what is below it comes with it.
+  const phase = (p: "front" | "back", name: string, ref: string, title: string) =>
+    tree("compile", { run: "", below: `${p}/file:${file}`, least: SHOWN }).then((a): FlameNode | null => {
+      const n = treeOf(a, "");
+      if (!n) return null;
+      Object.assign(n, { label: name, kind: "phase", ref, title, link: undefined, name: undefined, unitCount: undefined });
+      return n;
+    });
+  const root = useAnswer(`file tree ${file} ${label}`, () =>
+    Promise.all([phase("front", "front end", "frontend", "The front end's time in the bodies"), phase("back", "optimization", "backend", "The time of the optimization passes")]).then((phases) => {
+      const kids = phases.filter((n): n is FlameNode => n !== null && n.value > 0);
+      if (kids.length === 0) return null;
+      const r = node(label, "root", kids.reduce((a, c) => a + c.value, 0), undefined, kids);
+      r.inOrder = true;
+      return layout(r);
+    }),
+  );
   if (root === undefined) return <div className="splash loading muted">Loading…</div>;
   if (root === null) return null;
   return <Tree root={root} facts={facts(root)} fill={false} />;

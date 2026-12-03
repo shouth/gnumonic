@@ -4,13 +4,13 @@
 // with the units it was spent in, the functions it spent it on, and the
 // passes nested in it.
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { BarTree, useTree } from "../components/BarTree";
 import { Fact, NotFound, PageHead, Section } from "../components/ui";
 import { layout, node, withParents, type FlameNode } from "../data/flame";
 import { dur, pct } from "../format";
 import { Tree } from "./CompileTree";
-import { useNamed } from "./hooks";
+import { useAnswer, useNamed } from "./hooks";
 import { passSubtree, type PassRow } from "./passes";
 import { UnitShares } from "./shared";
 
@@ -27,16 +27,14 @@ export function PassPage({ pass, run, compile }: { pass: string; run: string; co
   const units = useNamed<UnitRow>("pass_units", { pass });
   const fns = useNamed<{ function: string | null; name: string; ns: number }>("pass_functions", { pass, run });
   const nested = useNamed<{ pass: string; ns: number }>("pass_nested", { pass, run });
-  const [sub, setSub] = useState<FlameNode | null>(null);
-  useEffect(() => {
-    if (!nested) return;
-    passSubtree(nested, pass, run).then((b) => {
-      if (!b) return setSub(null);
+  const sub = useAnswer(nested ? `pass tree ${pass} ${run}` : null, () =>
+    passSubtree(nested!, pass, run).then((b) => {
+      if (!b) return null;
       b.kind = "root";
       b.parent = undefined;
-      setSub(layout(b));
-    });
-  }, [nested, pass, run]);
+      return layout(b);
+    }),
+  );
   const of = useMemo(() => new Map((pipeline ?? []).map((p) => [p.pass, p])), [pipeline]);
   const unit = run ? units?.find((u) => u.run === run) : undefined;
   const total = units ? (run ? unit?.front_ns ?? 0 : units.reduce((a, u) => a + u.front_ns, 0)) : 0;
