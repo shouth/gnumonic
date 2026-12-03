@@ -55,7 +55,7 @@ pub fn run(args: Args) -> Result<()> {
         let Ok(stream) = stream else { continue };
         let (db, page) = (Arc::clone(&db), Arc::clone(&page));
         std::thread::spawn(move || {
-            let _ = answer(stream, &db, &page, port);
+            let _ = serve(stream, &db, &page, port);
         });
     }
     Ok(())
@@ -68,16 +68,23 @@ struct Request {
     host: String,
     /// Whether the answer may be gzipped.
     gzip: bool,
+    /// Whether the client closes the connection after the answer (else it
+    /// asks again on it).
+    close: bool,
 }
 
-fn read(stream: &TcpStream) -> Result<Request> {
-    let mut reader = BufReader::new(stream);
+/// The next request on a connection; None when the client has closed it.
+fn read(reader: &mut BufReader<&TcpStream>) -> Result<Option<Request>> {
     let mut line = String::new();
-    reader.read_line(&mut line)?;
+    if reader.read_line(&mut line)? == 0 {
+        return Ok(None);
+    }
     let mut words = line.split_whitespace();
     let (Some(method), Some(target)) = (words.next(), words.next()) else {
         bail!("not a request");
     };
+    // HTTP/1.0 closes unless told otherwise; HTTP/1.1 keeps it.
+    let mut close = words.next() != Some("HTTP/1.1");
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let mut host = String::new();
     let mut gzip = false;
@@ -95,6 +102,10 @@ fn read(stream: &TcpStream) -> Result<Request> {
             match name.trim().to_ascii_lowercase().as_str() {
                 "host" => host = value.trim().to_owned(),
                 "content-length" => length = value.trim().parse().unwrap_or(0),
+                "connection" => {
+                    let value = value.trim().to_ascii_lowercase();
+                    close = value == "close" || (close && value != "keep-alive");
+                }
                 "accept-encoding" => {
                     gzip = value
                         .split(',')
@@ -112,7 +123,7 @@ fn read(stream: &TcpStream) -> Result<Request> {
         &mut reader.by_ref().take(length as u64),
         &mut std::io::sink(),
     )?;
-    Ok(Request {
+    Ok(Some(Request {
         method: method.to_owned(),
         path: decode(path),
         query: query
@@ -125,7 +136,8 @@ fn read(stream: &TcpStream) -> Result<Request> {
             .collect(),
         host,
         gzip,
-    })
+        close,
+    }))
 }
 
 /// %XX and + of a URL's parts.
@@ -151,20 +163,38 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn answer(mut stream: TcpStream, db: &Db, page: &str, port: u16) -> Result<()> {
-    let request = match read(&stream) {
-        Ok(r) => r,
-        Err(e) => return respond(&mut stream, 400, "text/plain", e.to_string().as_bytes()),
-    };
+/// Answers the requests of a connection, as many as come on it: a browser
+/// keeps a few open and asks on them, where opening one can take long
+/// (300 ms to localhost from a browser that tries IPv6 first). One left
+/// unused for a while is closed.
+fn serve(stream: TcpStream, db: &Db, page: &str, port: u16) -> Result<()> {
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(30)))?;
+    let mut out = stream.try_clone()?;
+    let mut reader = BufReader::new(&stream);
+    loop {
+        let request = match read(&mut reader) {
+            Ok(Some(r)) => r,
+            Ok(None) => return Ok(()),
+            Err(e) => return respond(&mut out, 400, "text/plain", e.to_string().as_bytes()),
+        };
+        let close = request.close;
+        answer(&mut out, request, db, page, port)?;
+        if close {
+            return Ok(());
+        }
+    }
+}
+
+fn answer(stream: &mut TcpStream, request: Request, db: &Db, page: &str, port: u16) -> Result<()> {
     let allowed = [format!("127.0.0.1:{port}"), format!("localhost:{port}")];
     if !allowed.contains(&request.host) {
-        return respond(&mut stream, 403, "text/plain", b"not this server's name");
+        return respond(stream, 403, "text/plain", b"not this server's name");
     }
     const ARROW: &str = "application/vnd.apache.arrow.stream";
     let result = match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/") => {
             return respond_ok(
-                &mut stream,
+                stream,
                 "text/html; charset=utf-8",
                 page.as_bytes(),
                 request.gzip,
@@ -173,12 +203,12 @@ fn answer(mut stream: TcpStream, db: &Db, page: &str, port: u16) -> Result<()> {
         ("GET", path) if path.starts_with("/api/q/") => db
             .named(&path["/api/q/".len()..], &request.query)
             .and_then(|rows| ipc(&rows)),
-        _ => return respond(&mut stream, 404, "text/plain", b"not found"),
+        _ => return respond(stream, 404, "text/plain", b"not found"),
     };
     match result {
-        Ok(body) => respond_ok(&mut stream, ARROW, &body, request.gzip),
+        Ok(body) => respond_ok(stream, ARROW, &body, request.gzip),
         Err(e) => respond(
-            &mut stream,
+            stream,
             400,
             "text/plain; charset=utf-8",
             format!("{e:#}").as_bytes(),
@@ -198,7 +228,7 @@ fn respond_ok(stream: &mut TcpStream, kind: &str, body: &[u8], gzip: bool) -> Re
     let packed = encoder.finish()?;
     write!(
         stream,
-        "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\r\n",
         packed.len()
     )?;
     stream.write_all(&packed)?;
@@ -215,7 +245,7 @@ fn respond(stream: &mut TcpStream, status: u16, kind: &str, body: &[u8]) -> Resu
     };
     write!(
         stream,
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\r\n",
         body.len()
     )?;
     stream.write_all(body)?;

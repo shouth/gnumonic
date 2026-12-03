@@ -480,7 +480,7 @@ fn check_serve(dir: &Path) {
         let mut stream = std::net::TcpStream::connect(&address).unwrap();
         write!(
             stream,
-            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: {}\r\n\r\n{body}",
+            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         )
         .unwrap();
@@ -498,7 +498,7 @@ fn check_serve(dir: &Path) {
         let mut stream = std::net::TcpStream::connect(&address).unwrap();
         write!(
             stream,
-            "GET / HTTP/1.1\r\nHost: {address}\r\nAccept-Encoding: gzip, deflate\r\n\r\n"
+            "GET / HTTP/1.1\r\nHost: {address}\r\nAccept-Encoding: gzip, deflate\r\nConnection: close\r\n\r\n"
         )
         .unwrap();
         let mut answer = Vec::new();
@@ -518,6 +518,35 @@ fn check_serve(dir: &Path) {
         head.starts_with("HTTP/1.1 200") && rows.starts_with(&[0xff; 4]),
         "{head}"
     );
+    // Asked again on the same connection: a browser keeps it.
+    {
+        let mut stream = std::net::TcpStream::connect(&address).unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        for _ in 0..2 {
+            write!(
+                stream,
+                "GET /api/q/build HTTP/1.1\r\nHost: {address}\r\n\r\n"
+            )
+            .unwrap();
+            let mut length = 0;
+            let mut status = String::new();
+            reader.read_line(&mut status).unwrap();
+            assert!(status.starts_with("HTTP/1.1 200"), "{status}");
+            loop {
+                let mut header = String::new();
+                reader.read_line(&mut header).unwrap();
+                if header.trim().is_empty() {
+                    break;
+                }
+                if let Some(v) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            assert!(body.starts_with(&[0xff; 4]));
+        }
+    }
     // Every named query plans, with the parameters a page gives it.
     for name in [
         "compilers",
