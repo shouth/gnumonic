@@ -100,24 +100,31 @@ export function listedOf(n: FlameNode) {
   n.children = [...n.children.filter((c) => apart(c) && c.kind !== "list"), list, ...n.children.filter((c) => c.kind === "list")];
 }
 
-/** Places children left to right inside their parent; scales them down if they overflow it. */
+/** Places a node, and its children left to right inside it; scales them down if they overflow it. */
+function place(n: FlameNode, x: number, w: number, depth: number) {
+  n.x = x;
+  n.w = w;
+  n.depth = n.kind === "list" ? depth - 1 : depth;
+  const sum = n.children.reduce((a, c) => a + c.value, 0);
+  const k = sum > w && sum > 0 ? w / sum : 1;
+  let cx = x;
+  for (const c of n.children) {
+    c.parent = n;
+    // A list is no block of the chart: its items are where it would be.
+    place(c, cx, c.value * k, n.kind === "list" ? depth : depth + 1);
+    cx += c.value * k;
+  }
+}
+
+/** Places children left to right inside their parent, from the root down. */
 export function layout(root: FlameNode): FlameNode {
-  const visit = (n: FlameNode, x: number, w: number, depth: number) => {
-    n.x = x;
-    n.w = w;
-    n.depth = n.kind === "list" ? depth - 1 : depth;
-    const sum = n.children.reduce((a, c) => a + c.value, 0);
-    const k = sum > w && sum > 0 ? w / sum : 1;
-    let cx = x;
-    for (const c of n.children) {
-      c.parent = n;
-      // A list is no block of the chart: its items are where it would be.
-      visit(c, cx, c.value * k, n.kind === "list" ? depth : depth + 1);
-      cx += c.value * k;
-    }
-  };
-  visit(root, 0, root.value, 0);
+  place(root, 0, root.value, 0);
   return root;
+}
+
+/** Places what is below a node anew, where the node is: of children it was given after the whole was placed. */
+export function layoutBelow(n: FlameNode) {
+  place(n, n.x, n.w, n.kind === "list" ? n.depth + 1 : n.depth);
 }
 
 /** Sets each node's parent, below it. */

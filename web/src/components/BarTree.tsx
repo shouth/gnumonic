@@ -7,7 +7,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { baked, noteMissing } from "../db/api";
-import { layout, node, type FlameNode } from "../data/flame";
+import { layoutBelow, node, type FlameNode } from "../data/flame";
 import { dur, estimate, functionParts, pathParts, pct, plural } from "../format";
 import { colorClass, unitsOf } from "./Flame";
 import { Fact, Icon, CppName, Name, SelectionBar } from "./ui";
@@ -32,6 +32,35 @@ function orderedChildren(n: FlameNode): { parts: FlameNode[]; kids: FlameNode[];
     kids: n.children.filter((c) => !last(c) && !part(c)).sort((a, b) => b.value - a.value),
     unattributed: n.children.filter(last),
   };
+}
+
+/** How many trees are asking for what their charts show, and what waits for none to be. */
+let filling = 0;
+const quiet = new Set<() => void>();
+const filled = () => {
+  if (--filling === 0) quiet.forEach((f) => f());
+};
+
+/**
+ * Whether no tree is asking for what its chart shows, for heavy work that is not to slow it down (the include map);
+ * waited for at most `most` ms.
+ */
+export function useTreesQuiet(most = 4000): boolean {
+  const [ok, setOk] = useState(false);
+  useEffect(() => {
+    if (ok) return;
+    const done = () => setOk(true);
+    // A tree starts asking as its data comes: not before the page has had a moment.
+    const start = setTimeout(() => filling === 0 && done(), 300);
+    const late = setTimeout(done, most);
+    quiet.add(done);
+    return () => {
+      clearTimeout(start);
+      clearTimeout(late);
+      quiet.delete(done);
+    };
+  }, [ok, most]);
+  return ok;
 }
 
 /** Which rows are open, selected (the whole when none is) and hovered. */
@@ -89,11 +118,18 @@ export function useTree(root: FlameNode, initiallyOpen: (n: FlameNode) => boolea
   const set = (change: Partial<TreeState>) => setHeld({ ...state, ...change });
   // Of each row whose children are asked for, the asking: shared by what asks.
   const pending = useRef(new Map<FlameNode, Promise<void>>());
+  // Shown again once a frame, however many rows' children came in it.
+  const frame = useRef(0);
   const loaded = (n: FlameNode, children: FlameNode[]) => {
     n.children = children;
     n.load = undefined;
-    layout(root);
-    setHeld((h) => ({ ...h, version: h.version + 1 }));
+    // Only what is below it moves: it stays where it is.
+    layoutBelow(n);
+    if (frame.current) return;
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0;
+      setHeld((h) => ({ ...h, version: h.version + 1 }));
+    });
   };
   const children = (n: FlameNode): Promise<void> => {
     let asking = pending.current.get(n);
@@ -141,7 +177,8 @@ export function useTree(root: FlameNode, initiallyOpen: (n: FlameNode) => boolea
       }
     };
     // As many as a browser asks of one server at once.
-    void Promise.all(Array.from({ length: 6 }, next));
+    filling++;
+    void Promise.all(Array.from({ length: 6 }, next)).finally(filled);
     return () => {
       live = false;
     };

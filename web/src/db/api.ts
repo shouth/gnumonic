@@ -13,10 +13,16 @@ export type Value = number | string | boolean | null | Value[];
 export type Row = Record<string, Value>;
 
 /** Whether the page is served (gnumonic serve), so that it can ask what it wants. */
-export const served = () => typeof document !== "undefined" && document.querySelector('meta[name="gnumonic-serve"]') !== null;
+export const served = once(() => typeof document !== "undefined" && document.querySelector('meta[name="gnumonic-serve"]') !== null);
 
 /** Whether the page has answers asked ahead in it: a report in one file. */
-export const baked = () => typeof document !== "undefined" && document.querySelector('meta[name="gnumonic-baked"]') !== null;
+export const baked = once(() => typeof document !== "undefined" && document.querySelector('meta[name="gnumonic-baked"]') !== null);
+
+/** What is told once, the page being what it is: asked as often as rows are drawn. */
+function once<T>(f: () => T): () => T {
+  let told: { value: T } | null = null;
+  return () => (told ??= { value: f() }).value;
+}
 
 /** An answer a report in one file does not have: it keeps the largest of each kind. */
 export class NotBaked extends Error {

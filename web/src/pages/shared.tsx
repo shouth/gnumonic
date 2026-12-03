@@ -4,7 +4,7 @@
 // and GCC's own timers.
 
 import { useMemo, type ReactNode } from "react";
-import { BarTree, useTree } from "../components/BarTree";
+import { BarTree, useTree, useTreesQuiet } from "../components/BarTree";
 import { node, withParents, type FlameNode } from "../data/flame";
 import { IncludeMap } from "../components/IncludeMap";
 import { Table } from "../components/Table";
@@ -18,7 +18,9 @@ export function Includes({ run, title, source }: { run: string; title: string; s
   const edges = useNamed<EdgeRow>("include_edges", { run });
   const runs = useNamed<EdgeRunRow>("include_edge_runs", { run });
   const files = useNamed<MapFileRow>("include_files", { run });
-  const map = useMemo(() => (edges && runs && files ? includeMapOf(edges, runs, files) : undefined), [edges, runs, files]);
+  // Laid out once the chart of time above has what it shows: laying it out holds the page a moment.
+  const ready = useTreesQuiet();
+  const map = useMemo(() => (ready && edges && runs && files ? includeMapOf(edges, runs, files) : undefined), [ready, edges, runs, files]);
   if (map === null) return null;
   const focus = map && source !== undefined ? map.ids.indexOf(source) : -1;
   return (
