@@ -14,6 +14,13 @@ pub fn group_key(name: &str) -> (String, bool) {
     }
 }
 
+/// The same function in different units. Those that every user compiles
+/// (inline functions, instances) are told by their structure and the file
+/// they are defined in (`file`, absolute): the same in every unit that
+/// includes it, and apart from one of the same structure in another file,
+/// as a struct of the same name in two headers of different programs. Others
+/// by where they are defined, too: internal ones, and those of different
+/// programs (main).
 pub fn identity(f: &Function, file: Option<&str>) -> String {
     let base = match (f.identity, f.asm_name) {
         (Some(identity), _) => format!("#{identity:016x}"),
@@ -23,7 +30,10 @@ pub fn identity(f: &Function, file: Option<&str>) -> String {
     // An instance that is instantiated explicitly is not COMDAT there; one
     // that is not emitted is not either.
     if f.comdat || (f.public && (f.everywhere || template_key(f.name).is_some())) {
-        base
+        match file {
+            Some(file) => format!("{base}@{file}"),
+            None => base,
+        }
     } else {
         format!("{base}@{}:{}", file.unwrap_or("?"), f.line)
     }
@@ -80,6 +90,45 @@ pub fn template_key(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn inline(
+        name: &'static str,
+        file: &'static str,
+        line: i64,
+    ) -> (Function<'static>, &'static str) {
+        let f = Function {
+            name,
+            asm_name: None,
+            file: Some(file),
+            line,
+            passes_ns: 0,
+            pass_times: &[],
+            body: None,
+            comdat: true,
+            public: true,
+            declared_inline: true,
+            everywhere: true,
+            identity: Some(7),
+            code: Default::default(),
+            inlined: &[],
+        };
+        (f, file)
+    }
+
+    #[test]
+    fn inline_functions_are_one_where_they_are_defined() {
+        let id = |(f, file): (Function, &str)| identity(&f, Some(file));
+        // The same header in two units: one function.
+        assert_eq!(
+            id(inline("U::f", "/p/a.h", 3)),
+            id(inline("U::f", "/p/a.h", 3))
+        );
+        // The same structure in two headers (a struct U in each): two.
+        assert_ne!(
+            id(inline("U::f", "/p/a.h", 3)),
+            id(inline("U::f", "/p/b.h", 3))
+        );
+    }
 
     #[test]
     fn template_keys() {
