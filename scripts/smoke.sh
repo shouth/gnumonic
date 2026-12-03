@@ -25,7 +25,8 @@ grep -q '1 compiler run recorded' log
 if grep 'ld.so' log; then exit 1; fi
 "$gnumonic" report --session session >report.txt
 grep -q '  main ' report.txt
-"$gnumonic" report --html --session session
-"$gnumonic" export --out csv --session session
-test -s csv/functions.csv
+"$gnumonic" report --html --session session >/dev/null
+test -s session/report.html
+functions=$("$gnumonic" query --session session --format csv "select count(*) as n from function_cost" | tail -n 1)
+test "$functions" -gt 0
 echo "ok: $("$gnumonic" --version), $cxx $("$cxx" -dumpfullversion)"

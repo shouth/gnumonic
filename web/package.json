@@ -4,9 +4,10 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/dev.mjs",
     "build": "tsc -b && vite build && node scripts/embed.mjs",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "dev:data": "node scripts/dev-data.mjs"
   },
   "dependencies": {
     "@codemirror/lang-cpp": "^6.0.3",

@@ -82,6 +82,20 @@ down to the template instances a line requests and their optimization:
 The screenshots are of a build of
 [BehaviorTree.CPP](https://github.com/BehaviorTree/BehaviorTree.CPP).
 
+## Development
+
+`cargo build --release` builds the CLI with the GCC plugin and the HTML
+report's page (`web/`, with npm); `cargo test --release` runs the tests,
+which measure builds with the GCC on the `PATH`.
+
+To work on the page, run `npm run dev` in `web/`. It serves the page with
+Vite and the data with `gnumonic serve` of this repository. The first time,
+it measures a build of [BehaviorTree.CPP](https://github.com/BehaviorTree/BehaviorTree.CPP)
+4.6.2 into `web/dev-data/` (about a minute; needs git, CMake and the
+network); `npm run dev:data` measures it again. To look at another session,
+set `GNUMONIC_SESSION` to its directory; `GNUMONIC_BAKED=1` shows the
+report in one file instead, as `gnumonic report --html` writes it.
+
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE).
