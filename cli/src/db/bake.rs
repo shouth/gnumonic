@@ -84,11 +84,6 @@ fn asks() -> Vec<Ask> {
     vec![
         ask("build", &[]),
         ask("runs", &[]),
-        ask("compilers", &[]),
-        ask("unmeasured", &[]),
-        ask("changed_files", &[]),
-        ask("scope", &[]),
-        ask("pass_tree", &[]),
         ask("timevars", &all),
     ]
 }

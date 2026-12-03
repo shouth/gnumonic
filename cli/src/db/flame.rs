@@ -1692,11 +1692,7 @@ fn digits(s: &str) -> Result<&str> {
 // ---- Asking the database ----
 
 fn named_sql(name: &str) -> Result<String> {
-    super::query::named_queries()
-        .into_iter()
-        .find(|(n, _)| n == name)
-        .map(|(_, sql)| sql)
-        .with_context(|| format!("no query {name}"))
+    super::query::any_query(name)
 }
 
 async fn sql_of(

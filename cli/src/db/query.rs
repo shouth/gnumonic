@@ -21,6 +21,10 @@ pub const VIEWS: &str = include_str!("views.sql");
 /// with the parameters (`$name`) that tell of which unit, function... it is.
 pub const QUERIES: &str = include_str!("queries.sql");
 
+/// The queries the server shapes lists, trees and the include map from, by
+/// name; not the pages'.
+pub const SHAPES: &str = include_str!("shapes.sql");
+
 /// A query's result: its schema, also when it has no rows.
 pub struct Rows {
     pub schema: datafusion::arrow::datatypes::SchemaRef,
@@ -166,19 +170,28 @@ impl Db {
         Ok(std::sync::Arc::new(df.schema().as_arrow().clone()))
     }
 
-    /// A named query of QUERIES, with its parameters as text.
+    /// A named query of the pages' (QUERIES), with its parameters as text.
     pub fn named(&self, name: &str, params: &[(String, String)]) -> Result<Rows> {
-        use datafusion::common::ParamValues;
-        use datafusion::scalar::ScalarValue;
         let Some((_, sql)) = named_queries().into_iter().find(|(n, _)| n == name) else {
             bail!("no query {name}");
         };
+        self.with_params(&sql, params)
+    }
+
+    /// A named query of SHAPES, or of the pages', with its parameters.
+    pub fn shaped(&self, name: &str, params: &[(String, String)]) -> Result<Rows> {
+        self.with_params(&any_query(name)?, params)
+    }
+
+    fn with_params(&self, sql: &str, params: &[(String, String)]) -> Result<Rows> {
+        use datafusion::common::ParamValues;
+        use datafusion::scalar::ScalarValue;
         let values: std::collections::HashMap<String, ScalarValue> = params
             .iter()
             .map(|(k, v)| (k.clone(), ScalarValue::Utf8(Some(v.clone()))))
             .collect();
         Ok(self.block(async {
-            let df = self.ctx.sql(&sql).await?;
+            let df = self.ctx.sql(sql).await?;
             let df = match values.is_empty() {
                 true => df,
                 false => df.with_param_values(ParamValues::Map(
@@ -298,8 +311,22 @@ pub fn views(text: &str) -> Vec<(String, String)> {
 /// The named queries: each after a line `-- name: <name>`, with the comment
 /// lines after that, which say what it is.
 pub fn named_queries() -> Vec<(String, String)> {
+    queries_of(QUERIES)
+}
+
+/// A named query of SHAPES or of the pages'.
+pub fn any_query(name: &str) -> Result<String> {
+    queries_of(SHAPES)
+        .into_iter()
+        .chain(named_queries())
+        .find(|(n, _)| n == name)
+        .map(|(_, sql)| sql)
+        .with_context(|| format!("no query {name}"))
+}
+
+fn queries_of(text: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
-    for line in QUERIES.lines() {
+    for line in text.lines() {
         if let Some(name) = line.trim().strip_prefix("-- name:") {
             out.push((name.trim().to_owned(), String::new()));
         } else if let Some((_, sql)) = out.last_mut() {

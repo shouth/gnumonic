@@ -196,7 +196,7 @@ fn check_html(dir: &Path) {
         answers += 1;
     }
     // The overview and the lists; no page of one unit.
-    assert!(answers > 15, "{answers} answers");
+    assert!(answers > 10, "{answers} answers");
     assert!(!page.contains("data-q=\"run?run="));
     for key in ["build", "list/functions", "list/units", "tree/compile"] {
         assert!(page.contains(&format!("data-q=\"{key}")), "{key}");
@@ -606,44 +606,22 @@ fn check_serve(dir: &Path) {
     );
     // Every named query plans, with the parameters a page gives it.
     for name in [
-        "compilers",
-        "unmeasured",
-        "changed_files",
-        "scope",
         "runs",
-        "phases?run=",
         "timevars?run=0",
-        "compile_parts?run=",
-        "caused_files?phase=front&run=0",
-        "caused_in_file?phase=back&file=0&run=",
-        "caused_at?phase=front&file=0&line=1&run=",
-        "include_edges?run=",
-        "include_edge_runs?run=0",
-        "include_files?run=",
-        "file_groups",
-        "functions",
-        "templates",
-        "headers",
-        "request_lines",
-        "passes",
         "run?run=0",
-        "include_tree?run=0",
         "pass_tree",
         "header?file=0",
         "header_units?file=0",
         "function?function=0",
         "function_units?function=0",
-        "function_requests?function=0",
         "function_origins?function=0",
         "function_inlined?function=0&way=into",
         "template?template=0",
         "template_instances?template=0",
         "template_origins?template=0",
-        "template_requests?template=0",
         "template_code?template=0",
         "template_inlined?template=0",
         "request_line?file=0&line=1",
-        "line_requests?file=0&line=1",
         "pass_units?pass=0",
         "pass_functions?pass=0&run=",
         "pass_nested?pass=0&run=0",
@@ -653,12 +631,45 @@ fn check_serve(dir: &Path) {
         "source_parts?file=0&run=",
         "source_includes?file=0&run=0",
         "source_includers?file=0&run=",
-        "whole_passes?run=",
         "function_passes?run=0&function=0",
     ] {
         let (head, body) = ask("GET", &format!("/api/q/{name}"), &address, "");
         let body = String::from_utf8_lossy(&body);
         assert!(head.starts_with("HTTP/1.1 200"), "{name}: {head}{body}");
+    }
+    // What the server shapes from is not the pages' to ask.
+    let (head, _) = ask("GET", "/api/q/file_groups", &address, "");
+    assert!(head.starts_with("HTTP/1.1 400"), "{head}");
+    // It plans: the trees of a run (what it read by #include), of a function
+    // and of a template, as the lists have them.
+    let first = |list: &str, key: &str| -> String {
+        let (_, body) = ask("GET", &format!("/api/list/{list}?limit=1"), &address, "");
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        match &json["rows"][0][key] {
+            serde_json::Value::String(s) => s.clone(),
+            v => v.to_string(),
+        }
+    };
+    for below in [
+        format!(
+            "compile?run={}&below=front/pre&depth=1",
+            first("units", "run")
+        ),
+        format!(
+            "requests?below=function:{}&depth=1",
+            first("functions", "function")
+        ),
+        format!(
+            "requests?below=template:{}&depth=1",
+            first("templates", "template")
+        ),
+    ] {
+        let (head, body) = ask("GET", &format!("/api/tree/{below}"), &address, "");
+        assert!(
+            head.starts_with("HTTP/1.1 200"),
+            "{below}: {head}{}",
+            String::from_utf8_lossy(&body)
+        );
     }
     let (head, _) = ask("GET", "/api/q/build", "example.com", "");
     assert!(head.starts_with("HTTP/1.1 403"), "{head}");

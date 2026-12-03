@@ -142,9 +142,9 @@ fn flags(b: &datafusion::arrow::array::RecordBatch, name: &str) -> Result<Vec<bo
 
 fn load(db: &Db, run: &str) -> Result<Map> {
     let params = [("run".to_owned(), run.to_owned())];
-    let edge_rows = db.named("include_edges", &params)?;
-    let run_rows = db.named("include_edge_runs", &params)?;
-    let file_rows = db.named("include_files", &params)?;
+    let edge_rows = db.shaped("include_edges", &params)?;
+    let run_rows = db.shaped("include_edge_runs", &params)?;
+    let file_rows = db.shaped("include_files", &params)?;
 
     struct Info {
         name: String,

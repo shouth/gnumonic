@@ -424,7 +424,7 @@ fn summed(batch: &RecordBatch, columns: &[&str]) -> Result<Vec<f64>> {
 }
 
 fn data(db: &Db, spec: &Spec, groups: Option<&Groups>) -> Result<Data> {
-    let mut batch = plain(db.named(spec.query, &[])?)?;
+    let mut batch = plain(db.shaped(spec.query, &[])?)?;
     // The rows the list has.
     let mut keep: Vec<u32> = (0..batch.num_rows() as u32).collect();
     if let Some(only) = spec.only {
@@ -511,7 +511,7 @@ struct Chain {
 
 impl Groups {
     fn of(db: &Db) -> Result<Groups> {
-        let batch = plain(db.named("file_groups", &[])?)?;
+        let batch = plain(db.shaped("file_groups", &[])?)?;
         let file = texts(&batch, "file")?;
         let path = texts(&batch, "path")?;
         let found = column(&batch, "found_in")?;

@@ -60,11 +60,6 @@ async function blocksOf(own: { pass: string; ns: number }[], run: string): Promi
   return { top: top.sort((x, y) => y.value - x.value), blocks };
 }
 
-/** The passes' time on whole units, of a run or all (''). */
-export async function wholePasses(run: string): Promise<FlameNode[]> {
-  return passBlocks(await named<{ pass: string; ns: number }>("whole_passes", { run }), run);
-}
-
 /** The passes' time on a function, in a run or all (''). */
 export async function functionPasses(run: string, fn: string): Promise<FlameNode[]> {
   return passBlocks(await named<{ pass: string; ns: number }>("function_passes", { run, function: fn }), run);

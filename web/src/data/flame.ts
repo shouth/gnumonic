@@ -87,23 +87,6 @@ export const PASS_GLOSS: Record<string, string> = {
   "*all-postreload": "after register allocation",
 };
 
-/**
- * Where kinds of work and items (files, functions, lines...) are children of a node together, the items into a list of
- * their own: the kinds of work are told whatever their time, the items by time.
- */
-export function listedOf(n: FlameNode) {
-  const apart = (c: FlameNode) => c.kind === "part" || c.kind === "list" || c.kind === "whole" || c.kind === "rest" || c.kind === "gc";
-  const items = n.children.filter((c) => !apart(c));
-  if (!n.children.some((c) => c.kind === "part" || c.kind === "whole") || !items.some((c) => c.kind !== "omitted")) return;
-  const kinds = [...new Set(items.flatMap((c) => (c.listOf ? [c.listOf] : [])))];
-  const list = node(kinds.join(" and ") || "the rest", "list", items.reduce((a, c) => a + c.value, 0), undefined, items);
-  list.title = "Listed by time; those that are small or many are counted together";
-  const samples = items.map((c) => c.samples);
-  if (samples.every((s) => s !== undefined)) list.samples = samples.reduce((a, s) => a + s!, 0);
-  // Before other lists, like the files from outside.
-  n.children = [...n.children.filter((c) => apart(c) && c.kind !== "list"), list, ...n.children.filter((c) => c.kind === "list")];
-}
-
 /** Places a node, and its children left to right inside it; scales them down if they overflow it. */
 function place(n: FlameNode, x: number, w: number, depth: number) {
   n.x = x;
