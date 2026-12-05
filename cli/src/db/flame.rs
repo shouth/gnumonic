@@ -1729,11 +1729,16 @@ fn listed_of(at: &str, kids: &mut Vec<Node>) {
         children: Some(items),
         ..list
     };
-    // Before other lists, like the files from outside.
+    // Before other lists, like the files from outside; what is of no item
+    // (collecting garbage, gnumonic's own, what is not divided) after all.
     let (lists, work): (Vec<Node>, Vec<Node>) = work.into_iter().partition(|k| k.kind == "list");
+    let (last, work): (Vec<Node>, Vec<Node>) = work
+        .into_iter()
+        .partition(|k| matches!(k.kind, "gc" | "rest"));
     kids.extend(work);
     kids.push(list);
     kids.extend(lists);
+    kids.extend(last);
 }
 
 /// A node for the part of `ns` the children do not cover.
