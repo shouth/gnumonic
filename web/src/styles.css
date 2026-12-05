@@ -10,21 +10,22 @@
   --line-2: #22272d;
   --accent: #7aabf2;
   --accent-soft: #1f2d42;
-  --bar: #79ad88;
+  /* A unit as a whole: its compile, of no one phase (the timeline's bars, a unit in the include map). */
+  --bar: #85c19a;
   --bar-off: #2a3038;
   --error: #ef6b62;
-  --ph-pre: #45b3a3;
+  --ph-pre: #9457bd;
   --ph-front: #5b92e6;
   --ph-opt: #e6994d;
   --here: #f2c94c;
   --pin: #ff6b6b;
   --ph-other: #6b737c;
-  --fl-r0: #2f8a7d; --fl-r1: #287869; --fl-r2: #379687;
-  --fl-h0: #3d6aa8; --fl-h1: #345d95; --fl-h2: #4876b6;
-  --fl-c0: #a8682d; --fl-c1: #96592a; --fl-c2: #b57536;
+  --fl-r0: #8451a7; --fl-r1: #7b489e; --fl-r2: #8d5ab1;
+  --fl-h0: #4d81ca; --fl-h1: #4376be; --fl-h2: #578cd5;
+  --fl-c0: #ce8545; --fl-c1: #c27a39; --fl-c2: #da9050;
+  --fl-p0: #ab5331; --fl-p1: #9e4725; --fl-p2: #b85f3d;
   --fl-text: #eef1f4;
   --fl-rest: #22272d; --fl-rest-line: #2f363e;
-  --fl-p0: #6c5ba6; --fl-p1: #5e4f94; --fl-p2: #7a68b6;
   --fl-omit: #2c3238;
   --fl-gc: #353c44;
   --im-ground-l: 0.285; --im-external: #e07aa6; --im-mark-l: 0.1;
@@ -146,7 +147,8 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .td-bar span.hatched { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--fill) 22%, transparent), color-mix(in srgb, var(--fill) 22%, transparent) 2px, color-mix(in srgb, var(--fill) 75%, transparent) 2px, color-mix(in srgb, var(--fill) 75%, transparent) 3.5px); }
 /* What a bar measures, as in the trees. */
 .tone-pre { --fill: var(--ph-pre); }
-.tone-unit, .tone-parse { --fill: var(--ph-front); }
+.tone-unit { --fill: var(--bar); }
+.tone-parse { --fill: var(--ph-front); }
 .tone-optimization { --fill: var(--ph-opt); }
 .tone-other { --fill: var(--ph-other); }
 .tone-pass { --fill: var(--fl-p2); }

@@ -193,8 +193,13 @@ export function colorClass(n: FlameNode): string {
     case "fn": return (n.parts ? "fl-h" : "fl-c") + (hash(n.label) % 3);
     case "request":
     case "place": return (inBack(n) && !n.parts ? "fl-c" : "fl-h") + (hash(n.label) % 3);
+    // A unit's share of what is above it is of that one's color; only on its own is it a unit as a whole.
     case "source":
-    case "unit": return "fl-unit";
+    case "unit": {
+      const above = n.parent && n.parent.parent ? colorClass(n.parent) : "";
+      const family = { "fl-pre": "fl-r", "fl-parse": "fl-h", "fl-optimization": "fl-c" }[above] ?? above.match(/^(fl-[rhcp])\d$/)?.[1];
+      return family ? family + (hash(n.label) % 3) : "fl-unit";
+    }
     case "pass": return "fl-p" + (hash(n.label) % 3);
     case "omitted": return "fl-omit";
     case "gc": return "fl-gc";

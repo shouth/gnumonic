@@ -62,7 +62,7 @@ export function UnitsPage({ wall }: { wall: number }) {
             },
             {
               id: "wall", label: "Wall", num: true, bar: true,
-              title: "From the start to the end of the unit: preprocessing (teal), parsing (blue), optimization (orange), and the other phases (gray)",
+              title: "From the start to the end of the unit: preprocessing (purple), parsing (blue), optimization (orange), and the other phases (gray)",
               value: time,
               parts: (u) => [
                 { value: u.preprocess_ns, tone: "pre" },
@@ -282,7 +282,7 @@ function Headers() {
         { id: "name", label: "Header", value: (h) => h.path, render: (h) => <span className="mono" title={h.path}><Name parts={pathParts(h.spelled ?? h.path)} /></span> },
         {
           id: "own", label: "Time", num: true, bar: true,
-          title: "Preprocessing the header (teal) and parsing it (its functions' bodies and what it declares; blue), without the files it includes, and optimizing the functions defined in it (orange); not the instances of templates its lines request, which are where they are requested first; summed over units; rows do not overlap",
+          title: "Preprocessing the header (purple) and parsing it (its functions' bodies and what it declares; blue), without the files it includes, and optimizing the functions defined in it (orange); not the instances of templates its lines request, which are where they are requested first; summed over units; rows do not overlap",
           value: time,
           parts: (h) => [{ value: h.preprocess_ns, tone: "pre" }, { value: h.parse_ns, tone: "parse" }, { value: h.passes_ns, tone: "optimization" }],
           render: (h) => partlyEstimated(time(h), h.est_ns, h.samples),
