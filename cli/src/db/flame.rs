@@ -326,7 +326,8 @@ struct PartRow {
 struct WayRow {
     path: String,
     parent: Option<String>,
-    what: Option<String>,
+    /// Of the node of request_nodes: what it is (when no instance tells).
+    node_kind: Option<String>,
     kind: Option<String>,
     name: Option<String>,
     arguments: Option<String>,
@@ -401,7 +402,7 @@ left join source_lines l on l.file = h.file and l.line = h.line";
 /// as caused_at has it of one.
 const WAYS: &str = "
 , nodes as (
-  select q.run, q.place_file, q.place_line, q.path_id, q.parent_path, q.what, q.instance
+  select q.run, q.place_file, q.place_line, q.path_id, q.parent_path, q.kind as node_kind, q.instance
   from request_ways q join picked s on s.run = q.run
   where cast(q.place_file as varchar) || ':' || cast(q.place_line as varchar) in (LIST)
 ),
@@ -413,17 +414,17 @@ own as (
   group by c.file, c.line, c.path
 ),
 by_run as (
-  select place_file, place_line, path_id, run, min(parent_path) as parent, min(what) as what,
+  select place_file, place_line, path_id, run, min(parent_path) as parent, min(node_kind) as node_kind,
          min(instance) as instance
   from nodes group by place_file, place_line, path_id, run
 ),
 ways as (
-  select place_file, place_line, path_id, min(parent) as parent, min(what) as what,
+  select place_file, place_line, path_id, min(parent) as parent, min(node_kind) as node_kind,
          min(instance) as instance, count(*) as units
   from by_run group by place_file, place_line, path_id
 )
 select cast(w.place_file as varchar) as file, w.place_line as line, cast(w.path_id as varchar) as path,
-       cast(w.parent as varchar) as parent, w.what, i.kind, i.name, i.arguments,
+       cast(w.parent as varchar) as parent, w.node_kind, i.kind, i.name, i.arguments,
        cast(i.template as varchar) as template, coalesce(o.ns, 0) as ns, coalesce(o.est_ns, 0) as est_ns,
        coalesce(o.samples, 0) as samples, w.units
 from ways w
@@ -756,10 +757,10 @@ impl Flames {
                 wanted.iter().map(|k| (k.clone(), Vec::new())).collect();
             for b in &batches {
                 let (file, line) = (text(b, "file")?, int(b, "line")?);
-                let (path, parent, what, kind) = (
+                let (path, parent, node_kind, kind) = (
                     text(b, "path")?,
                     text(b, "parent")?,
-                    text(b, "what")?,
+                    text(b, "node_kind")?,
                     text(b, "kind")?,
                 );
                 let (name, arguments, template) = (
@@ -778,7 +779,7 @@ impl Flames {
                     by_line.entry(key).or_default().push(WayRow {
                         path: path.value(i).to_owned(),
                         parent: s(&parent, i),
-                        what: s(&what, i),
+                        node_kind: s(&node_kind, i),
                         kind: s(&kind, i),
                         name: s(&name, i),
                         arguments: s(&arguments, i),
@@ -1456,7 +1457,7 @@ fn ways(d: &RunData, phase: &'static str, line: &Node, rows: &[WayRow]) -> Vec<N
                 .estimate(r.est_ns, r.samples),
             );
         }
-        let kind = r.kind.as_deref().or(r.what.as_deref()).unwrap_or("");
+        let kind = r.kind.as_deref().or(r.node_kind.as_deref()).unwrap_or("");
         let what = match kind {
             "function" | "class" | "variable" | "match" => format!("request_{kind}"),
             _ => "request".to_owned(),

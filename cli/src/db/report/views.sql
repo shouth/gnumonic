@@ -37,7 +37,7 @@ where t.k = 1 and not n.project;
 -- it (in the front end, of runs that tell requests) and their optimization.
 create view node_bodies as
 select f.run, f.request_node as node,
-       sum(case when r.requests then coalesce(f.body_ns, 0) else 0 end) as front_ns, sum(f.passes_ns) as back_ns
+       sum(case when r.requests then coalesce(f.self_body_ns, 0) else 0 end) as front_ns, sum(f.passes_ns) as back_ns
 from run_functions f join runs r on r.run = f.run
 where f.request_node is not null
 group by f.run, f.request_node;
@@ -47,7 +47,7 @@ group by f.run, f.request_node;
 -- over runs.
 create view request_ways as
 select q.run, q.node, q.path_id, case when p.on_instance then p.path_id end as parent_path,
-       q.place_file, q.place_line, q.what, q.instance
+       q.place_file, q.place_line, q.kind, q.instance
 from request_nodes q
 left join request_nodes p on p.run = q.run and p.node = q.parent
 where q.on_instance;

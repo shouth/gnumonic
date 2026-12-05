@@ -212,7 +212,7 @@ pub fn ingest(session: &Path, info: &SessionInfo, out: &Path) -> Result<Ingested
         exit_signal: vec![exit_signal],
         cpus: vec![info.host.cpus as i32],
         ccache: vec![info.ccache],
-        timevars: vec![info.timevars.clone()],
+        timevar_mode: vec![info.timevars.clone()],
         sources_root: vec![root.map(|p| p.display().to_string())],
         gnumonic_version: vec![env!("GNUMONIC_VERSION").to_owned()],
         schema: vec![super::SCHEMA.to_owned()],
@@ -330,7 +330,7 @@ struct PassNode {
     parent: Option<i64>,
     name: String,
     occurrence: i32,
-    pass_type: Option<String>,
+    kind: Option<String>,
 }
 
 impl PassDims {
@@ -354,7 +354,7 @@ impl PassDims {
             nodes.parent.push(n.parent);
             nodes.name.push(n.name.clone());
             nodes.occurrence.push(n.occurrence);
-            nodes.pass_type.push(n.pass_type.clone());
+            nodes.kind.push(n.kind.clone());
             nodes.depth.push(walk.depth[i]);
             nodes.pre.push(walk.pre[i]);
             nodes.post.push(walk.post[i]);
@@ -538,7 +538,7 @@ fn rows(run: i32, r: &Invocation, build_start: u64, share_ns: i64) -> Rows {
     w.gc_ns.push(ns(r.gc.wall_ns));
     w.requests.push(req.is_some());
     let timevars = r.timevars();
-    w.timevars.push(
+    w.timevar_status.push(
         match &timevars {
             Err(_) => "unread",
             Ok(t) if t.is_empty() => "none",
@@ -568,7 +568,7 @@ fn rows(run: i32, r: &Invocation, build_start: u64, share_ns: i64) -> Rows {
         p.start_ns.push(at(bounds[i], build_start));
         p.ns.push(ns(time));
         p.gc_ns.push(ns(gc[i].1));
-        p.own_ns.push(ns(own[i].1));
+        p.overhead_ns.push(ns(own[i].1));
         debug_assert_eq!(phase, Phase::ALL[i]);
     }
     for (what, count, time) in &r.own.hooks {
@@ -775,7 +775,7 @@ fn includes(run: i32, r: &Invocation, rows: &mut Rows) {
         t.parent.push(parents[i].map(|p| p as i32));
         t.file
             .push(ids.get(file).copied().unwrap_or_else(|| file_id("?")));
-        t.own_ns.push(ns(incl.saturating_sub(children_ns[i])));
+        t.self_ns.push(ns(incl.saturating_sub(children_ns[i])));
         t.incl_ns.push(ns(incl));
         t.found_in
             .push(f.and_then(|f| f.found_in.as_ref()).map(|d| d.to_string()));
@@ -859,7 +859,7 @@ fn passes(run: i32, r: &Invocation, rows: &mut Rows) -> Vec<i64> {
                     parent: None,
                     name: name.to_owned(),
                     occurrence: 1,
-                    pass_type: None,
+                    kind: None,
                 });
                 id
             }
@@ -877,13 +877,13 @@ fn passes(run: i32, r: &Invocation, rows: &mut Rows) -> Vec<i64> {
             parent: Some(parent),
             name: p.name.clone(),
             occurrence: *occurrence,
-            pass_type: Some(p.kind.clone()),
+            kind: Some(p.kind.clone()),
         });
         ids.push(id);
         let t = &mut rows.passes;
         t.run.push(run);
         t.pass.push(id);
-        t.instance.push(p.instance);
+        t.static_number.push(p.instance);
         t.count.push(ns(p.count));
         t.self_ns.push(ns(p.self_ns));
         t.gc_ns.push(ns(p.gc_ns));
@@ -964,7 +964,7 @@ fn functions(
             .push(f.body.map(|b| b.end_line as i32).filter(|&l| l > 0));
         t.passes_ns.push(ns(f.passes_ns));
         t.main_ns.push(ns(main_ns));
-        t.body_ns.push(f.body.map(|b| ns(b.self_ns)));
+        t.self_body_ns.push(f.body.map(|b| ns(b.self_ns)));
         t.incl_body_ns.push(f.body.map(|b| ns(b.inclusive_ns)));
         t.body_kind.push(f.body.map(|b| b.kind.name().to_owned()));
         t.body_clone.push(f.body.map(|b| b.clone));
@@ -1108,7 +1108,7 @@ fn requests(run: i32, r: &Invocation, scale: f64, bodies: &Bodies, rows: &mut Ro
         let kind = match item.kind {
             RequestKind::Function => 0,
             RequestKind::Class => 1,
-            RequestKind::Template => 2,
+            RequestKind::Match => 2,
             RequestKind::Variable => 3,
             RequestKind::Place | RequestKind::File => {
                 items.push(None);
@@ -1244,7 +1244,7 @@ fn requests(run: i32, r: &Invocation, scale: f64, bodies: &Bodies, rows: &mut Ro
     for i in order {
         let (_, item, cpu, samples, outside_cpu, outside_samples) = req.nodes[i];
         let it = &req.items[item];
-        let what = it.kind.name();
+        let kind = it.kind.name();
         let instance = items.get(item).copied().flatten();
         let place = matches!(it.kind, RequestKind::Place | RequestKind::File);
         let file = place
@@ -1257,7 +1257,7 @@ fn requests(run: i32, r: &Invocation, scale: f64, bodies: &Bodies, rows: &mut Ro
         let line = place.then_some(it.line as i32);
         let item_key = match instance {
             Some(id) => Key::new().str("instance").int(id),
-            None => Key::new().str(what).opt(file).int(it.line),
+            None => Key::new().str(kind).opt(file).int(it.line),
         };
         let parent = parents[i].filter(|&p| p < n);
         let path = parent.map_or(0, |p| path_ids[p]);
@@ -1290,7 +1290,7 @@ fn requests(run: i32, r: &Invocation, scale: f64, bodies: &Bodies, rows: &mut Ro
         t.run.push(run);
         t.node.push(i as i32);
         t.parent.push(parent.map(|p| p as i32));
-        t.what.push(what.to_owned());
+        t.kind.push(kind.to_owned());
         t.instance.push(instance);
         t.file.push(file);
         t.line.push(line);

@@ -21,11 +21,11 @@ order by phase_order;
 -- Of one run ($run), or of all the report's ('').
 with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int)),
 read as (
-  select i.run, i.file, i.own_ns
+  select i.run, i.file, i.self_ns
   from include_nodes i join picked s on s.run = i.run
 ),
 phases as (
-  select p.run, case when p.phase = 'frontend' then 'front' else 'back' end as phase, p.gc_ns, p.own_ns
+  select p.run, case when p.phase = 'frontend' then 'front' else 'back' end as phase, p.gc_ns, p.overhead_ns
   from run_phases p join picked s on s.run = p.run
   where p.phase in ('frontend', 'lowering', 'ipa', 'late_ipa', 'optimize_codegen')
 ),
@@ -37,13 +37,13 @@ whole as (
     on f.run = p.run and f.pass = p.pass
 )
 select 'front' as phase, case when n.project then 'project headers' else 'headers from outside' end as part,
-       sum(r.own_ns) as ns, count(distinct r.run) as units
+       sum(r.self_ns) as ns, count(distinct r.run) as units
 from read r join file_names n on n.file = r.file
 group by 1, 2
 union all
 select phase, 'garbage collection', sum(gc_ns), count(distinct case when gc_ns > 0 then run end) from phases group by phase
 union all
-select phase, 'gnumonic', sum(own_ns), count(distinct case when own_ns > 0 then run end) from phases group by phase
+select phase, 'gnumonic', sum(overhead_ns), count(distinct case when overhead_ns > 0 then run end) from phases group by phase
 union all
 select 'front', 'not divided', sum(r.undivided_ns), count(distinct case when r.undivided_ns > 0 then r.run end)
 from runs r join picked s on s.run = r.run
@@ -139,7 +139,7 @@ map as (
 ),
 own as (
   select run, file, sum(front_ns) as front_ns, sum(back_ns) as back_ns from (
-    select i.run, i.file, i.own_ns as front_ns, 0 as back_ns from include_nodes i join picked s on s.run = i.run
+    select i.run, i.file, i.self_ns as front_ns, 0 as back_ns from include_nodes i join picked s on s.run = i.run
     union all
     select t.run, t.file, t.front_ns, t.passes_ns from file_itself t join picked s on s.run = t.run
   ) x group by run, file
@@ -156,8 +156,8 @@ below as (
 ),
 runs_of as (
   select r.source as file,
-         sum(p.ns - p.gc_ns - p.own_ns) as ns,
-         sum(case when p.phase in ('lowering', 'ipa', 'late_ipa', 'optimize_codegen') then p.ns - p.gc_ns - p.own_ns else 0 end) as back_ns,
+         sum(p.ns - p.gc_ns - p.overhead_ns) as ns,
+         sum(case when p.phase in ('lowering', 'ipa', 'late_ipa', 'optimize_codegen') then p.ns - p.gc_ns - p.overhead_ns else 0 end) as back_ns,
          count(distinct r.run) as units
   from runs r join picked s on s.run = r.run join run_phases p on p.run = r.run
   where r.source is not null

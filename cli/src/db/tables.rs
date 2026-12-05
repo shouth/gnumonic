@@ -8,7 +8,8 @@
 //   comes with how many samples it is of. Times of a run are from the start
 //   of the build.
 // - Fact tables have times that add up: a row's time is its own, not with
-//   what is below it, but in columns named `incl_*`.
+//   what is below it. Where a table has both, `self_*` is without what is
+//   below and `incl_*` with it.
 // - `run` is a compiler process (runs.run). Ids of what is the same over the
 //   build (file, function, template, instance, pass, compiler) are 64-bit hashes of
 //   what tells it apart; a node is numbered within its run.
@@ -45,7 +46,7 @@ table! {
         /// Whether ccache was in the build.
         ccache: bool,
         /// How GCC's timevars were collected (auto, on, off).
-        timevars: String,
+        timevar_mode: String,
         /// The directory of the sources of the build's units, when they share one
         /// that tells something.
         sources_root: Option<String>,
@@ -125,7 +126,7 @@ table! {
         share_ns: i64,
         /// GCC's timevars: "read", "none" (not collected) or "unread" (a format
         /// gnumonic does not know).
-        timevars: String,
+        timevar_status: String,
         /// The front end's time that is in no function body, no preprocessing, no
         /// garbage collection and not gnumonic's own: what request_nodes'
         /// outside_est_ns divide. When no samples tell of it, all of it is
@@ -167,7 +168,7 @@ table! {
         /// Garbage collection that started in the phase.
         gc_ns: i64,
         /// gnumonic's own time in the phase.
-        own_ns: i64,
+        overhead_ns: i64,
     }
 }
 
@@ -266,7 +267,7 @@ table! {
         parent: Option<i32>,
         file: i64,
         /// Preprocessing it (in C++ also lexing), without what it includes.
-        own_ns: i64,
+        self_ns: i64,
         /// With what it includes.
         incl_ns: i64,
         /// The directory searched where the preprocessor found it, and whether that
@@ -387,7 +388,7 @@ table! {
         main_ns: i64,
         /// The front end's time in its body, without the bodies processed while
         /// this one was and garbage collection; null without a body.
-        body_ns: Option<i64>,
+        self_body_ns: Option<i64>,
         /// With those bodies.
         incl_body_ns: Option<i64>,
         /// What its body is here, as functions.body_kind.
@@ -458,7 +459,7 @@ table! {
         name: String,
         occurrence: i32,
         /// "gimple", "rtl", "simple_ipa" or "ipa"; null for a pass list.
-        pass_type: Option<String>,
+        kind: Option<String>,
         depth: i32,
         pre: i32,
         post: i32,
@@ -480,7 +481,7 @@ table! {
         run: i32,
         pass: i64,
         /// GCC's static_pass_number.
-        instance: i64,
+        static_number: i64,
         /// How many times it ran.
         count: i64,
         /// Without nested passes and garbage collection.
@@ -525,10 +526,10 @@ table! {
         run: i32,
         node: i32,
         parent: Option<i32>,
-        /// What the node is: "function", "class", "template" (matching),
-        /// "variable", "place" (where requests start) or "file" (samples taken in
-        /// a file outside of any request).
-        what: String,
+        /// What the node is: "function", "class", "match" (of a template's
+        /// arguments), "variable", "place" (where requests start) or "file"
+        /// (samples taken in a file outside of any request).
+        kind: String,
         instance: Option<i64>,
         /// Of a place or file: where.
         file: Option<i64>,

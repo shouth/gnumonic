@@ -612,7 +612,7 @@ pub enum RequestKind {
     Class,
     /// Matching a template's arguments: overload resolution, partial
     /// specializations, aliases.
-    Template,
+    Match,
     /// A variable or a member's initializer.
     Variable,
     /// A place in the source, where requests start.
@@ -626,7 +626,7 @@ impl RequestKind {
         match self {
             RequestKind::Function => "function",
             RequestKind::Class => "class",
-            RequestKind::Template => "template",
+            RequestKind::Match => "match",
             RequestKind::Variable => "variable",
             RequestKind::Place => "place",
             RequestKind::File => "file",
@@ -637,7 +637,7 @@ impl RequestKind {
         match code {
             0 => RequestKind::Function,
             1 => RequestKind::Class,
-            2 => RequestKind::Template,
+            2 => RequestKind::Match,
             3 => RequestKind::Variable,
             4 => RequestKind::Place,
             _ => RequestKind::File,

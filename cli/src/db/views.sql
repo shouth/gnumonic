@@ -148,15 +148,15 @@ group by ltrim(t.name, '|');
 -- rows do not overlap.
 create view function_cost as
 select f.function, min(d.name) as name, min(n.display) as file, min(d.file) as file_id,
-       sum(case when f.body_kind <> 'template' then coalesce(f.body_ns, 0) else 0 end) as front_ns,
+       sum(case when f.body_kind <> 'template' then coalesce(f.self_body_ns, 0) else 0 end) as front_ns,
        sum(f.passes_ns) as passes_ns,
-       sum(case when f.body_kind <> 'template' then coalesce(f.body_ns, 0) else 0 end) + sum(f.passes_ns) as own_ns,
+       sum(case when f.body_kind <> 'template' then coalesce(f.self_body_ns, 0) else 0 end) + sum(f.passes_ns) as own_ns,
        count(distinct f.run) as units
 from run_functions f
 join scope_runs s on s.run = f.run
 join functions d on d.function = f.function
 left join file_names n on n.file = d.file
-where f.passes_ns > 0 or (f.body_ns is not null and f.body_kind <> 'template')
+where f.passes_ns > 0 or (f.self_body_ns is not null and f.body_kind <> 'template')
 group by f.function;
 
 -- Of the functions' own time, the part in functions that several runs
@@ -164,9 +164,9 @@ group by f.function;
 -- the optimization's where several optimize them. One row.
 create view in_several as
 select coalesce(sum(ns), 0) as ns from (
-  select sum(f.body_ns) as ns
+  select sum(f.self_body_ns) as ns
   from run_functions f join scope_runs s on s.run = f.run
-  where f.body_ns is not null and f.body_kind <> 'template'
+  where f.self_body_ns is not null and f.body_kind <> 'template'
   group by f.function having count(distinct f.run) > 1
   union all
   select sum(f.passes_ns) as ns
@@ -198,7 +198,7 @@ below as (
 with_requests as (
   select b.template, sum(d.est_ns) as est_ns, sum(d.samples) as samples
   from below b join request_nodes d on d.run = b.run and d.node = b.node
-  where d.what <> 'file'
+  where d.kind <> 'file'
   group by b.template
 ),
 own as (
@@ -257,7 +257,7 @@ select run, file, sum(front_ns) as front_ns, sum(est_ns) as est_ns, sum(samples)
        sum(passes_ns) as passes_ns
 from (
   select f.run, f.placed_file as file,
-         case when r.requests then coalesce(f.body_ns, 0) else 0 end as front_ns,
+         case when r.requests then coalesce(f.self_body_ns, 0) else 0 end as front_ns,
          0 as est_ns, 0 as samples, f.passes_ns
   from run_functions f join runs r on r.run = f.run
   where f.placed_itself
@@ -277,7 +277,7 @@ group by run, file;
 -- not overlap.
 create view header_cost as
 with read as (
-  select i.run, i.node, i.parent, i.file, i.own_ns
+  select i.run, i.node, i.parent, i.file, i.self_ns
   from include_nodes i join scope_runs s on s.run = i.run
 ),
 sources as (
@@ -289,7 +289,7 @@ by_project as (
   where c.parent is null or p.file in (select file from project_files)
 ),
 headers as (
-  select r.file, sum(r.own_ns) as own_ns, count(distinct r.run) as units
+  select r.file, sum(r.self_ns) as own_ns, count(distinct r.run) as units
   from read r join files f on f.file = r.file
   where not starts_with(f.path, '<')
   group by r.file
@@ -319,9 +319,9 @@ select
   (select coalesce(sum(h.bodies_dropped_ns), 0) from run_health h join scope_runs s on s.run = h.run) as untimed_ns,
   (select count(*) from run_health h join scope_runs s on s.run = h.run where h.stale_pass_frames > 0)
     as pass_mismatch_runs,
-  (select coalesce(sum(p.own_ns), 0) from run_phases p join scope_runs s on s.run = p.run) as own_ns,
-  (select count(*) from runs r join scope_runs s on s.run = r.run where r.timevars = 'read') as timevar_runs,
-  (select count(*) from runs r join scope_runs s on s.run = r.run where r.timevars = 'unread') as unread_timevars;
+  (select coalesce(sum(p.overhead_ns), 0) from run_phases p join scope_runs s on s.run = p.run) as own_ns,
+  (select count(*) from runs r join scope_runs s on s.run = r.run where r.timevar_status = 'read') as timevar_runs,
+  (select count(*) from runs r join scope_runs s on s.run = r.run where r.timevar_status = 'unread') as unread_timevars;
 
 -- Files of the project that changed while the build read them: not kept.
 create view changed_files as
@@ -347,15 +347,15 @@ create view caused as
 select f.run, 'front' as phase, f.placed_file as file, f.placed_function as function,
        f.placed_line as line,
        case when f.placed_itself then 'itself' else 'request' end as part,
-       q.path_id as path, f.body_ns as ns, cast(0 as bigint) as est_ns, cast(0 as bigint) as samples
+       q.path_id as path, f.self_body_ns as ns, cast(0 as bigint) as est_ns, cast(0 as bigint) as samples
 from run_functions f
 join runs r on r.run = f.run
 join scope_runs s on s.run = f.run
 left join request_nodes q on q.run = f.run and q.node = f.request_node
-where r.requests and f.body_ns > 0 and f.placed_file is not null
+where r.requests and f.self_body_ns > 0 and f.placed_file is not null
 union all
 select q.run, 'front', q.place_file, q.place_function, q.place_line,
-       case when q.what = 'file' then 'declarations' else 'request' end,
+       case when q.kind = 'file' then 'declarations' else 'request' end,
        case when q.on_instance then q.path_id end as path,
        q.outside_est_ns as ns, q.outside_est_ns as est_ns, q.outside_samples as samples
 from request_nodes q

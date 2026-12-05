@@ -8,7 +8,7 @@
 
 -- name: build
 -- The build as a whole, and what makes its measurements less than whole.
-select o.*, h.*, b.command, b.cwd, b.timevars as timevars_mode,
+select o.*, h.*, b.command, b.cwd, b.timevar_mode as timevars_mode,
        (select project_root from scope_settings) as project_root,
        (select count(*) from changed_files) as changed_files
 from build_overview o cross join data_health h cross join build b;
@@ -74,7 +74,7 @@ group by f.pass;
 -- A header ($file): what is of it alone over the runs (see headers), the
 -- part of it reading it, the files its includes lead to, and its size.
 with reading as (
-  select sum(i.own_ns) as ns
+  select sum(i.self_ns) as ns
   from include_nodes i join scope_runs s on s.run = i.run
   where i.file = cast($file as bigint)
 ),
@@ -94,7 +94,7 @@ where h.file = cast($file as bigint);
 -- What of a header ($file) alone each run took: reading it, the rest of the
 -- front end for it, and optimizing its functions.
 with own as (
-  select i.run, sum(i.own_ns) as front_ns, cast(0 as bigint) as back_ns
+  select i.run, sum(i.self_ns) as front_ns, cast(0 as bigint) as back_ns
   from include_nodes i join scope_runs s on s.run = i.run
   where i.file = cast($file as bigint)
   group by i.run
@@ -116,8 +116,8 @@ with rows as (
 )
 select cast(d.function as varchar) as function, d.name, cast(d.file as varchar) as file, n.display as path, d.line,
        d.declared_inline, cast(t.template as varchar) as template, t.name as template_name, t.is_template,
-       (select coalesce(sum(case when body_kind <> 'template' then body_ns end), 0) from rows) as body_ns,
-       (select count(distinct case when body_ns > 0 and body_kind <> 'template' then run end) from rows) as body_units,
+       (select coalesce(sum(case when body_kind <> 'template' then self_body_ns end), 0) from rows) as body_ns,
+       (select count(distinct case when self_body_ns > 0 and body_kind <> 'template' then run end) from rows) as body_units,
        (select coalesce(sum(passes_ns), 0) from rows) as passes_ns,
        (select count(distinct case when passes_ns > 0 then run end) from rows) as passes_units,
        (select coalesce(sum(main_ns), 0) from rows) as main_ns,
@@ -136,7 +136,7 @@ where d.function = cast($function as bigint);
 -- name: function_units
 -- What each run took for a function ($function): its body and optimizing it.
 select cast(f.run as varchar) as run, n.name,
-       sum(case when f.body_kind <> 'template' then coalesce(f.body_ns, 0) else 0 end) as front_ns,
+       sum(case when f.body_kind <> 'template' then coalesce(f.self_body_ns, 0) else 0 end) as front_ns,
        sum(f.passes_ns) as back_ns
 from run_functions f
 join scope_runs s on s.run = f.run
@@ -149,7 +149,7 @@ group by f.run, n.name;
 -- "required from here" tells: the place, and what the run took for it.
 select cast(q.place_file as varchar) as file, n.display as path, q.place_line as line, t.text, d.name as function,
        cast(f.run as varchar) as run, rn.name as run_name,
-       sum(case when f.body_kind <> 'template' then coalesce(f.body_ns, 0) else 0 end + f.passes_ns) as ns
+       sum(case when f.body_kind <> 'template' then coalesce(f.self_body_ns, 0) else 0 end + f.passes_ns) as ns
 from run_functions f
 join scope_runs s on s.run = f.run
 join request_nodes q on q.run = f.run and q.node = f.request_node
@@ -219,7 +219,7 @@ group by n.instance, i.kind, i.name, i.arguments, o.function;
 -- for it (its body and optimizing it).
 select cast(q.place_file as varchar) as file, n.display as path, q.place_line as line, t.text, pf.name as place_function,
        cast(f.function as varchar) as function, d.name, cast(f.run as varchar) as run, rn.name as run_name,
-       sum(case when f.body_kind <> 'template' then coalesce(f.body_ns, 0) else 0 end + f.passes_ns) as ns
+       sum(case when f.body_kind <> 'template' then coalesce(f.self_body_ns, 0) else 0 end + f.passes_ns) as ns
 from run_functions f
 join scope_runs s on s.run = f.run
 join functions d on d.function = f.function
@@ -370,7 +370,7 @@ firsts as (
 select 'body' as part, f.line, max(f.end_line) as end_line,
        cast(coalesce(min(case when f.placed_itself then f.function end), min(f.function)) as varchar) as function,
        coalesce(min(case when f.placed_itself then d.name end), min(d.name)) as name,
-       sum(case when r.requests then coalesce(f.body_ns, 0) else 0 end) as front_ns, sum(f.passes_ns) as back_ns,
+       sum(case when r.requests then coalesce(f.self_body_ns, 0) else 0 end) as front_ns, sum(f.passes_ns) as back_ns,
        cast(0 as bigint) as est_ns, cast(0 as bigint) as samples, cast(0 as bigint) as instances
 from run_functions f
 join picked k on k.run = f.run
@@ -391,7 +391,7 @@ select 'declarations', cast(null as int), cast(null as int), cast(null as varcha
 from here h where h.part = 'declarations'
 union all
 select 'reading', cast(null as int), cast(null as int), cast(null as varchar), cast(null as varchar),
-       sum(i.own_ns), cast(0 as bigint), cast(0 as bigint), cast(0 as bigint), cast(0 as bigint)
+       sum(i.self_ns), cast(0 as bigint), cast(0 as bigint), cast(0 as bigint), cast(0 as bigint)
 from include_nodes i join picked k on k.run = i.run where i.file = cast($file as bigint);
 
 -- name: source_includes

@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-pub const SCHEMA: &str = "gnumonic.db/5";
+pub const SCHEMA: &str = "gnumonic.db/6";
 const DIR: &str = "db";
 const STAMP: &str = "stamp.json";
 
