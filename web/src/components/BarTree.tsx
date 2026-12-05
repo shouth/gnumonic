@@ -319,7 +319,6 @@ export function BarTree({ tree, linkOf: pageOf, facts, partition = true }: Props
                 "bt-row " +
                 colorClass(n) +
                 (n.kind === "rest" ? " rest" : n.kind === "omitted" || n.kind === "gc" ? " omitted" : n.kind === "list" ? " list" : "") +
-                (n.summed ? " summed" : "") +
                 (r.depth === 0 || n.kind === "phase" ? " top" : "") +
                 (n === selected && n !== root ? " selected" : "") +
                 (n === hovered ? " hovered" : "")

@@ -107,8 +107,7 @@ export function Flame({ root, selected, onSelect, hovered, onHover, version = 0 
                 colorClass(n) +
                 (focused && n === selected ? " sel" : "") +
                 (focused && !related(n) ? " dim" : "") +
-                (n === hovered ? " hov" : "") +
-                (n.summed ? " summed" : "")
+                (n === hovered ? " hov" : "")
               }
               onClick={() => onSelect(n)}
               onMouseMove={(e) => pointer.point(e, n)}

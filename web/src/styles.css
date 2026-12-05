@@ -222,14 +222,12 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .bt-bars { display: flex; align-items: center; gap: 8px; padding-right: 8px; min-width: 0; }
 .bt-bar { height: 14px; min-width: 2px; border-radius: 2px; background: var(--fill); flex: none; }
 .bt-row.rest .bt-bar { background: repeating-linear-gradient(45deg, var(--fl-rest), var(--fl-rest) 3px, var(--fl-rest-line) 3px, var(--fl-rest-line) 5px); }
-.bt-row.summed .bt-bar { opacity: 0.45; }
 .bt-bar.hatched { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--fill) 20%, transparent), color-mix(in srgb, var(--fill) 20%, transparent) 3px, color-mix(in srgb, var(--fill) 70%, transparent) 3px, color-mix(in srgb, var(--fill) 70%, transparent) 5px); }
 .bt-value { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .bt-value .muted { margin-left: 6px; }
 .bt-more { color: var(--accent); }
 .time-tree .flame { margin-bottom: 10px; }
 .fl-block rect { transition: opacity 0.12s; }
-.fl-block.summed rect { opacity: 0.55; }
 .fl-block.dim rect { opacity: 0.28; }
 .fl-block.dim text { opacity: 0.5; }
 .fl-block.sel rect { stroke: var(--accent); stroke-width: 3px; }
