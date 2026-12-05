@@ -274,22 +274,14 @@ left join placed pl on pl.template = t.template;
 -- Of each node of request_nodes, where its way starts in the source: the
 -- place at the top (its file and line, and the innermost function whose body
 -- that line is in), and whether an instance is on the way from the top to
--- it, itself included (else it is of the place's file itself).
+-- it, itself included (else it is of the place's file itself). Only the top
+-- of a way is a place or a file: below it, all are instances.
 create view request_places as
-with on_way as (
-  select c.unit, c.node
-  from request_closure c
-  join scope_units s on s.unit = c.unit
-  join request_nodes a on a.unit = c.unit and a.node = c.ancestor
-  where a.instance is not null
-  group by c.unit, c.node
-)
 select q.unit, q.node, r.file as place_file, case when r.file is not null then r.line end as place_line,
-       r.function as place_function, w.node is not null as on_instance
+       r.function as place_function, q.node <> q.root_node or q.instance is not null as on_instance
 from request_nodes q
 join scope_units s on s.unit = q.unit
-join request_nodes r on r.unit = q.unit and r.node = q.root_node
-left join on_way w on w.unit = q.unit and w.node = q.node;
+join request_nodes r on r.unit = q.unit and r.node = q.root_node;
 
 -- Of each function of each unit (a row of unit_functions), where its body and
 -- optimization are told: where the code is that caused it. Of an instance,
