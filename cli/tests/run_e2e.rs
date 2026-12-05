@@ -458,7 +458,11 @@ fn check_capture(cxx: &Path) {
     );
     // Every view answers with all of its columns: the engine can plan a view
     // that it then cannot run whole.
-    let views = schema.split("\nVIEWS\n").nth(1).unwrap();
+    // First, before the tables: the views, up to their scope.
+    let views = schema
+        .strip_prefix("VIEWS\n")
+        .and_then(|s| s.split("\nSCOPE\n").next())
+        .unwrap_or_else(|| panic!("{schema}"));
     let names: Vec<&str> = views
         .lines()
         .filter_map(|l| l.split_once(": ").map(|(n, _)| n))

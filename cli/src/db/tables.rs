@@ -565,6 +565,15 @@ table! {
 }
 
 /// Every table, in the order `gnumonic schema` tells them.
+/// Of ALL, the indexes: what is told by other tables, kept so that questions
+/// of what is below or above a node are joins.
+pub const INDEXES: &[&str] = &[
+    IncludeClosure::NAME,
+    IncludeReach::NAME,
+    PassClosure::NAME,
+    RequestClosure::NAME,
+];
+
 pub const ALL: &[TableDoc] = &[
     Build::DOC,
     Compilers::DOC,

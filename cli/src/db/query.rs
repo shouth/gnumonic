@@ -489,8 +489,8 @@ pub fn describe() -> String {
         let _ = writeln!(out, "{}", text.strip_prefix(' ').unwrap_or(text));
     }
     out.push('\n');
-    let _ = writeln!(out, "TABLES\n");
-    for table in super::tables::ALL {
+    // The tables of what was measured, then the indexes over them.
+    let write = |out: &mut String, table: &super::table::TableDoc| {
         let schema = (table.schema)();
         let _ = writeln!(
             out,
@@ -516,24 +516,42 @@ pub fn describe() -> String {
             );
         }
         out.push('\n');
+    };
+    let _ = writeln!(out, "TABLES\n");
+    for table in super::tables::ALL {
+        if !super::tables::INDEXES.contains(&table.name) {
+            write(&mut out, table);
+        }
     }
     let _ = writeln!(
         out,
-        "SCOPE\n\nscope_paths (path, exclude) and scope_settings (project_root, everything, has_paths, configure_checks): what `gnumonic query PATH... --exclude PATH` is of.\n"
+        "INDEXES\n\nWhat the tables above tell, kept so that what is below or above a node is a join: not measured.\n"
     );
-    let _ = writeln!(out, "VIEWS\n");
-    // What the top of views.sql tells of them all, as the rules above.
+    for table in super::tables::ALL {
+        if super::tables::INDEXES.contains(&table.name) {
+            write(&mut out, table);
+        }
+    }
+    // First what one asks of: the views, and the scope they are of; then
+    // the tables they are over.
+    let mut first = String::new();
+    let _ = writeln!(first, "VIEWS\n");
+    // What the top of views.sql tells of them all.
     for line in VIEWS.lines().skip(2) {
         let Some(text) = line.strip_prefix("--") else {
             break;
         };
-        let _ = writeln!(out, "{}", text.strip_prefix(' ').unwrap_or(text));
+        let _ = writeln!(first, "{}", text.strip_prefix(' ').unwrap_or(text));
     }
-    out.push('\n');
+    first.push('\n');
     for (name, sql) in views(VIEWS) {
-        let _ = writeln!(out, "{name}: {}", view_doc(&sql));
+        let _ = writeln!(first, "{name}: {}", view_doc(&sql));
     }
-    out
+    let _ = writeln!(
+        first,
+        "\nSCOPE\n\nscope_paths (path, exclude) and scope_settings (project_root, everything, has_paths, configure_checks): what `gnumonic query PATH... --exclude PATH` is of.\n"
+    );
+    first + &out
 }
 
 fn type_name(t: &datafusion::arrow::datatypes::DataType) -> String {
