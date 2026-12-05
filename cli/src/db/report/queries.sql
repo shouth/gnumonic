@@ -41,7 +41,7 @@ order by r.start_ns, n.name;
 
 -- name: timevars
 -- Of one run ($run), or of all the report's ('').
-with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int))
+with picked as (select run from scope_runs where $run is null or run = $run)
 select ltrim(t.name, '|') as name, sum(t.incl_wall_ns) as wall_ns, sum(t.ggc_bytes) as ggc_bytes
 from timevars t join picked s on s.run = t.run
 where t.parent is null and t.name <> 'TOTAL' and not starts_with(t.name, 'phase ')
@@ -58,7 +58,7 @@ select cast(r.run as varchar) as run, n.name, cast(r.source as varchar) as sourc
 from runs r
 join run_names n on n.run = r.run
 left join file_names f on f.file = r.source
-where r.run = cast($run as int);
+where r.run = $run;
 
 -- name: pass_tree
 -- GCC's pass pipeline: each pass with the one it is in, named as it is shown
@@ -69,10 +69,10 @@ from pass_nodes;
 
 -- name: function_passes
 -- The passes' time on a function ($function) in one run ($run), or in all ('').
-with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int))
+with picked as (select run from scope_runs where $run is null or run = $run)
 select cast(f.pass as varchar) as pass, sum(f.ns) as ns
 from function_passes f join picked s on s.run = f.run
-where f.function = cast($function as bigint)
+where f.function = $function
 group by f.pass;
 
 -- name: header
@@ -81,7 +81,7 @@ group by f.pass;
 with leads as (
   select count(distinct r.below) as files
   from include_reach r join scope_runs s on s.run = r.run
-  where r.file = cast($file as bigint) and r.below <> r.file
+  where r.file = $file and r.below <> r.file
 )
 select cast(h.file as varchar) as file, n.display as path, sp.spelled, h.preprocess_ns + h.parse_ns as front_ns,
        h.est_ns, h.samples as est_samples, h.passes_ns, h.runs as units, h.preprocess_ns as reading_ns,
@@ -89,7 +89,7 @@ select cast(h.file as varchar) as file, n.display as path, sp.spelled, h.preproc
 from header_cost h
 join file_names n on n.file = h.file
 left join file_spelled sp on sp.file = h.file
-where h.file = cast($file as bigint);
+where h.file = $file;
 
 -- name: header_units
 -- What of a header ($file) alone each run took: reading it, the rest of the
@@ -97,12 +97,12 @@ where h.file = cast($file as bigint);
 with own as (
   select i.run, sum(i.self_ns) as front_ns, cast(0 as bigint) as back_ns
   from include_nodes i join scope_runs s on s.run = i.run
-  where i.file = cast($file as bigint)
+  where i.file = $file
   group by i.run
   union all
   select t.run, t.parse_ns, t.passes_ns
   from file_itself t
-  where t.file = cast($file as bigint)
+  where t.file = $file
 )
 select cast(o.run as varchar) as run, n.name, sum(o.front_ns) as front_ns, sum(o.back_ns) as back_ns
 from own o join run_names n on n.run = o.run
@@ -113,7 +113,7 @@ group by o.run, n.name;
 -- report's runs its body in the front end, its optimization and its code.
 with rows as (
   select f.* from run_functions f join scope_runs s on s.run = f.run
-  where f.function = cast($function as bigint)
+  where f.function = $function
 )
 select cast(d.function as varchar) as function, d.name, cast(d.file as varchar) as file, n.display as path, d.line,
        d.declared_inline, cast(t.template as varchar) as template, t.name as template_name, t.is_template,
@@ -133,14 +133,14 @@ select cast(d.function as varchar) as function, d.name, cast(d.file as varchar) 
 from functions d
 left join templates t on t.template = d.template
 left join file_names n on n.file = d.file
-where d.function = cast($function as bigint);
+where d.function = $function;
 
 -- name: function_units
 -- What each run took for a function ($function): its body and optimizing it.
 select cast(c.run as varchar) as run, n.name, sum(c.parse_ns) as front_ns, sum(c.passes_ns) as back_ns
 from run_function_cost c
 join run_names n on n.run = c.run
-where c.function = cast($function as bigint)
+where c.function = $function
 group by c.run, n.name;
 
 -- name: function_origins
@@ -156,7 +156,7 @@ join run_names rn on rn.run = f.run
 left join file_names n on n.file = q.place_file
 left join source_lines t on t.file = q.place_file and t.line = q.place_line
 left join functions d on d.function = q.place_function
-where f.function = cast($function as bigint)
+where f.function = $function
 group by q.place_file, n.display, q.place_line, t.text, d.name, f.run, rn.name;
 
 -- name: function_inlined
@@ -167,7 +167,7 @@ select cast(case when $way = 'into' then i.from_function else i.into_function en
 from inlinings i
 join scope_runs s on s.run = i.run
 join functions d on d.function = case when $way = 'into' then i.from_function else i.into_function end
-where case when $way = 'into' then i.into_function else i.from_function end = cast($function as bigint)
+where case when $way = 'into' then i.into_function else i.from_function end = $function
 group by 1, d.name;
 
 -- name: template
@@ -176,7 +176,7 @@ group by 1, d.name;
 -- the report's runs its instances' time (see templates).
 with kinds as (
   select kind, count(*) as n from instances
-  where template = cast($template as bigint)
+  where template = $template
   group by kind
 )
 select cast(t.template as varchar) as template, t.name, cast(t.file as varchar) as file, f.display as path,
@@ -186,7 +186,7 @@ select cast(t.template as varchar) as template, t.name, cast(t.file as varchar) 
        (select count(*) from scope_runs) as all_units
 from template_cost t
 left join file_names f on f.file = t.file
-where t.template = cast($template as bigint);
+where t.template = $template;
 
 -- name: template_instances
 -- A template's ($template) instances over the runs: the front end's time
@@ -197,7 +197,7 @@ with nodes as (
   from request_nodes q
   join scope_runs s on s.run = q.run
   join instances i on i.instance = q.instance
-  where i.template = cast($template as bigint)
+  where i.template = $template
 ),
 optimized as (
   select n.instance, min(f.function) as function, sum(f.passes_ns) as back_ns
@@ -227,7 +227,7 @@ join run_names rn on rn.run = f.run
 left join file_names n on n.file = q.place_file
 left join source_lines t on t.file = q.place_file and t.line = q.place_line
 left join functions pf on pf.function = q.place_function
-where d.template = cast($template as bigint)
+where d.template = $template
 group by q.place_file, n.display, q.place_line, t.text, pf.name, f.function, d.name, f.run, rn.name;
 
 -- name: template_code
@@ -239,7 +239,7 @@ select cast(f.function as varchar) as function, d.name, sum(f.insns) as insns,
 from run_functions f
 join scope_runs s on s.run = f.run
 join functions d on d.function = f.function
-where d.template = cast($template as bigint)
+where d.template = $template
 group by f.function, d.name
 having sum(f.insns) + sum(f.inlined_insns) > 0;
 
@@ -253,7 +253,7 @@ join scope_runs s on s.run = i.run
 join functions d on d.function = i.into_function
 join functions g on g.function = i.from_function
 join templates t on t.template = g.template
-where d.template = cast($template as bigint)
+where d.template = $template
 group by t.template, t.name, t.is_template;
 
 -- name: request_line
@@ -265,7 +265,7 @@ with lines as (
          sum(c.est_ns) as est_ns, sum(c.samples) as samples, count(distinct c.run) as units,
          min(c.function) as function
   from caused c
-  where c.part = 'request' and c.file = cast($file as bigint) and c.line = cast($line as int)
+  where c.part = 'request' and c.file = $file and c.line = $line
   group by c.file, c.line
 )
 select cast(l.file as varchar) as file, n.display as path, n.project, l.line, t.text, d.name as function,
@@ -279,25 +279,25 @@ left join functions d on d.function = l.function;
 -- A pass ($pass) in each run: its time with the passes nested in it
 -- (without garbage collection), and how many times it ran.
 select cast(r.run as varchar) as run, n.name, sum(r.self_ns) as front_ns, cast(0 as bigint) as back_ns,
-       sum(case when r.pass = cast($pass as bigint) then r.count else 0 end) as runs
+       sum(case when r.pass = $pass then r.count else 0 end) as runs
 from run_passes r
 join scope_runs s on s.run = r.run
 join pass_closure c on c.pass = r.pass
 join run_names n on n.run = r.run
-where c.ancestor = cast($pass as bigint)
+where c.ancestor = $pass
 group by r.run, n.name;
 
 -- name: pass_functions
 -- The functions a pass ($pass) and those nested in it spent time on, in one
 -- run ($run) or all (''): the 200 largest, and the rest as one row (no
 -- function, its name telling how many).
-with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int)),
+with picked as (select run from scope_runs where $run is null or run = $run),
 each as (
   select f.function, sum(f.ns) as ns
   from function_passes f
   join picked s on s.run = f.run
   join pass_closure c on c.pass = f.pass
-  where c.ancestor = cast($pass as bigint)
+  where c.ancestor = $pass
   group by f.function
 ),
 ranked as (
@@ -314,12 +314,12 @@ having count(*) > 0;
 -- name: pass_nested
 -- The passes nested in a pass ($pass), itself too: each one's own time, in
 -- one run ($run) or all ('').
-with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int))
+with picked as (select run from scope_runs where $run is null or run = $run)
 select cast(r.pass as varchar) as pass, sum(r.self_ns) as ns
 from run_passes r
 join picked s on s.run = r.run
 join pass_closure c on c.pass = r.pass
-where c.ancestor = cast($pass as bigint)
+where c.ancestor = $pass
 group by r.pass;
 
 -- name: source
@@ -331,11 +331,11 @@ select cast(f.file as varchar) as file, n.display as path, n.project, f.kept,
 from files f
 join file_names n on n.file = f.file
 left join header_cost h on h.file = f.file
-where f.file = cast($file as bigint);
+where f.file = $file;
 
 -- name: source_text
 -- What is in a file ($file), line by line, as the build read it.
-select line, text from source_lines where file = cast($file as bigint) order by line;
+select line, text from source_lines where file = $file order by line;
 
 -- name: source_units
 -- The report's runs that read a file ($file): its source or by #include.
@@ -343,8 +343,8 @@ select cast(r.run as varchar) as run, n.name
 from runs r
 join scope_runs s on s.run = r.run
 join run_names n on n.run = r.run
-where r.source = cast($file as bigint)
-   or r.run in (select run from include_nodes where file = cast($file as bigint))
+where r.source = $file
+   or r.run in (select run from include_nodes where file = $file)
 order by n.name;
 
 -- name: source_parts
@@ -354,9 +354,9 @@ order by n.name;
 -- start), what lines request ('requests', with the instances requested
 -- first), what it declares and reading it ('declarations', 'reading', no
 -- line).
-with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int)),
+with picked as (select run from scope_runs where $run is null or run = $run),
 here as (
-  select c.* from caused c join picked k on k.run = c.run where c.file = cast($file as bigint)
+  select c.* from caused c join picked k on k.run = c.run where c.file = $file
 ),
 firsts as (
   select qp.place_line as line, count(distinct q.instance) as instances
@@ -364,7 +364,7 @@ firsts as (
   join picked k on k.run = q.run
   join request_places qp on qp.run = q.run and qp.node = q.node
   join request_places pp on pp.run = q.run and pp.node = q.parent
-  where qp.place_file = cast($file as bigint) and qp.on_instance and not pp.on_instance
+  where qp.place_file = $file and qp.on_instance and not pp.on_instance
   group by qp.place_line
 )
 select 'body' as part, f.line, max(f.end_line) as end_line,
@@ -377,7 +377,7 @@ join picked k on k.run = f.run
 join runs r on r.run = f.run
 join functions d on d.function = f.function
 join run_function_places w on w.run = f.run and w.row = f.row
-where f.file = cast($file as bigint) and w.file = cast($file as bigint)
+where f.file = $file and w.file = $file
 group by f.line
 union all
 select 'requests', h.line, cast(null as int), cast(null as varchar), cast(null as varchar),
@@ -393,18 +393,18 @@ from here h where h.part = 'declarations'
 union all
 select 'reading', cast(null as int), cast(null as int), cast(null as varchar), cast(null as varchar),
        sum(i.self_ns), cast(0 as bigint), cast(0 as bigint), cast(0 as bigint), cast(0 as bigint)
-from include_nodes i join picked k on k.run = i.run where i.file = cast($file as bigint);
+from include_nodes i join picked k on k.run = i.run where i.file = $file;
 
 -- name: source_includes
 -- A file's ($file) #include lines, in one run ($run) or all (''): the file
 -- each names, how the project includes it, whether its source is kept, and
 -- the runs that read it there and that read nothing there (it was read
 -- before).
-with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int)),
+with picked as (select run from scope_runs where $run is null or run = $run),
 each as (
   select d.run, d.line, d.to_file, bool_or(d.read) as read
   from include_directives d join picked k on k.run = d.run
-  where d.from_file = cast($file as bigint)
+  where d.from_file = $file
   group by d.run, d.line, d.to_file
 )
 select e.line, cast(e.to_file as varchar) as file, coalesce(sp.spelled, n.display, '?') as name,
@@ -421,11 +421,11 @@ group by e.line, e.to_file, sp.spelled, n.display, f.kept;
 -- The #include lines of other files that name a file ($file), in one run
 -- ($run) or all (''): where, and the runs that read it there and that read
 -- nothing there.
-with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int)),
+with picked as (select run from scope_runs where $run is null or run = $run),
 each as (
   select d.run, d.from_file, d.line, bool_or(d.read) as read
   from include_directives d join picked k on k.run = d.run
-  where d.to_file = cast($file as bigint)
+  where d.to_file = $file
   group by d.run, d.from_file, d.line
 )
 select cast(e.from_file as varchar) as file, n.display as path, coalesce(f.kept = 'kept', false) as kept, e.line,

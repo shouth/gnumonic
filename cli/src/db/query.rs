@@ -184,19 +184,16 @@ impl Db {
     }
 
     fn with_params(&self, sql: &str, params: &[(String, String)]) -> Result<Rows> {
-        use datafusion::common::ParamValues;
-        use datafusion::scalar::ScalarValue;
-        let values: std::collections::HashMap<String, ScalarValue> = params
+        let params: Vec<(&str, &str)> = params
             .iter()
-            .map(|(k, v)| (k.clone(), ScalarValue::Utf8(Some(v.clone()))))
+            .map(|(k, v)| (k.as_str(), v.as_str()))
             .collect();
+        let values = param_values(&params)?;
         Ok(self.block(async {
             let df = self.ctx.sql(sql).await?;
-            let df = match values.is_empty() {
+            let df = match params.is_empty() {
                 true => df,
-                false => df.with_param_values(ParamValues::Map(
-                    values.into_iter().map(|(k, v)| (k, v.into())).collect(),
-                ))?,
+                false => df.with_param_values(values)?,
             };
             Rows::of(df).await
         })?)
@@ -276,6 +273,31 @@ impl Db {
         self.ctx.register_batch("scope_settings", settings)?;
         Ok(())
     }
+}
+
+/// The parameters of a query as their columns are typed: ids (file,
+/// function, template, pass) are 64-bit, a line and a run 32-bit; a run of ''
+/// is none (all of the report's), as `$run is null` asks.
+pub fn param_values(params: &[(&str, &str)]) -> Result<datafusion::common::ParamValues> {
+    use datafusion::scalar::ScalarValue;
+    let value = |name: &str, v: &str| -> Result<ScalarValue> {
+        let bad = || anyhow::anyhow!("{name} is not a number: {v}");
+        Ok(match name {
+            "file" | "function" | "template" | "pass" => {
+                ScalarValue::Int64(Some(v.parse().map_err(|_| bad())?))
+            }
+            "line" => ScalarValue::Int32(Some(v.parse().map_err(|_| bad())?)),
+            "run" if v.is_empty() => ScalarValue::Int32(None),
+            "run" => ScalarValue::Int32(Some(v.parse().map_err(|_| bad())?)),
+            _ => ScalarValue::Utf8(Some(v.to_owned())),
+        })
+    };
+    Ok(datafusion::common::ParamValues::Map(
+        params
+            .iter()
+            .map(|&(k, v)| Ok((k.to_owned(), value(k, v)?.into())))
+            .collect::<Result<_>>()?,
+    ))
 }
 
 /// The views of a file of them: each `create view <name>` statement, with
@@ -523,5 +545,29 @@ fn type_name(t: &datafusion::arrow::datatypes::DataType) -> String {
         Utf8 => "text".into(),
         List(_) => "list of text".into(),
         other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use datafusion::common::ParamValues;
+    use datafusion::scalar::ScalarValue;
+
+    #[test]
+    fn parameters_are_typed_as_their_columns() {
+        let ParamValues::Map(values) =
+            param_values(&[("file", "-12"), ("line", "3"), ("run", ""), ("way", "into")]).unwrap()
+        else {
+            panic!("not by name");
+        };
+        assert_eq!(values["file"].value(), &ScalarValue::Int64(Some(-12)));
+        assert_eq!(values["line"].value(), &ScalarValue::Int32(Some(3)));
+        assert_eq!(values["run"].value(), &ScalarValue::Int32(None));
+        assert_eq!(
+            values["way"].value(),
+            &ScalarValue::Utf8(Some("into".into()))
+        );
+        assert!(param_values(&[("function", "f")]).is_err());
     }
 }

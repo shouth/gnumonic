@@ -7,7 +7,7 @@
 
 -- name: phases
 -- Of one run ($run), or of all the report's ('').
-with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int))
+with picked as (select run from scope_runs where $run is null or run = $run)
 select p.phase, min(p.phase_order) as phase_order, sum(p.ns) as ns
 from run_phases p join picked s on s.run = p.run
 group by p.phase
@@ -19,7 +19,7 @@ order by phase_order;
 -- the others), garbage collection, gnumonic's own, what samples do not divide,
 -- and passes on whole units.
 -- Of one run ($run), or of all the report's ('').
-with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int)),
+with picked as (select run from scope_runs where $run is null or run = $run),
 read as (
   select i.run, i.file, i.self_ns
   from include_nodes i join picked s on s.run = i.run
@@ -54,7 +54,7 @@ select 'back', 'passes on whole units', sum(ns), count(distinct run) from whole 
 -- What each file of the source is the cause of in a phase ($phase: 'parse'
 -- or 'passes'): see the view caused.
 -- Of one run ($run), or of all the report's ('').
-with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int)),
+with picked as (select run from scope_runs where $run is null or run = $run),
 -- By run first: the runs are then counted, not told apart.
 by_run as (
   select c.file, c.run, sum(c.ns) as ns, sum(c.est_ns) as est_ns, sum(c.samples) as samples
@@ -76,7 +76,7 @@ left join file_spelled sp on sp.file = c.file;
 -- name: whole_passes
 -- The passes' time on whole units, not on one function: of a pass, its own
 -- time but what it took on functions. Of one run ($run), or of all ('').
-with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int)),
+with picked as (select run from scope_runs where $run is null or run = $run),
 on_functions as (
   select f.run, f.pass, sum(f.ns) as ns
   from function_passes f join picked s on s.run = f.run
@@ -95,14 +95,14 @@ having sum(p.self_ns - coalesce(f.ns, 0)) > 0;
 select i.node, i.parent, cast(i.file as varchar) as file, n.display as name, n.project, i.incl_ns
 from include_nodes i
 join file_names n on n.file = i.file
-where i.run = cast($run as int)
+where i.run = $run
 order by i.node;
 
 -- name: include_edges
 -- The includes the project's files have (see the view include_edges), and
 -- whether the file included is of the project.
 -- Of one run ($run), or of all the report's ('').
-with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int))
+with picked as (select run from scope_runs where $run is null or run = $run)
 select e.edge, cast(e.from_file as varchar) as from_file, cast(e.to_file as varchar) as to_file,
        n.project as to_project
 from include_edges e join file_names n on n.file = e.to_file
@@ -116,7 +116,7 @@ order by e.edge;
 -- name: include_edge_runs
 -- In which runs each include is, and whether there it read the file.
 -- Of one run ($run), or of all the report's ('').
-with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int))
+with picked as (select run from scope_runs where $run is null or run = $run)
 select d.run, e.edge, bool_or(d.read) as read
 from include_directives d
 join picked s on s.run = d.run
@@ -131,7 +131,7 @@ group by d.run, e.edge;
 -- functions, itself (own) and with what is below it (value). back_* are
 -- optimization's part.
 -- Of one run ($run), or of all the report's ('').
-with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int)),
+with picked as (select run from scope_runs where $run is null or run = $run),
 map as (
   select e.from_file as file from include_edges e join include_directives d on d.from_file = e.from_file and d.to_file = e.to_file join picked s on s.run = d.run
   union
@@ -278,7 +278,7 @@ where c.runs > 0 and (c.count > 0 or c.incl_ns > 0);
 with mine as (
   select f.run, f.request_node as node
   from run_functions f join scope_runs s on s.run = f.run
-  where f.function = cast($function as bigint) and f.request_node is not null
+  where f.function = $function and f.request_node is not null
 ),
 nodes as (
   select q.run, q.node, q.parent, q.path_id, q.instance, q.outside_est_ns, q.outside_samples,
@@ -292,7 +292,7 @@ nodes as (
   from request_nodes q
   join request_places qp on qp.run = q.run and qp.node = q.node
   join request_places pp on pp.run = q.run and pp.node = q.parent
-  where qp.place_function = cast($function as bigint) and qp.on_instance
+  where qp.place_function = $function and qp.on_instance
 ),
 ways as (
   select n.path_id, min(case when n.top then null else p.path_id end) as parent, min(n.instance) as instance,
@@ -317,7 +317,7 @@ with mine as (
   from request_nodes q
   join scope_runs s on s.run = q.run
   join instances i on i.instance = q.instance
-  where i.template = cast($template as bigint) and q.fold_node = q.node
+  where i.template = $template and q.fold_node = q.node
 ),
 nodes as (
   select q.run, q.node, q.parent, q.path_id, q.instance, q.outside_est_ns, q.outside_samples,
@@ -349,7 +349,7 @@ with nodes as (
   from request_nodes q
   join request_places qp on qp.run = q.run and qp.node = q.node
   join request_places pp on pp.run = q.run and pp.node = q.parent
-  where qp.place_file = cast($file as bigint) and qp.place_line = cast($line as int) and qp.on_instance
+  where qp.place_file = $file and qp.place_line = $line and qp.on_instance
 ),
 ways as (
   select n.path_id, min(case when n.top then null else p.path_id end) as parent, min(n.instance) as instance,

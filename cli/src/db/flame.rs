@@ -26,7 +26,6 @@ use datafusion::arrow::array::{
 use datafusion::arrow::compute::cast;
 use datafusion::arrow::datatypes::{DataType, Int64Type};
 use datafusion::execution::context::SessionContext;
-use datafusion::scalar::ScalarValue;
 use serde::Serialize;
 
 /// What is asked of a tree.
@@ -367,11 +366,11 @@ struct RunData {
     includes: Vec<IncludeRow>,
 }
 
-const PICKED: &str = "with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int))";
+const PICKED: &str = "with picked as (select run from scope_runs where $run is null or run = $run)";
 
 const SIZE: &str = "
 select coalesce(sum(r.end_ns - r.start_ns), 0) as total,
-       case when $run = '' then 'all units' else min(n.name) end as label
+       case when $run is null then 'all units' else min(n.name) end as label
 from runs r join picked s on s.run = r.run join run_names n on n.run = r.run";
 
 /// Of every file, what its functions and lines are the cause of in each
@@ -1679,17 +1678,10 @@ async fn sql_of(
     sql: &str,
     params: &[(&str, &str)],
 ) -> Result<Vec<RecordBatch>> {
-    use datafusion::common::ParamValues;
     let df = ctx.sql(sql).await?;
-    let df = if params.is_empty() {
-        df
-    } else {
-        df.with_param_values(ParamValues::Map(
-            params
-                .iter()
-                .map(|(k, v)| (k.to_string(), ScalarValue::Utf8(Some(v.to_string())).into()))
-                .collect(),
-        ))?
+    let df = match params.is_empty() {
+        true => df,
+        false => df.with_param_values(super::query::param_values(params)?)?,
     };
     Ok(df.collect().await?)
 }
