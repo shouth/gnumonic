@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // What the pages show, asked of gnumonic serve: a named query of the CLI's
-// (cli/src/db/queries.sql) with the parameters that tell what a page is of;
-// a list's window, a part of a tree, the include
-// map, as the server shapes them. Answers are JSON: integers as numbers
-// (times in ns fit: 2^53 ns is 104 days), ids as the text the queries make
-// of them. A report in one file has the answers asked ahead in it
-// (cli/src/db/bake.rs), gzipped, by the same keys.
+// (cli/src/db/report/queries.sql) with the parameters that tell what a page is
+// of; a list's window, a part of a tree, the include map, as the server shapes
+// them. Answers are JSON: integers as numbers (times in ns fit: 2^53 ns is 104
+// days), ids as the text the queries make of them. A report in one file has the
+// answers asked ahead in it (cli/src/db/bake.rs), gzipped, by the same keys.
 
 export type Value = number | string | boolean | null | Value[];
 export type Row = Record<string, Value>;

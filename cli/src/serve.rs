@@ -4,7 +4,7 @@
 // answers the page's queries as it asks them, of the session's database.
 //
 //   GET  /                          the page
-//   GET  /api/q/<name>?k=v...       a named query (db/queries.sql)
+//   GET  /api/q/<name>?k=v...       a named query (db/report/queries.sql)
 //   GET  /api/list/<name>[/files]   a list's window, its files (db/lists.rs)
 //   GET  /api/tree/compile|requests a part of a tree (db/flame.rs)
 //   GET  /api/map/includes          the include map, laid out (db/includes.rs)

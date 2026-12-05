@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Queries of a session's database: its tables, the scope of the report as
-// tables of their own (scope_paths, scope_settings), and the views of
-// views.sql over them.
+// tables of their own (scope_paths, scope_settings), the views of views.sql
+// over them, which are what can be asked, and what the reports are made of
+// (report/).
 
 use std::path::{Path, PathBuf};
 
@@ -17,13 +18,16 @@ use crate::scope::Scope;
 /// The views, which say what the numbers of the reports are.
 pub const VIEWS: &str = include_str!("views.sql");
 
+/// The views the reports are made of, over those: not told of.
+const PARTS: &str = include_str!("report/views.sql");
+
 /// The queries of the HTML report's pages, by name: what each page shows,
 /// with the parameters (`$name`) that tell of which unit, function... it is.
-pub const QUERIES: &str = include_str!("queries.sql");
+pub const QUERIES: &str = include_str!("report/queries.sql");
 
 /// The queries the server shapes lists, trees and the include map from, by
 /// name; not the pages'.
-pub const SHAPES: &str = include_str!("shapes.sql");
+pub const SHAPES: &str = include_str!("report/shapes.sql");
 
 /// A query's result: its schema, also when it has no rows.
 pub struct Rows {
@@ -74,7 +78,7 @@ impl Db {
             .with_context(|| format!("cannot read {path}"))?;
         }
         db.register_scope(scope, configure_checks)?;
-        for (name, sql) in views(VIEWS) {
+        for (name, sql) in views(VIEWS).into_iter().chain(views(PARTS)) {
             db.block(async { db.ctx.sql(&sql).await?.collect().await })
                 .with_context(|| format!("in the view {name}"))?;
         }
