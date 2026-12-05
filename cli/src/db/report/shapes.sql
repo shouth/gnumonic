@@ -130,10 +130,10 @@ order by 1, 2;
 -- name: include_files
 -- The files of the include map: their names, a file from outside as the
 -- project includes it most (<vector>), and their time. Of a source, its units'
--- (without garbage collection and gnumonic's own); of a header, the front
--- end's for it (but the instances its lines request) and optimizing its
--- functions, itself (own) and with what is below it (value). back_* are
--- optimization's part.
+-- (without garbage collection and gnumonic's own); of a header, preprocessing
+-- and parsing it (but the instances its lines request) and optimizing its
+-- functions, itself (own) and with what is below it (value). preprocess* and
+-- optimization* are those phases' parts.
 -- Of one unit ($unit), or of all the report's ('').
 with picked as (select unit from scope_units where $unit is null or unit = $unit),
 map as (
@@ -142,17 +142,17 @@ map as (
   select e.to_file from report.include_edges e join include_directives d on d.from_file = e.from_file and d.to_file = e.to_file join picked s on s.unit = d.unit
 ),
 own as (
-  select unit, file, sum(frontend_ns) as frontend_ns, sum(passes_ns) as passes_ns from (
-    select i.unit, i.file, i.self_ns as frontend_ns, 0 as passes_ns from include_nodes i join picked s on s.unit = i.unit
+  select unit, file, sum(read_ns) as read_ns, sum(parse_ns) as parse_ns, sum(passes_ns) as passes_ns from (
+    select i.unit, i.file, i.self_ns as read_ns, 0 as parse_ns, 0 as passes_ns from include_nodes i join picked s on s.unit = i.unit
     union all
-    select t.unit, t.file, t.parse_ns, t.passes_ns from file_itself t join picked s on s.unit = t.unit
+    select t.unit, t.file, 0, t.parse_ns, t.passes_ns from file_itself t join picked s on s.unit = t.unit
   ) x group by unit, file
 ),
 itself as (
-  select file, sum(frontend_ns) as frontend_ns, sum(passes_ns) as passes_ns from own group by file
+  select file, sum(read_ns) as read_ns, sum(parse_ns) as parse_ns, sum(passes_ns) as passes_ns from own group by file
 ),
 below as (
-  select r.file, sum(o.frontend_ns) as frontend_ns, sum(o.passes_ns) as passes_ns
+  select r.file, sum(o.read_ns) as read_ns, sum(o.parse_ns) as parse_ns, sum(o.passes_ns) as passes_ns
   from include_reach r
   join own o on o.unit = r.unit and o.file = r.below
   where r.file in (select file from map) and r.unit in (select unit from picked)
@@ -167,17 +167,26 @@ units_of as (
   left join phase_stages g on g.phase = p.phase
   where r.source is not null
   group by r.source
+),
+read_of as (
+  select r.source as file, sum(c.preprocess_ns) as preprocess_ns
+  from units r join picked s on s.unit = r.unit join unit_cost c on c.unit = r.unit
+  where r.source is not null
+  group by r.source
 )
 select cast(m.file as varchar) as file, n.display as name,
        sp.spelled,
        u.file is not null as source,
-       coalesce(u.ns, b.frontend_ns + b.passes_ns, 0) as value,
-       coalesce(u.ns, i.frontend_ns + i.passes_ns, 0) as own,
+       coalesce(u.ns, b.read_ns + b.parse_ns + b.passes_ns, 0) as value,
+       coalesce(u.ns, i.read_ns + i.parse_ns + i.passes_ns, 0) as own,
+       case when u.file is not null then coalesce(d.preprocess_ns, 0) else coalesce(b.read_ns, 0) end as preprocess,
+       case when u.file is not null then coalesce(d.preprocess_ns, 0) else coalesce(i.read_ns, 0) end as preprocess_own,
        coalesce(u.optimization_ns, b.passes_ns, 0) as optimization,
        coalesce(u.optimization_ns, i.passes_ns, 0) as optimization_own
 from map m
 join report.file_names n on n.file = m.file
 left join units_of u on u.file = m.file
+left join read_of d on d.file = m.file
 left join itself i on i.file = m.file
 left join below b on b.file = m.file
 left join report.file_spelled sp on sp.file = m.file

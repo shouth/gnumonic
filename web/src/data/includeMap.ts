@@ -38,6 +38,9 @@ export interface MapNode {
   /** Of those, optimization. */
   optimization: number;
   optimizationOwn: number;
+  /** Of those, preprocessing: reading the files. */
+  preprocess: number;
+  preprocessOwn: number;
   units: Set<number>;
 }
 
@@ -106,7 +109,7 @@ export function includeMapOf(a: MapAnswer): { map: IncludeMap; files: MapFiles; 
   if (a.edges.length === 0) return null;
   const ids = a.files.map((f) => f.file);
   const nodes = new Map<Sid, MapNode>(
-    a.files.map((f, i) => [i, { file: i, kind: f.kind, column: f.column, row: f.row, value: f.value, own: f.own, optimization: f.optimization, optimizationOwn: f.optimization_own, units: new Set<number>() }]),
+    a.files.map((f, i) => [i, { file: i, kind: f.kind, column: f.column, row: f.row, value: f.value, own: f.own, optimization: f.optimization, optimizationOwn: f.optimization_own, preprocess: f.preprocess, preprocessOwn: f.preprocess_own, units: new Set<number>() }]),
   );
   const byUnit = new Map<number, MapEdge[]>();
   const edges: MapEdge[] = a.edges.map((r) => {

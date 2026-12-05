@@ -277,7 +277,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .im-node { cursor: pointer; transition: opacity 0.12s; }
 .im-node .ground { fill: var(--bg); }
 /*
- * Its fill by phase as everywhere: preprocessing and parsing, then optimization. The kind of file by its ground, not an outline,
+ * Its fill by phase as everywhere: preprocessing, parsing, then optimization. The kind of file by its ground, not an outline,
  * which zoomed out would be all one sees. Hatched (headers'): the time overlaps other boxes', as in the lists.
  */
 /* The ground of a file's box, whatever it is (its column tells): of the page's hue, so that it looks gray beside it. */
@@ -290,6 +290,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .im-node.external, .im-mark.external { --mark: var(--im-external); }
 .im-mark { display: inline-block; width: 3px; height: 11px; border-radius: 1px; margin: 0 4px 0 3px; }
 .im-node .fill { fill: color-mix(in oklab, var(--ph-front) var(--strength), var(--bg)); pointer-events: none; }
+.im-node .fill.pre { fill: color-mix(in oklab, var(--ph-pre) var(--strength), var(--bg)); }
 .im-node .fill.optimization { fill: color-mix(in oklab, var(--ph-opt) var(--strength), var(--bg)); }
 .im-node .over { pointer-events: none; }
 .im-hatch line { stroke: var(--bg); stroke-width: 3; opacity: 0.3; }
@@ -341,6 +342,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .im-swatch { width: 18px; height: 10px; border-radius: 2px; background: var(--bg-2); }
 /* The kinds by their grounds; overlapping, hatched. */
 .im-swatch.overlap { background: repeating-linear-gradient(45deg, color-mix(in oklab, var(--bg) 35%, transparent) 0 1.5px, transparent 1.5px 4px), var(--ph-front); }
+.im-swatch.pre { background: var(--ph-pre); border: 0; }
 .im-swatch.parse { background: var(--ph-front); border: 0; }
 .im-swatch.optimization { background: var(--ph-opt); border: 0; }
 /* Solid or dotted is whether it read the file; the color is what a selection makes of a line. */

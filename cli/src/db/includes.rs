@@ -44,6 +44,8 @@ struct Node {
     own: i64,
     optimization: i64,
     optimization_own: i64,
+    preprocess: i64,
+    preprocess_own: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -154,6 +156,8 @@ fn load(db: &Db, unit: &str) -> Result<Map> {
         own: i64,
         optimization: i64,
         optimization_own: i64,
+        preprocess: i64,
+        preprocess_own: i64,
     }
     let mut info: HashMap<String, Info> = HashMap::new();
     for b in &file_rows.batches {
@@ -169,6 +173,7 @@ fn load(db: &Db, unit: &str) -> Result<Map> {
             ints(b, "optimization")?,
             ints(b, "optimization_own")?,
         );
+        let (preprocess, preprocess_own) = (ints(b, "preprocess")?, ints(b, "preprocess_own")?);
         for i in 0..b.num_rows() {
             let Some(f) = file[i].clone() else { continue };
             info.insert(
@@ -181,6 +186,8 @@ fn load(db: &Db, unit: &str) -> Result<Map> {
                     own: own[i],
                     optimization: optimization[i],
                     optimization_own: optimization_own[i],
+                    preprocess: preprocess[i],
+                    preprocess_own: preprocess_own[i],
                 },
             );
         }
@@ -208,6 +215,8 @@ fn load(db: &Db, unit: &str) -> Result<Map> {
             own: f.map_or(0, |f| f.own),
             optimization: f.map_or(0, |f| f.optimization),
             optimization_own: f.map_or(0, |f| f.optimization_own),
+            preprocess: f.map_or(0, |f| f.preprocess),
+            preprocess_own: f.map_or(0, |f| f.preprocess_own),
         });
         index.insert(file.to_owned(), nodes.len() - 1);
         nodes.len() - 1
@@ -551,6 +560,8 @@ fn json(map: Option<&Map>) -> Result<Vec<u8>> {
         own: i64,
         optimization: i64,
         optimization_own: i64,
+        preprocess: i64,
+        preprocess_own: i64,
     }
     #[derive(Serialize)]
     struct Include {
@@ -604,6 +615,8 @@ fn json(map: Option<&Map>) -> Result<Vec<u8>> {
                 own: n.own,
                 optimization: n.optimization,
                 optimization_own: n.optimization_own,
+                preprocess: n.preprocess,
+                preprocess_own: n.preprocess_own,
             })
             .collect(),
         edges: map
@@ -635,6 +648,8 @@ mod tests {
             own: 0,
             optimization: 0,
             optimization_own: 0,
+            preprocess: 0,
+            preprocess_own: 0,
         }
     }
 

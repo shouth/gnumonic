@@ -208,6 +208,8 @@ export interface MapAnswer {
     own: number;
     optimization: number;
     optimization_own: number;
+    preprocess: number;
+    preprocess_own: number;
   }[];
   /** `from` and `to` are of `files`; the units, base64 of 32-bit words (little endian), bit r for unit r. */
   edges: { id: number; from: number; to: number; units: string; read: string }[];
