@@ -17,8 +17,8 @@ import { UnitShares } from "./shared";
 interface UnitRow {
   unit: string;
   name: string;
-  front_ns: number;
-  back_ns: number;
+  /** Of the pass, with the passes nested in it. */
+  passes_ns: number;
   /** Times it ran there. */
   count: number;
 }
@@ -38,7 +38,7 @@ export function PassPage({ pass, unit, compile }: { pass: string; unit: string; 
   );
   const of = useMemo(() => new Map((pipeline ?? []).map((p) => [p.pass, p])), [pipeline]);
   const row = unit ? units?.find((u) => u.unit === unit) : undefined;
-  const total = units ? (unit ? row?.front_ns ?? 0 : units.reduce((a, u) => a + u.front_ns, 0)) : 0;
+  const total = units ? (unit ? row?.passes_ns ?? 0 : units.reduce((a, u) => a + u.passes_ns, 0)) : 0;
   const functions = useMemo(() => {
     if (!fns) return null;
     // The largest by name; the rest, one row with no function.
@@ -98,11 +98,11 @@ export function PassPage({ pass, unit, compile }: { pass: string; unit: string; 
       {!unit && (
         <Section title="Time by unit" aside={<span className="head-value" title="Self time of the pass and of the passes nested in it">{dur(total)}</span>}>
           <UnitShares
-            rows={units.map((u) => ({ ...u, unit: u.unit }))}
+            rows={units}
             label="all units"
             facts={
               <>
-                <Fact value={units.filter((u) => u.front_ns > 0).length} label="units" title="Units running it" />
+                <Fact value={units.filter((u) => u.passes_ns > 0).length} label="units" title="Units running it" />
                 {share}
                 <Fact value={units.reduce((a, u) => a + u.count, 0)} label="times" title="Times it ran, over all units" />
               </>

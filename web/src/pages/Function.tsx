@@ -15,6 +15,9 @@ import { useAnswer, useNamed } from "./hooks";
 import { functionPasses } from "./passes";
 import type { UnitShare } from "./shared";
 
+/** What a unit took for the function: parsing its body and optimizing it. */
+type FunctionUnit = UnitShare & { parse_ns: number; passes_ns: number };
+
 interface FunctionRow {
   function: string;
   name: string;
@@ -25,8 +28,8 @@ interface FunctionRow {
   template: string | null;
   template_name: string | null;
   is_template: boolean | null;
-  body_ns: number;
-  body_units: number;
+  parse_ns: number;
+  parse_units: number;
   passes_ns: number;
   passes_units: number;
   main_ns: number;
@@ -44,11 +47,11 @@ const loading = <div className="splash loading muted">Loading…</div>;
 
 export function FunctionPage({ fn, compile }: { fn: string; compile: number }) {
   const rows = useNamed<FunctionRow>("function", { function: fn });
-  const units = useNamed<UnitShare>("function_units", { function: fn });
+  const units = useNamed<FunctionUnit>("function_units", { function: fn });
   if (rows === null) return loading;
   const f = rows[0];
   if (!f) return <NotFound />;
-  const time = f.body_ns + f.passes_ns;
+  const time = f.parse_ns + f.passes_ns;
   return (
     <div className="page">
       <PageHead
@@ -108,8 +111,8 @@ export function FunctionPage({ fn, compile }: { fn: string; compile: number }) {
 }
 
 /** What one unit takes for it: the median, and the least and the most where they differ much. */
-function PerUnit({ units, all }: { units: UnitShare[]; all: number }) {
-  const each = units.map((u) => u.front_ns + u.back_ns).filter((ns) => ns > 0).sort((a, b) => a - b);
+function PerUnit({ units, all }: { units: FunctionUnit[]; all: number }) {
+  const each = units.map((u) => u.parse_ns + u.passes_ns).filter((ns) => ns > 0).sort((a, b) => a - b);
   if (each.length === 0) return null;
   const median = each[Math.floor(each.length / 2)];
   const [least, most] = [each[0], each[each.length - 1]];
@@ -130,7 +133,7 @@ function PerUnit({ units, all }: { units: UnitShare[]; all: number }) {
 }
 
 /** Its body and its optimization: the passes over all units, or each unit with its passes. */
-function Times({ f, units, compile, time }: { f: FunctionRow; units: UnitShare[] | null; compile: number; time: number }) {
+function Times({ f, units, compile, time }: { f: FunctionRow; units: FunctionUnit[] | null; compile: number; time: number }) {
   const [byUnit, setByUnitState] = useState(() => query().get("tree") === "units");
   const setByUnit = (b: boolean) => {
     setByUnitState(b);
@@ -139,28 +142,28 @@ function Times({ f, units, compile, time }: { f: FunctionRow; units: UnitShare[]
   // Kept: going back to it, it has what was asked for below its rows too.
   const root = useAnswer(units ? `function times ${f.function} ${byUnit}` : null, async () => {
     if (!units) return null;
-    const unitNode = (u: UnitShare, ns: number, children: FlameNode[] = []) => {
+    const unitNode = (u: FunctionUnit, ns: number, children: FlameNode[] = []) => {
       const n = node(u.name, "unit", ns, undefined, children);
       n.link = `#/units/${u.unit}`;
       return n;
     };
     const build = async () => {
-      const its = node("its body", "part", f.body_ns);
+      const its = node("its body", "part", f.parse_ns);
       its.title = byUnit ? "Parsing its body (or instantiating it), by unit" : "Parsing its body (or instantiating it)";
-      its.unitCount = f.body_units;
-      if (byUnit) its.children = units.filter((u) => u.front_ns > 0).map((u) => unitNode(u, u.front_ns)).sort((a, b) => b.value - a.value);
-      const front = node("parsing", "phase", f.body_ns, "frontend", [its]);
+      its.unitCount = f.parse_units;
+      if (byUnit) its.children = units.filter((u) => u.parse_ns > 0).map((u) => unitNode(u, u.parse_ns)).sort((a, b) => b.value - a.value);
+      const front = node("parsing", "phase", f.parse_ns, "parsing", [its]);
       front.title = "Parsing the bodies";
-      front.unitCount = f.body_units;
-      const back = node("optimization", "phase", f.passes_ns, "backend");
+      front.unitCount = f.parse_units;
+      const back = node("optimization", "phase", f.passes_ns, "optimization");
       back.title = "The time of the optimization passes";
       back.unitCount = f.passes_units;
       if (byUnit) {
         back.children = units
-          .filter((u) => u.back_ns > 0)
+          .filter((u) => u.passes_ns > 0)
           .map((u) => {
-            const n = unitNode(u, u.back_ns);
-            n.load = () => functionPasses(u.unit, f.function).then((p) => withRest(node("", "part", u.back_ns, undefined, p), "not attributed to passes").children);
+            const n = unitNode(u, u.passes_ns);
+            n.load = () => functionPasses(u.unit, f.function).then((p) => withRest(node("", "part", u.passes_ns, undefined, p), "not attributed to passes").children);
             return n;
           })
           .sort((a, b) => b.value - a.value);
@@ -337,7 +340,7 @@ function Code({ fn, way, own, ownUnits }: { fn: string; way: "into" | "from"; ow
           id: "name", label: way === "into" ? "Part" : "Into", value: (r) => r.name,
           render: (r) => (r.function ? <span className="mono"><CppName parts={functionParts(r.name)} /></span> : <span className="muted" title="What is of no function inlined into it">{r.name}</span>),
         },
-        { id: "insns", label: "Instructions", num: true, bar: true, tone: "back", value: (r) => r.insns, render: (r) => count(r.insns) },
+        { id: "insns", label: "Instructions", num: true, bar: true, tone: "optimization", value: (r) => r.insns, render: (r) => count(r.insns) },
         { id: "copies", label: "Copies", num: true, title: "Copies inlining left", value: (r) => r.copies, render: (r) => (r.copies ? count(r.copies) : "–") },
         { id: "units", label: "Units", num: true, title: "Units with them", value: (r) => r.units, render: (r) => r.units || "–" },
       ]}

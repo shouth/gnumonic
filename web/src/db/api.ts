@@ -164,8 +164,8 @@ export interface TreeRow {
   /** Of a node that stands for several left out ("N others"): how many. */
   count: number | null;
   /** Of a chain of requests: of `ns`, parsing's and optimization's. */
-  front_ns: number | null;
-  back_ns: number | null;
+  parse_ns: number | null;
+  passes_ns: number | null;
 }
 
 export interface TreeAnswer {
@@ -209,8 +209,8 @@ export interface MapAnswer {
     row: number;
     value: number;
     own: number;
-    back: number;
-    back_own: number;
+    optimization: number;
+    optimization_own: number;
   }[];
   /** `from` and `to` are of `files`; the units, base64 of 32-bit words (little endian), bit r for unit r. */
   edges: { id: number; from: number; to: number; units: string; read: string }[];

@@ -20,8 +20,8 @@ interface TemplateRow {
   path: string | null;
   line: number | null;
   kind: string;
-  own_est_ns: number;
-  est_ns: number;
+  self_est_ns: number;
+  incl_est_ns: number;
   samples: number;
   passes_ns: number;
   units: number;
@@ -60,29 +60,29 @@ interface InstanceRow {
   name: string | null;
   arguments: string | null;
   function: string | null;
-  front_ns: number;
+  parse_ns: number;
   samples: number;
-  back_ns: number;
+  passes_ns: number;
   units: number;
 }
 
 function Instances({ t }: { t: TemplateRow }) {
   const rows = useNamed<InstanceRow>("template_instances", { template: t.template });
   // Estimated, of a part of the samples.
-  const part = (ns: number) => estimate(ns, (t.samples * ns) / Math.max(t.est_ns, 1));
+  const part = (ns: number) => estimate(ns, (t.samples * ns) / Math.max(t.incl_est_ns, 1));
   return (
     <Section
       title="Its instances"
       aside={
         <span className="head-value" title="Parsing its instances (estimated from samples) and optimizing them, summed over units; without the instances they request">
-          {partlyEstimated(t.own_est_ns + t.passes_ns, t.own_est_ns, (t.samples * t.own_est_ns) / Math.max(t.est_ns, 1))}
+          {partlyEstimated(t.self_est_ns + t.passes_ns, t.self_est_ns, (t.samples * t.self_est_ns) / Math.max(t.incl_est_ns, 1))}
         </span>
       }
     >
       <SelectionBar name="all instances">
         {t.units > 0 && <Fact value={`${t.units} of ${t.all_units}`} label="units" title="Units that instantiate it or match it" />}
         {t.instances > 0 && <Fact value={t.instances} label={t.instances === 1 ? "instance" : "instances"} title="Distinct instances (with which arguments) that units instantiate" />}
-        <Fact value={part(t.own_est_ns)} label="parsing" title="Parsing its instances, without the instances they request; estimated from samples" />
+        <Fact value={part(t.self_est_ns)} label="parsing" title="Parsing its instances, without the instances they request; estimated from samples" />
         {t.passes_ns > 0 && <Fact value={dur(t.passes_ns)} label="optimization" title="Optimizing its instances that are functions; measured" />}
       </SelectionBar>
       {rows ? (
@@ -99,9 +99,9 @@ function Instances({ t }: { t: TemplateRow }) {
             {
               id: "time", label: "Time", num: true, bar: true,
               title: "Parsing it, without what it requests (blue, estimated from samples), and optimizing it (orange), summed over units",
-              value: (r) => r.front_ns + r.back_ns,
-              parts: (r) => [{ value: r.front_ns, tone: "front", hatched: true }, { value: r.back_ns, tone: "back" }],
-              render: (r) => partlyEstimated(r.front_ns + r.back_ns, r.front_ns, r.samples),
+              value: (r) => r.parse_ns + r.passes_ns,
+              parts: (r) => [{ value: r.parse_ns, tone: "parse", hatched: true }, { value: r.passes_ns, tone: "optimization" }],
+              render: (r) => partlyEstimated(r.parse_ns + r.passes_ns, r.parse_ns, r.samples),
             },
             { id: "units", label: "Units", num: true, title: "Units that instantiate it", value: (r) => r.units, render: (r) => r.units || "–" },
           ]}
@@ -294,7 +294,7 @@ function Code({ template }: { template: string }) {
               id: "code", label: "Instructions", num: true, bar: true,
               title: "What GCC compiled it to, summed over units: its own (solid), and the copies inlining left of it in other functions (hatched), which are in those functions' instructions as well",
               value: (f) => f.insns + f.inlined_insns,
-              parts: (f) => [{ value: f.insns, tone: "back" }, { value: f.inlined_insns, tone: "back", hatched: true }],
+              parts: (f) => [{ value: f.insns, tone: "optimization" }, { value: f.inlined_insns, tone: "optimization", hatched: true }],
               render: (f) => count(f.insns + f.inlined_insns),
             },
             { id: "own", label: "Its own", num: true, width: "100px", title: "The instructions it was compiled to, summed over the units that compiled it", value: (f) => f.insns, render: (f) => (f.insns ? count(f.insns) : "–") },
@@ -315,7 +315,7 @@ function Code({ template }: { template: string }) {
               id: "name", label: "Part", value: (r) => r.name,
               render: (r) => (r.template ? <span className="mono"><CppName parts={functionParts(r.name)} /></span> : <span className="muted" title="What is of no function inlined into them">{r.name}</span>),
             },
-            { id: "insns", label: "Instructions", num: true, bar: true, tone: "back", value: (r) => r.insns, render: (r) => count(r.insns) },
+            { id: "insns", label: "Instructions", num: true, bar: true, tone: "optimization", value: (r) => r.insns, render: (r) => count(r.insns) },
             { id: "copies", label: "Copies", num: true, width: "80px", title: "Copies inlining left in its instances", value: (r) => r.copies, render: (r) => (r.copies ? count(r.copies) : "–") },
             { id: "fns", label: "Functions", num: true, width: "90px", title: "Its functions (instances) inlined", value: (r) => r.functions, render: (r) => r.functions || "–" },
           ]}

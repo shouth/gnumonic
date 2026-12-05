@@ -30,10 +30,10 @@ function flameNode(r: TreeRow, what: Record<string, string>, unit: string): Flam
   if (!unit && r.units !== null) n.unitCount = r.units;
   if (r.in_order) n.inOrder = true;
   if (r.count !== null) n.count = r.count;
-  if (r.front_ns !== null && r.back_ns !== null)
+  if (r.parse_ns !== null && r.passes_ns !== null)
     n.parts = [
-      { value: r.front_ns, tone: "front" },
-      { value: r.back_ns, tone: "back" },
+      { value: r.parse_ns, tone: "parse" },
+      { value: r.passes_ns, tone: "optimization" },
     ];
   return n;
 }

@@ -58,7 +58,7 @@ where t.k = 1 and not n.project;
 -- Of each node of request_nodes, the bodies of the functions processed for
 -- it (parsing them, of units that tell requests) and their optimization.
 create view report.node_bodies as
-select f.unit, f.request_node as node, sum(w.parse_ns) as front_ns, sum(w.passes_ns) as back_ns
+select f.unit, f.request_node as node, sum(w.parse_ns) as parse_ns, sum(w.passes_ns) as passes_ns
 from unit_functions f join unit_function_places w on w.unit = f.unit and w.row = f.row
 where f.request_node is not null
 group by f.unit, f.request_node;

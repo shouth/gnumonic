@@ -55,7 +55,7 @@ export interface FlameNode {
 /** A part of a unit's wall time: preprocessing, parsing, optimization, or the other phases. */
 export interface PhasePart {
   value: number;
-  tone: "pre" | "front" | "back" | "other";
+  tone: "pre" | "parse" | "optimization" | "other";
 }
 
 

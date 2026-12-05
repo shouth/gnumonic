@@ -45,7 +45,11 @@ struct Spec {
     keys: &'static [(&'static str, Key)],
 }
 
-const FRONT_BACK: &[&str] = &["front_ns", "passes_ns"];
+/// A function's own time: parsing its body and optimizing it.
+const PARSE_PASSES: &[&str] = &["parse_ns", "passes_ns"];
+
+/// A header's own time: reading it, parsing it and optimizing its functions.
+const HEADER_OWN: &[&str] = &["preprocess_ns", "parse_ns", "passes_ns"];
 
 const SPECS: &[Spec] = &[
     Spec {
@@ -70,9 +74,9 @@ const SPECS: &[Spec] = &[
         some: &[],
         search: &["name"],
         file: Some("file"),
-        measure: FRONT_BACK,
+        measure: PARSE_PASSES,
         keys: &[
-            ("itself", Key::Sum(FRONT_BACK)),
+            ("itself", Key::Sum(PARSE_PASSES)),
             ("name", Key::Text("name")),
             ("units", Key::Sum(&["units"])),
         ],
@@ -102,9 +106,9 @@ const SPECS: &[Spec] = &[
         some: &[],
         search: &["name"],
         file: Some("file"),
-        measure: &["own_est_ns"],
+        measure: &["self_est_ns"],
         keys: &[
-            ("own", Key::Sum(&["own_est_ns", "passes_ns"])),
+            ("own", Key::Sum(&["self_est_ns", "passes_ns"])),
             ("name", Key::Text("name")),
             ("instances", Key::Sum(&["instances"])),
             ("units", Key::Sum(&["units"])),
@@ -117,9 +121,9 @@ const SPECS: &[Spec] = &[
         some: &[],
         search: &["path", "spelled"],
         file: Some("file"),
-        measure: FRONT_BACK,
+        measure: HEADER_OWN,
         keys: &[
-            ("own", Key::Sum(FRONT_BACK)),
+            ("own", Key::Sum(HEADER_OWN)),
             ("name", Key::Text("path")),
             ("units", Key::Sum(&["units"])),
         ],
@@ -131,9 +135,9 @@ const SPECS: &[Spec] = &[
         some: &[],
         search: &["path", "text", "function"],
         file: Some("file"),
-        measure: &["front_ns", "back_ns"],
+        measure: &["parse_ns", "passes_ns"],
         keys: &[
-            ("brings", Key::Sum(&["front_ns", "back_ns"])),
+            ("brings", Key::Sum(&["parse_ns", "passes_ns"])),
             ("name", Key::Text("path")),
             ("units", Key::Sum(&["units"])),
         ],

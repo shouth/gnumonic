@@ -42,8 +42,8 @@ struct Node {
     column: usize,
     value: i64,
     own: i64,
-    back: i64,
-    back_own: i64,
+    optimization: i64,
+    optimization_own: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -152,8 +152,8 @@ fn load(db: &Db, run: &str) -> Result<Map> {
         source: bool,
         value: i64,
         own: i64,
-        back: i64,
-        back_own: i64,
+        optimization: i64,
+        optimization_own: i64,
     }
     let mut info: HashMap<String, Info> = HashMap::new();
     for b in &file_rows.batches {
@@ -163,11 +163,11 @@ fn load(db: &Db, run: &str) -> Result<Map> {
             texts(b, "spelled")?,
             flags(b, "source")?,
         );
-        let (value, own, back, back_own) = (
+        let (value, own, optimization, optimization_own) = (
             ints(b, "value")?,
             ints(b, "own")?,
-            ints(b, "back")?,
-            ints(b, "back_own")?,
+            ints(b, "optimization")?,
+            ints(b, "optimization_own")?,
         );
         for i in 0..b.num_rows() {
             let Some(f) = file[i].clone() else { continue };
@@ -179,8 +179,8 @@ fn load(db: &Db, run: &str) -> Result<Map> {
                     source: source[i],
                     value: value[i],
                     own: own[i],
-                    back: back[i],
-                    back_own: back_own[i],
+                    optimization: optimization[i],
+                    optimization_own: optimization_own[i],
                 },
             );
         }
@@ -206,8 +206,8 @@ fn load(db: &Db, run: &str) -> Result<Map> {
             column: 0,
             value: f.map_or(0, |f| f.value),
             own: f.map_or(0, |f| f.own),
-            back: f.map_or(0, |f| f.back),
-            back_own: f.map_or(0, |f| f.back_own),
+            optimization: f.map_or(0, |f| f.optimization),
+            optimization_own: f.map_or(0, |f| f.optimization_own),
         });
         index.insert(file.to_owned(), nodes.len() - 1);
         nodes.len() - 1
@@ -549,8 +549,8 @@ fn json(map: Option<&Map>) -> Result<Vec<u8>> {
         row: usize,
         value: i64,
         own: i64,
-        back: i64,
-        back_own: i64,
+        optimization: i64,
+        optimization_own: i64,
     }
     #[derive(Serialize)]
     struct Include {
@@ -602,8 +602,8 @@ fn json(map: Option<&Map>) -> Result<Vec<u8>> {
                 row: row[i],
                 value: n.value,
                 own: n.own,
-                back: n.back,
-                back_own: n.back_own,
+                optimization: n.optimization,
+                optimization_own: n.optimization_own,
             })
             .collect(),
         edges: map
@@ -633,8 +633,8 @@ mod tests {
             column: 0,
             value: 0,
             own: 0,
-            back: 0,
-            back_own: 0,
+            optimization: 0,
+            optimization_own: 0,
         }
     }
 

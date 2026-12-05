@@ -618,7 +618,7 @@ fn check_serve(dir: &Path) {
         serde_json::from_slice(&body).unwrap_or_else(|e| panic!("{head}: {e}"));
     let nodes = tree["nodes"].as_array().unwrap();
     assert_eq!(nodes[0]["kind"], "root");
-    assert!(nodes.iter().any(|n| n["id"] == "front"), "{tree}");
+    assert!(nodes.iter().any(|n| n["id"] == "parse"), "{tree}");
     let (head, _) = ask("GET", "/api/tree/compile?unit=x", &address, "");
     assert!(head.starts_with("HTTP/1.1 400"), "{head}");
     // The map of includes, laid out; around no such file, empty.

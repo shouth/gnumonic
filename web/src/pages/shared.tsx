@@ -47,24 +47,27 @@ export function IncludesAround({ file }: { file: string }) {
   );
 }
 
-/** A unit's part of something, with its parts in parsing and optimization. */
+/** A unit's part of something, with its parts in preprocessing, parsing and optimization. */
 export interface UnitShare {
   unit: string;
   name: string;
-  front_ns: number;
-  back_ns: number;
+  preprocess_ns?: number;
+  parse_ns?: number;
+  passes_ns?: number;
 }
 
 /** What each unit takes of something, the largest first, as bars; each leads to its unit's page. */
 export function UnitShares({ rows, label, facts }: { rows: UnitShare[]; label: string; facts: ReactNode }) {
   const root = useMemo(() => {
     const children = rows
-      .filter((r) => r.front_ns + r.back_ns > 0)
-      .map((r) => {
-        const n = node(r.name, "unit", r.front_ns + r.back_ns);
+      .map((r) => ({ r, pre: r.preprocess_ns ?? 0, parse: r.parse_ns ?? 0, passes: r.passes_ns ?? 0 }))
+      .filter(({ pre, parse, passes }) => pre + parse + passes > 0)
+      .map(({ r, pre, parse, passes }) => {
+        const n = node(r.name, "unit", pre + parse + passes);
         n.parts = [
-          { value: r.front_ns, tone: "front" },
-          { value: r.back_ns, tone: "back" },
+          { value: pre, tone: "pre" },
+          { value: parse, tone: "parse" },
+          { value: passes, tone: "optimization" },
         ];
         n.link = `#/units/${r.unit}`;
         return n;

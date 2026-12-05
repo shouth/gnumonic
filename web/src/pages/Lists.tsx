@@ -34,8 +34,8 @@ interface UnitRow {
   in_report: boolean;
   /** Reading files, parsing (the rest of GCC's frontend phase), the optimization phases. */
   preprocess_ns: number;
-  front_ns: number;
-  back_ns: number;
+  parse_ns: number;
+  optimization_ns: number;
 }
 
 export function UnitsPage({ wall }: { wall: number }) {
@@ -66,9 +66,9 @@ export function UnitsPage({ wall }: { wall: number }) {
               value: time,
               parts: (u) => [
                 { value: u.preprocess_ns, tone: "pre" },
-                { value: u.front_ns, tone: "front" },
-                { value: u.back_ns, tone: "back" },
-                { value: Math.max(0, time(u) - u.preprocess_ns - u.front_ns - u.back_ns), tone: "other" },
+                { value: u.parse_ns, tone: "parse" },
+                { value: u.optimization_ns, tone: "optimization" },
+                { value: Math.max(0, time(u) - u.preprocess_ns - u.parse_ns - u.optimization_ns), tone: "other" },
               ],
               render: (u) => dur(time(u)),
             },
@@ -84,7 +84,7 @@ interface FunctionRow {
   function: string;
   name: string;
   file: string | null;
-  front_ns: number;
+  parse_ns: number;
   passes_ns: number;
   units: number;
   insns: number;
@@ -117,7 +117,7 @@ const fnName = (f: FunctionRow) => (
 );
 
 function FunctionsByTime({ modes }: { modes: ReactNode }) {
-  const time = (f: FunctionRow) => f.front_ns + f.passes_ns;
+  const time = (f: FunctionRow) => f.parse_ns + f.passes_ns;
   const { files, control } = useListFilter("functions", { of: "itself", format: dur });
   return (
     <Table<FunctionRow>
@@ -137,8 +137,8 @@ function FunctionsByTime({ modes }: { modes: ReactNode }) {
           id: "itself", label: "Time", num: true, bar: true,
           title: "Parsing its body (blue) and its optimization (orange), summed over units; measured, and rows do not overlap",
           parts: (f) => [
-            { value: f.front_ns, tone: "front" },
-            { value: f.passes_ns, tone: "back" },
+            { value: f.parse_ns, tone: "parse" },
+            { value: f.passes_ns, tone: "optimization" },
           ],
           value: time,
           render: (f) => dur(time(f)),
@@ -178,8 +178,8 @@ function FunctionsByCode({ modes }: { modes: ReactNode }) {
             "Inlined copies are in those functions' own instructions as well: rows overlap",
           value: (f) => f.insns + f.inlined_insns,
           parts: (f) => [
-            { value: f.insns, tone: "back" },
-            { value: f.inlined_insns, tone: "back", hatched: true },
+            { value: f.insns, tone: "optimization" },
+            { value: f.inlined_insns, tone: "optimization", hatched: true },
           ],
           render: (f) => n(f.insns + f.inlined_insns),
         },
@@ -197,8 +197,8 @@ interface TemplateRow {
   template: string;
   name: string;
   file: string | null;
-  own_est_ns: number;
-  est_ns: number;
+  self_est_ns: number;
+  incl_est_ns: number;
   samples: number;
   passes_ns: number;
   units: number;
@@ -206,7 +206,7 @@ interface TemplateRow {
 }
 
 export function TemplatesPage() {
-  const time = (t: TemplateRow) => t.own_est_ns + t.passes_ns;
+  const time = (t: TemplateRow) => t.self_est_ns + t.passes_ns;
   return (
     <ListPage title="Templates">
       <Templates time={time} />
@@ -233,9 +233,9 @@ function Templates({ time }: { time: (t: TemplateRow) => number }) {
           id: "own", label: "Time", num: true, bar: true,
           title: "Parsing its instances, without the instances they request (blue, estimated from samples), and optimizing those that are functions (orange), summed over units; rows do not overlap",
           value: time,
-          parts: (t) => [{ value: t.own_est_ns, tone: "front", hatched: true }, { value: t.passes_ns, tone: "back" }],
+          parts: (t) => [{ value: t.self_est_ns, tone: "parse", hatched: true }, { value: t.passes_ns, tone: "optimization" }],
           // Of so many of its samples as its time is of the whole.
-          render: (t) => partlyEstimated(time(t), t.own_est_ns, (t.samples * t.own_est_ns) / Math.max(t.est_ns, 1)),
+          render: (t) => partlyEstimated(time(t), t.self_est_ns, (t.samples * t.self_est_ns) / Math.max(t.incl_est_ns, 1)),
         },
         { id: "instances", label: "Instances", num: true, title: "Distinct instances (with which arguments) that units instantiate; – when it is only matched", value: (t) => t.instances, render: (t) => t.instances || "–" },
         { id: "units", label: "Units", num: true, title: "Units that instantiate it or match it", value: (t) => t.units },
@@ -248,9 +248,10 @@ interface HeaderRow {
   file: string;
   path: string;
   spelled: string | null;
-  front_ns: number;
+  preprocess_ns: number;
+  parse_ns: number;
   est_ns: number;
-  est_samples: number;
+  samples: number;
   passes_ns: number;
   units: number;
 }
@@ -264,7 +265,7 @@ export function HeadersPage() {
 }
 
 function Headers() {
-  const time = (h: HeaderRow) => h.front_ns + h.passes_ns;
+  const time = (h: HeaderRow) => h.preprocess_ns + h.parse_ns + h.passes_ns;
   const { files, control } = useListFilter("headers", { of: "itself", format: dur });
   return (
     <Table<HeaderRow>
@@ -281,10 +282,10 @@ function Headers() {
         { id: "name", label: "Header", value: (h) => h.path, render: (h) => <span className="mono" title={h.path}><Name parts={pathParts(h.spelled ?? h.path)} /></span> },
         {
           id: "own", label: "Time", num: true, bar: true,
-          title: "Preprocessing and parsing the header, without the files it includes (reading it, its functions' bodies and what it declares; blue), and optimizing the functions defined in it (orange); not the instances of templates its lines request, which are where they are requested first; summed over units; rows do not overlap",
+          title: "Preprocessing the header (teal) and parsing it (its functions' bodies and what it declares; blue), without the files it includes, and optimizing the functions defined in it (orange); not the instances of templates its lines request, which are where they are requested first; summed over units; rows do not overlap",
           value: time,
-          parts: (h) => [{ value: h.front_ns, tone: "front" }, { value: h.passes_ns, tone: "back" }],
-          render: (h) => partlyEstimated(time(h), h.est_ns, h.est_samples),
+          parts: (h) => [{ value: h.preprocess_ns, tone: "pre" }, { value: h.parse_ns, tone: "parse" }, { value: h.passes_ns, tone: "optimization" }],
+          render: (h) => partlyEstimated(time(h), h.est_ns, h.samples),
         },
         { id: "units", label: "Units", num: true, title: "Units whose includes lead to it", value: (h) => h.units },
       ]}
@@ -298,8 +299,8 @@ interface LineRow {
   line: number;
   text: string | null;
   function: string | null;
-  front_ns: number;
-  back_ns: number;
+  parse_ns: number;
+  passes_ns: number;
   est_ns: number;
   samples: number;
   units: number;
@@ -318,7 +319,7 @@ export function RequestsPage() {
 }
 
 function Requests() {
-  const brings = (l: LineRow) => l.front_ns + l.back_ns;
+  const brings = (l: LineRow) => l.parse_ns + l.passes_ns;
   const { files, control } = useListFilter("request_lines", { of: "brings", format: dur });
   const place = (l: LineRow) => `${l.path}:${l.line}`;
   return (
@@ -346,7 +347,7 @@ function Requests() {
           id: "brings", label: "Requested", num: true, bar: true,
           title: "The instances of templates this line requests first, and all they request in turn: the time parsing them (blue, in part estimated from samples) and optimizing those that are functions (orange), summed over units; not the line's own parsing; rows do not overlap",
           value: brings,
-          parts: (l) => [{ value: l.front_ns, tone: "front" }, { value: l.back_ns, tone: "back" }],
+          parts: (l) => [{ value: l.parse_ns, tone: "parse" }, { value: l.passes_ns, tone: "optimization" }],
           render: (l) => partlyEstimated(brings(l), l.est_ns, l.samples),
         },
         { id: "units", label: "Units", num: true, title: "Units in which it requests any", value: (l) => l.units },

@@ -146,8 +146,8 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .td-bar span.hatched { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--fill) 22%, transparent), color-mix(in srgb, var(--fill) 22%, transparent) 2px, color-mix(in srgb, var(--fill) 75%, transparent) 2px, color-mix(in srgb, var(--fill) 75%, transparent) 3.5px); }
 /* What a bar measures, as in the trees. */
 .tone-pre { --fill: var(--ph-pre); }
-.tone-unit, .tone-front { --fill: var(--ph-front); }
-.tone-back { --fill: var(--ph-opt); }
+.tone-unit, .tone-parse { --fill: var(--ph-front); }
+.tone-optimization { --fill: var(--ph-opt); }
 .tone-other { --fill: var(--ph-other); }
 .tone-pass { --fill: var(--fl-p2); }
 .tone-timer { --fill: color-mix(in srgb, var(--muted) 80%, var(--ph-other)); }
@@ -173,8 +173,8 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .fl-block text { font-family: var(--mono); font-size: 11px; fill: var(--fl-text); pointer-events: none; }
 .fl-root { --fill: var(--ph-other); }
 .fl-pre { --fill: var(--ph-pre); }
-.fl-front { --fill: var(--ph-front); }
-.fl-back { --fill: var(--ph-opt); }
+.fl-parse { --fill: var(--ph-front); }
+.fl-optimization { --fill: var(--ph-opt); }
 .fl-other { --fill: var(--ph-other); }
 .fl-r0 { --fill: var(--fl-r0); }
 .fl-r1 { --fill: var(--fl-r1); }
@@ -290,7 +290,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .im-node.external, .im-mark.external { --mark: var(--im-external); }
 .im-mark { display: inline-block; width: 3px; height: 11px; border-radius: 1px; margin: 0 4px 0 3px; }
 .im-node .fill { fill: color-mix(in oklab, var(--ph-front) var(--strength), var(--bg)); pointer-events: none; }
-.im-node .fill.back { fill: color-mix(in oklab, var(--ph-opt) var(--strength), var(--bg)); }
+.im-node .fill.optimization { fill: color-mix(in oklab, var(--ph-opt) var(--strength), var(--bg)); }
 .im-node .over { pointer-events: none; }
 .im-hatch line { stroke: var(--bg); stroke-width: 3; opacity: 0.3; }
 /* The lines of a selection are seen through what is not in it. */
@@ -341,8 +341,8 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .im-swatch { width: 18px; height: 10px; border-radius: 2px; background: var(--bg-2); }
 /* The kinds by their grounds; overlapping, hatched. */
 .im-swatch.overlap { background: repeating-linear-gradient(45deg, color-mix(in oklab, var(--bg) 35%, transparent) 0 1.5px, transparent 1.5px 4px), var(--ph-front); }
-.im-swatch.front { background: var(--ph-front); border: 0; }
-.im-swatch.back { background: var(--ph-opt); border: 0; }
+.im-swatch.parse { background: var(--ph-front); border: 0; }
+.im-swatch.optimization { background: var(--ph-opt); border: 0; }
 /* Solid or dotted is whether it read the file; the color is what a selection makes of a line. */
 .im-sample { width: 20px; border-top: 2px solid var(--muted); }
 .im-sample.skipped { border-top-style: dashed; }

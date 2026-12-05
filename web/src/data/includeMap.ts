@@ -36,8 +36,8 @@ export interface MapNode {
   /** The part of it that is the file itself, not what it includes; all of it for a source. */
   own: number;
   /** Of those, optimization. */
-  back: number;
-  backOwn: number;
+  optimization: number;
+  optimizationOwn: number;
   units: Set<number>;
 }
 
@@ -106,7 +106,7 @@ export function includeMapOf(a: MapAnswer): { map: IncludeMap; files: MapFiles; 
   if (a.edges.length === 0) return null;
   const ids = a.files.map((f) => f.file);
   const nodes = new Map<Sid, MapNode>(
-    a.files.map((f, i) => [i, { file: i, kind: f.kind, column: f.column, row: f.row, value: f.value, own: f.own, back: f.back, backOwn: f.back_own, units: new Set<number>() }]),
+    a.files.map((f, i) => [i, { file: i, kind: f.kind, column: f.column, row: f.row, value: f.value, own: f.own, optimization: f.optimization, optimizationOwn: f.optimization_own, units: new Set<number>() }]),
   );
   const byUnit = new Map<number, MapEdge[]>();
   const edges: MapEdge[] = a.edges.map((r) => {

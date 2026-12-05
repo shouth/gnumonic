@@ -15,8 +15,8 @@ interface LineRow {
   line: number;
   text: string | null;
   function: string | null;
-  front_ns: number;
-  back_ns: number;
+  parse_ns: number;
+  passes_ns: number;
   est_ns: number;
   samples: number;
   units: number;
@@ -30,7 +30,7 @@ export function LinePage({ file, line, compile }: { file: string; line: number; 
   if (rows === null) return <div className="splash loading muted">Loading…</div>;
   const l = rows[0];
   if (!l) return <NotFound />;
-  const all = l.front_ns + l.back_ns;
+  const all = l.parse_ns + l.passes_ns;
   return (
     <div className="page">
       <PageHead
@@ -66,8 +66,8 @@ export function LinePage({ file, line, compile }: { file: string; line: number; 
             facts={
               <>
                 <Fact value={`${l.units} of ${l.all_units}`} label="units" title="Units in which it requests any" />
-                <Fact value={dur(l.front_ns)} label="parsing" title="Of it, parsing: instantiating, in part estimated from samples" />
-                <Fact value={dur(l.back_ns)} label="optimization" title="Of it, optimizing the instances that are functions" />
+                <Fact value={dur(l.parse_ns)} label="parsing" title="Of it, parsing: instantiating, in part estimated from samples" />
+                <Fact value={dur(l.passes_ns)} label="optimization" title="Of it, optimizing the instances that are functions" />
                 <Fact value={pct(all, compile)} label="of compile" title="Of the wall time of all units" />
                 <Fact value={plural(root.children.length, "instance")} label="requested first" title="Instances it requests itself, in any unit" />
               </>

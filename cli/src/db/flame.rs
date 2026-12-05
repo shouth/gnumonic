@@ -116,8 +116,8 @@ pub struct Node {
     /// Of a node that stands for several left out ("N others"): how many.
     pub count: Option<i64>,
     /// Of a chain of requests: of `ns`, parsing's and optimization's.
-    pub front_ns: Option<i64>,
-    pub back_ns: Option<i64>,
+    pub parse_ns: Option<i64>,
+    pub passes_ns: Option<i64>,
     /// What is below it, where it is known with it.
     #[serde(skip)]
     children: Option<Vec<Node>>,
@@ -159,11 +159,11 @@ pub const WHAT: &[(&str, &str)] = &[
     ("root", "The compile time of the units"),
     ("setup", "compiler start-up"),
     (
-        "frontend",
+        "parsing",
         "Parsing: parsing, semantic analysis, template instantiation (GCC's frontend phase but reading files)",
     ),
     (
-        "backend",
+        "optimization",
         "lowering, interprocedural analysis, optimization and code generation",
     ),
     ("output", "assembly and debug info output"),
@@ -202,9 +202,9 @@ pub const WHAT: &[(&str, &str)] = &[
         "whole",
         "Time in passes that work on a unit as a whole, like interprocedural analysis, not on one function",
     ),
-    ("front_rest", "What is not told apart"),
+    ("parse_rest", "What is not told apart"),
     (
-        "back_rest",
+        "optimization_rest",
         "Time in these phases that no pass accounts for",
     ),
     (
@@ -216,19 +216,19 @@ pub const WHAT: &[(&str, &str)] = &[
         "Where GCC tells no place: what it does at the end of the unit, say",
     ),
     (
-        "file_front",
+        "file_parse",
         "What is done for this file, but reading it: its functions' bodies, what it declares, and what its lines request",
     ),
     (
-        "file_back",
+        "file_optimization",
         "Optimizing the functions whose bodies are parsed here: those defined in it, and the instances its lines request first",
     ),
     (
-        "outside_files_front",
+        "outside_files_parse",
         "Files from outside of the project, like the standard library's: what is done for them but reading them",
     ),
     (
-        "outside_files_back",
+        "outside_files_optimization",
         "Files from outside of the project, like the standard library's: optimizing the functions whose bodies are parsed there",
     ),
     (
@@ -240,28 +240,31 @@ pub const WHAT: &[(&str, &str)] = &[
         "In no function's body: what lines in class definitions, default arguments or at namespace scope request",
     ),
     (
-        "function_front",
+        "function_parse",
         "Its body, and what its lines request: instances of templates, and what they need",
     ),
     (
-        "function_back",
+        "function_optimization",
         "Optimizing it, and the instances its lines request first",
     ),
     (
-        "body_front",
+        "body_parse",
         "Parsing the function's body, without what its lines request",
     ),
     (
-        "body_back",
+        "body_optimization",
         "Optimizing the function itself, without the instances its lines request",
     ),
-    ("function_rest_front", "Without what it requests"),
+    ("function_rest_parse", "Without what it requests"),
     (
-        "function_rest_back",
+        "function_rest_optimization",
         "Optimizing it, without the instances it requests",
     ),
-    ("line_front", "What this line requests"),
-    ("line_back", "Optimizing what this line requests first"),
+    ("line_parse", "What this line requests"),
+    (
+        "line_optimization",
+        "Optimizing what this line requests first",
+    ),
     ("line_rest", "The line's own, without what it requests"),
     ("request_function", "A function template's instance"),
     ("request_class", "A class template's instance"),
@@ -279,9 +282,9 @@ pub const WHAT: &[(&str, &str)] = &[
         "requests",
         "What it requests first, and all they request in turn",
     ),
-    ("request_rest_front", "Without what it requests"),
+    ("request_rest_parse", "Without what it requests"),
     (
-        "request_rest_back",
+        "request_rest_optimization",
         "Optimizing it, without the instances it requests",
     ),
     ("pass", "A pass of GCC, with the passes in it"),
@@ -394,7 +397,7 @@ functions_here as (
   where c.file is not null and c.part <> 'declarations'
   group by c.phase, c.file, coalesce(c.function, 0)
 )
-select case h.phase when 'parse' then 'front' else 'back' end as phase, cast(h.file as varchar) as file, h.part, cast(h.function as varchar) as function,
+select case h.phase when 'parse' then 'parse' else 'optimization' end as phase, cast(h.file as varchar) as file, h.part, cast(h.function as varchar) as function,
        d.name as function_name, d.line as function_line, coalesce(u.units, 0) as function_units,
        h.line, l.text, h.ns, h.est_ns, h.samples, h.units
 from here h
@@ -645,10 +648,10 @@ impl Flames {
                 text(b, "template")?,
             );
             let (front, est, samples, back, units) = (
-                int(b, "front_ns")?,
+                int(b, "parse_ns")?,
                 int(b, "est_ns")?,
                 int(b, "samples")?,
-                int(b, "back_ns")?,
+                int(b, "passes_ns")?,
                 int(b, "units")?,
             );
             for i in 0..b.num_rows() {
@@ -660,10 +663,10 @@ impl Flames {
                     name: s(&name, i),
                     arguments: s(&arguments, i),
                     template: s(&template, i),
-                    front_ns: front.value(i),
+                    parse_ns: front.value(i),
                     est_ns: est.value(i),
                     samples: samples.value(i),
-                    back_ns: back.value(i),
+                    passes_ns: back.value(i),
                     units: units.value(i),
                 });
             }
@@ -739,7 +742,7 @@ impl Flames {
     /// What opening these nodes asks of the database, asked at once: the
     /// ways from lines, and the passes on functions.
     async fn fetch(&self, ctx: &SessionContext, d: &RunData, nodes: &[&Node]) -> Result<()> {
-        for phase in ["front", "back"] {
+        for phase in ["parse", "optimization"] {
             let line = format!("line_{phase}");
             let wanted: Vec<(String, i64)> = {
                 let ways = self.ways.lock().unwrap();
@@ -810,7 +813,7 @@ impl Flames {
             let passes = self.passes.lock().unwrap();
             nodes
                 .iter()
-                .filter(|n| n.what == "body_back")
+                .filter(|n| n.what == "body_optimization")
                 .filter_map(|n| n.function.clone())
                 .filter(|f| !passes.contains_key(&(d.run.clone(), f.clone())))
                 .collect()
@@ -850,25 +853,25 @@ impl Flames {
     fn expand(&self, d: &RunData, n: &Node) -> Vec<Node> {
         match n.what.as_str() {
             "root" => phases(d),
-            "frontend" => front_end(d, n.ns),
-            "backend" => optimization(d, n.ns),
+            "parsing" => front_end(d, n.ns),
+            "optimization" => optimization(d, n.ns),
             "preprocessing" => includes(d, &n.id),
             "whole" => pass_blocks(d, &d.whole, &n.id),
-            "file_front" | "file_back" => {
-                let phase = if n.what == "file_front" {
-                    "front"
+            "file_parse" | "file_optimization" => {
+                let phase = if n.what == "file_parse" {
+                    "parse"
                 } else {
-                    "back"
+                    "optimization"
                 };
                 n.file
                     .as_deref()
                     .map_or_else(Vec::new, |f| in_file(d, phase, f, &n.id))
             }
-            "line_front" | "line_back" => {
-                let phase = if n.what == "line_front" {
-                    "front"
+            "line_parse" | "line_optimization" => {
+                let phase = if n.what == "line_parse" {
+                    "parse"
                 } else {
-                    "back"
+                    "optimization"
                 };
                 let (Some(file), Some(line)) = (n.file.clone(), n.line) else {
                     return Vec::new();
@@ -881,7 +884,7 @@ impl Flames {
                     .cloned();
                 rows.map_or_else(Vec::new, |rows| ways(d, phase, n, &rows))
             }
-            "body_back" => {
+            "body_optimization" => {
                 let Some(f) = n.function.clone() else {
                     return Vec::new();
                 };
@@ -991,7 +994,13 @@ fn phases(d: &RunData) -> Vec<Node> {
                 continue;
             }
             back_done = true;
-            node("back".into(), "optimization", "phase", "backend", back)
+            node(
+                "optimization".into(),
+                "optimization",
+                "phase",
+                "optimization",
+                back,
+            )
         } else if phase == "frontend" {
             // Reading files, and parsing: the rest of the phase.
             let pre = preprocessing(d);
@@ -999,7 +1008,7 @@ fn phases(d: &RunData) -> Vec<Node> {
             if let Some(pre) = pre.filter(|p| p.ns > 0) {
                 out.push(pre);
             }
-            node("front".into(), "parsing", "phase", "frontend", *ns - read)
+            node("parse".into(), "parsing", "phase", "parsing", *ns - read)
         } else {
             let what = if WHAT.iter().any(|w| w.0 == phase) {
                 phase.as_str()
@@ -1009,7 +1018,7 @@ fn phases(d: &RunData) -> Vec<Node> {
             node(phase.clone(), phase.clone(), "phase", what, *ns)
         };
         if n.ns > 0 {
-            let opens = n.what == "frontend" || n.what == "backend";
+            let opens = n.what == "parsing" || n.what == "optimization";
             out.push(Node { opens, ..n });
         }
     }
@@ -1039,7 +1048,7 @@ fn preprocessing(d: &RunData) -> Option<Node> {
         .parts
         .iter()
         .filter(|p| {
-            p.phase == "front" && (p.part == "project headers" || p.part == "headers from outside")
+            p.phase == "parse" && (p.part == "project headers" || p.part == "headers from outside")
         })
         .collect();
     if read.is_empty() {
@@ -1062,20 +1071,20 @@ fn preprocessing(d: &RunData) -> Option<Node> {
 
 /// Parsing: GCC's frontend phase but reading files.
 fn front_end(d: &RunData, ns: i64) -> Vec<Node> {
-    let mut kids = files(d, "front");
+    let mut kids = files(d, "parse");
     let files_end = kids.len();
     kids.extend(
         d.parts
             .iter()
             .filter(|p| {
-                p.phase == "front"
+                p.phase == "parse"
                     && p.ns > 0
                     && matches!(
                         p.part.as_str(),
                         "garbage collection" | "gnumonic" | "not divided"
                     )
             })
-            .map(|p| part_node(d, "front", p)),
+            .map(|p| part_node(d, "parse", p)),
     );
     // What rounding the samples' parts loses goes to the largest file of the project.
     let left = ns - kids.iter().map(|k| k.ns).sum::<i64>();
@@ -1087,21 +1096,27 @@ fn front_end(d: &RunData, ns: i64) -> Vec<Node> {
     {
         kids[i].ns += left;
     }
-    listed_of("front", &mut kids);
-    with_rest(ns, &mut kids, "front/rest", "not attributed", "front_rest");
+    listed_of("parse", &mut kids);
+    with_rest(ns, &mut kids, "parse/rest", "not attributed", "parse_rest");
     kids
 }
 
 fn optimization(d: &RunData, ns: i64) -> Vec<Node> {
-    let mut kids = files(d, "back");
+    let mut kids = files(d, "optimization");
     kids.extend(
         d.parts
             .iter()
-            .filter(|p| p.phase == "back" && p.ns > 0)
-            .map(|p| part_node(d, "back", p)),
+            .filter(|p| p.phase == "optimization" && p.ns > 0)
+            .map(|p| part_node(d, "optimization", p)),
     );
-    listed_of("back", &mut kids);
-    with_rest(ns, &mut kids, "back/rest", "outside any pass", "back_rest");
+    listed_of("optimization", &mut kids);
+    with_rest(
+        ns,
+        &mut kids,
+        "optimization/rest",
+        "outside any pass",
+        "optimization_rest",
+    );
     kids
 }
 
@@ -1168,7 +1183,7 @@ fn in_file(d: &RunData, phase: &'static str, file: &str, at: &str) -> Vec<Node> 
     let Some(rows) = d.lines.get(&(phase.to_owned(), file.to_owned())) else {
         return Vec::new();
     };
-    let back = phase == "back";
+    let back = phase == "optimization";
     let mut out = Vec::new();
     let declared: Vec<&LineRow> = rows.iter().filter(|r| r.part == "declarations").collect();
     if !declared.is_empty() {
@@ -1284,10 +1299,10 @@ struct ChainRow {
     name: Option<String>,
     arguments: Option<String>,
     template: Option<String>,
-    front_ns: i64,
+    parse_ns: i64,
     est_ns: i64,
     samples: i64,
-    back_ns: i64,
+    passes_ns: i64,
     units: i64,
 }
 
@@ -1359,8 +1374,8 @@ fn chains(key: &str, label: &str, kind: &'static str, rows: &[ChainRow]) -> Node
                 }
             };
             let acc = &mut accs[a];
-            acc.front += r.front_ns;
-            acc.back += r.back_ns;
+            acc.front += r.parse_ns;
+            acc.back += r.passes_ns;
             acc.est += r.est_ns;
             acc.samples += r.samples;
             acc.units = acc.units.max(r.units);
@@ -1383,8 +1398,8 @@ fn chains(key: &str, label: &str, kind: &'static str, rows: &[ChainRow]) -> Node
             .filter(|k| k.ns > 0)
             .collect();
         by_size(&mut kids);
-        let front = acc.front + kids.iter().filter_map(|k| k.front_ns).sum::<i64>();
-        let back = acc.back + kids.iter().filter_map(|k| k.back_ns).sum::<i64>();
+        let front = acc.front + kids.iter().filter_map(|k| k.parse_ns).sum::<i64>();
+        let back = acc.back + kids.iter().filter_map(|k| k.passes_ns).sum::<i64>();
         let est = acc.est + kids.iter().map(|k| k.est_ns).sum::<i64>();
         let samples = acc.samples + kids.iter().map(|k| k.samples).sum::<i64>();
         let mut n = match acc.row {
@@ -1408,8 +1423,8 @@ fn chains(key: &str, label: &str, kind: &'static str, rows: &[ChainRow]) -> Node
             }
             None => node(id, "", "root", "requests", front + back),
         };
-        n.front_ns = Some(front);
-        n.back_ns = Some(back);
+        n.parse_ns = Some(front);
+        n.passes_ns = Some(back);
         n.est_ns = est;
         n.samples = samples;
         n.children = Some(kids);
@@ -1487,7 +1502,11 @@ fn ways(d: &RunData, phase: &'static str, line: &Node, rows: &[WayRow]) -> Vec<N
             ..node(
                 id,
                 instance_name(r.name.as_deref(), r.arguments.as_deref()),
-                if phase == "back" { "fn" } else { "request" },
+                if phase == "optimization" {
+                    "fn"
+                } else {
+                    "request"
+                },
                 what,
                 ns,
             )
@@ -1718,10 +1737,10 @@ fn spawn(
     })
 }
 
-/// A phase of the tree ("front", "back") as the view caused tells it.
+/// A phase of the tree ("parse", "optimization") as the view caused tells it.
 fn caused(phase: &str) -> &'static str {
     match phase {
-        "front" => "parse",
+        "parse" => "parse",
         _ => "passes",
     }
 }
@@ -1734,12 +1753,15 @@ async fn load(ctx: &SessionContext, run: &str) -> Result<RunData> {
     let front = spawn(
         ctx,
         named_sql("caused_files")?,
-        vec![("unit", run.to_owned()), ("phase", caused("front").into())],
+        vec![("unit", run.to_owned()), ("phase", caused("parse").into())],
     );
     let back = spawn(
         ctx,
         named_sql("caused_files")?,
-        vec![("unit", run.to_owned()), ("phase", caused("back").into())],
+        vec![
+            ("unit", run.to_owned()),
+            ("phase", caused("optimization").into()),
+        ],
     );
     let lines = spawn(ctx, format!("{PICKED}{LINES}"), r());
     let whole = spawn(ctx, named_sql("whole_passes")?, r());
@@ -1792,7 +1814,7 @@ async fn load(ctx: &SessionContext, run: &str) -> Result<RunData> {
             });
         }
     }
-    for (phase, h) in [("front", front), ("back", back)] {
+    for (phase, h) in [("parse", front), ("optimization", back)] {
         let mut rows = Vec::new();
         for b in &join(h).await? {
             let (file, name, project, nowhere) = (
@@ -1965,9 +1987,9 @@ mod tests {
     #[test]
     fn items_go_into_a_list_after_the_kinds_of_work() {
         let mut kids = vec![
-            node("a/x".into(), "x", "header", "file_front", 5),
+            node("a/x".into(), "x", "header", "file_parse", 5),
             node("a/p".into(), "p", "part", "preprocessing", 3),
-            node("a/~outside".into(), "o", "list", "outside_files_front", 2),
+            node("a/~outside".into(), "o", "list", "outside_files_parse", 2),
         ];
         kids[0].list_of = "files of the project";
         listed_of("a", &mut kids);
@@ -1984,7 +2006,7 @@ mod tests {
             Of::Compile,
             &[
                 p("unit", "3"),
-                p("below", "front"),
+                p("below", "parse"),
                 p("depth", "1"),
                 p("least", "0.01"),
             ],
@@ -1995,7 +2017,7 @@ mod tests {
             Ask {
                 of: Of::Compile,
                 run: "3".into(),
-                below: "front".into(),
+                below: "parse".into(),
                 depth: Some(1),
                 least: 0.01
             }

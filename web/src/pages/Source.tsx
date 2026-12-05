@@ -26,7 +26,7 @@ interface FileRow {
   header: boolean;
   own_ns: number | null;
   est_ns: number | null;
-  est_samples: number | null;
+  samples: number | null;
 }
 
 interface PartRow {
@@ -35,8 +35,8 @@ interface PartRow {
   end_line: number | null;
   function: string | null;
   name: string | null;
-  front_ns: number;
-  back_ns: number;
+  parse_ns: number;
+  passes_ns: number;
   est_ns: number;
   samples: number;
   instances: number;
@@ -77,7 +77,7 @@ const KEPT: Record<string, string> = {
 
 const REQUESTED = "What this line requests first: the time parsing the instances of templates and what they need, and optimizing the functions among them, in the units where this line requests them first";
 
-const requestTime = (r: PartRow) => partlyEstimated(r.front_ns + r.back_ns, r.est_ns, r.samples);
+const requestTime = (r: PartRow) => partlyEstimated(r.parse_ns + r.passes_ns, r.est_ns, r.samples);
 
 export function SourcePage({ file, unit }: { file: string; unit: string }) {
   const rows = useNamed<FileRow>("source", { file });
@@ -120,14 +120,14 @@ export function SourcePage({ file, unit }: { file: string; unit: string }) {
       const b = bodies.get(p.line) ?? { start: p.line, end: p.end_line ?? p.line, names: [], function: p.function, front: 0, back: 0 };
       b.names.push(p.name ?? "?");
       b.end = Math.max(b.end, p.end_line ?? p.line);
-      b.front += p.front_ns;
-      b.back += p.back_ns;
+      b.front += p.parse_ns;
+      b.back += p.passes_ns;
       bodies.set(p.line, b);
     }
-    const lines = new Map(parts.filter((p) => p.part === "requests" && p.line !== null && p.front_ns + p.back_ns > 0).map((p) => [p.line!, p]));
+    const lines = new Map(parts.filter((p) => p.part === "requests" && p.line !== null && p.parse_ns + p.passes_ns > 0).map((p) => [p.line!, p]));
     const byLine = new Map<number, IncludeRow[]>();
     for (const i of includes) byLine.set(i.line, [...(byLine.get(i.line) ?? []), i]);
-    const sum = (part: string) => parts.filter((p) => p.part === part).reduce((a, p) => a + p.front_ns, 0);
+    const sum = (part: string) => parts.filter((p) => p.part === part).reduce((a, p) => a + p.parse_ns, 0);
     const declarations = parts.find((p) => p.part === "declarations");
     return {
       text: text.map((t) => t.text).join("\n"),
@@ -136,7 +136,7 @@ export function SourcePage({ file, unit }: { file: string; unit: string }) {
       requests: lines,
       includes: byLine,
       reading: sum("reading"),
-      declarations: declarations?.front_ns ?? 0,
+      declarations: declarations?.parse_ns ?? 0,
       declarationsEst: declarations?.est_ns ?? 0,
       declarationsSamples: declarations?.samples ?? 0,
     };
@@ -177,7 +177,7 @@ export function SourcePage({ file, unit }: { file: string; unit: string }) {
     }
     const rows: ListedLine[] = [
       ...shown.map((b) => ({ line: b.start, kind: "body" as const, label: b.names[0] ?? "?", front: b.front, back: b.back, estimated: false, time: dur(b.front + b.back) })),
-      ...[...data.requests].map(([l, r]) => ({ line: l, kind: "requests" as const, label: data.lines[l - 1]?.trim() ?? "", front: r.front_ns, back: r.back_ns, estimated: r.est_ns * 2 > r.front_ns, time: requestTime(r) })),
+      ...[...data.requests].map(([l, r]) => ({ line: l, kind: "requests" as const, label: data.lines[l - 1]?.trim() ?? "", front: r.parse_ns, back: r.passes_ns, estimated: r.est_ns * 2 > r.parse_ns, time: requestTime(r) })),
       ...[...data.includes].map(([l, incs]) => {
         const read = incs.reduce((a, i) => a + i.read, 0);
         const skipped = incs.reduce((a, i) => a + i.skipped, 0);
@@ -194,7 +194,7 @@ export function SourcePage({ file, unit }: { file: string; unit: string }) {
   const unitName = units.find((u) => u.unit === unit)?.name;
   const times = f.header ? `#/headers/${file}` : units.length === 1 ? `#/units/${units[0].unit}` : `#/units?q=${encodeURIComponent(f.path)}`;
   const own = () => {
-    if (f.header && !unit && f.own_ns !== null) return partlyEstimated(f.own_ns, f.est_ns ?? 0, f.est_samples ?? 0);
+    if (f.header && !unit && f.own_ns !== null) return partlyEstimated(f.own_ns, f.est_ns ?? 0, f.samples ?? 0);
     if (!data) return "";
     return dur(data.reading + data.declarations + [...data.bodies.values()].reduce((a, b) => a + b.front + b.back, 0));
   };
@@ -319,7 +319,7 @@ function LineBar({ file, line, data, unit, unitName, body, onClose }: { file: st
         <Fact value={dur(sum((b) => b.front))} label="bodies" title="Parsing the bodies of the functions defined here (those that are not instances of templates)" />
         <Fact value={dur(sum((b) => b.back))} label="optimization" title="Optimizing the functions defined here, but instances of templates, which are where they are requested first" />
         <Fact
-          value={dur([...data.requests.values()].reduce((a, r) => a + r.front_ns + r.back_ns, 0))}
+          value={dur([...data.requests.values()].reduce((a, r) => a + r.parse_ns + r.passes_ns, 0))}
           label="requested by its lines"
           kind="aside"
           title="Apart from its own time: what its lines request first (the time parsing instances of templates and what they need, and optimizing the functions among them), which depends on what was requested before"
@@ -368,8 +368,8 @@ function LineBar({ file, line, data, unit, unitName, body, onClose }: { file: st
       {r && (
         <>
           <Fact value={requestTime(r)} label="requested here" title={REQUESTED} />
-          <Fact value={partlyEstimated(r.front_ns, r.est_ns, r.samples)} label="parsing" title="Of it, the time parsing the instances and what they need" />
-          {r.back_ns > 0 && <Fact value={dur(r.back_ns)} label="optimization" title="Of it, optimizing the functions among them" />}
+          <Fact value={partlyEstimated(r.parse_ns, r.est_ns, r.samples)} label="parsing" title="Of it, the time parsing the instances and what they need" />
+          {r.passes_ns > 0 && <Fact value={dur(r.passes_ns)} label="optimization" title="Of it, optimizing the functions among them" />}
           <Fact value={r.instances} label={r.instances === 1 ? "instance" : "instances"} />
         </>
       )}

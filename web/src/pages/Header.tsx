@@ -14,12 +14,12 @@ interface HeaderRow {
   file: string;
   path: string;
   spelled: string | null;
-  front_ns: number;
+  preprocess_ns: number;
+  parse_ns: number;
   est_ns: number;
-  est_samples: number;
+  samples: number;
   passes_ns: number;
   units: number;
-  reading_ns: number;
   files: number;
   bytes: number | null;
   all_units: number;
@@ -31,7 +31,7 @@ export function HeaderPage({ file, compile }: { file: string; compile: number })
   if (rows === null) return <div className="splash loading muted">Loading…</div>;
   const h = rows[0];
   if (!h) return <NotFound />;
-  const own = h.front_ns + h.passes_ns;
+  const own = h.preprocess_ns + h.parse_ns + h.passes_ns;
   return (
     <div className="page">
       <PageHead kind="header" title={h.path} mono views={<FileViews times={`#/headers/${file}`} source={sourceHref(file)} shown="times" />} />
@@ -39,7 +39,7 @@ export function HeaderPage({ file, compile }: { file: string; compile: number })
         title="Preprocessing, parsing and optimization"
         aside={
           <span className="head-value" title="Preprocessing and parsing the file, without the files it includes (reading it, its functions' bodies and what it declares), and optimizing the functions defined in it; summed over units; not the instances of templates its lines request, which are where they are requested first">
-            {partlyEstimated(own, h.est_ns, h.est_samples)}
+            {partlyEstimated(own, h.est_ns, h.samples)}
           </span>
         }
       >
@@ -50,7 +50,7 @@ export function HeaderPage({ file, compile }: { file: string; compile: number })
             facts={
               <>
                 <Fact value={`${h.units} of ${h.all_units}`} label="units" title="Units whose includes lead to it" />
-                <Fact value={dur(h.reading_ns)} label="reading" title="Of it, preprocessing (and lexing) the file" />
+                <Fact value={dur(h.preprocess_ns)} label="preprocessing" title="Of it, preprocessing (and lexing) the file" />
                 {h.passes_ns > 0 && <Fact value={dur(h.passes_ns)} label="optimization" title="Of it, optimizing the functions defined in it, but templates' instances; a function inlined into another is optimized as part of that one" />}
                 <Fact value={h.files} label="files" title="Files its includes lead to, in any unit" />
                 <Fact value={h.bytes !== null ? size(h.bytes) : "unknown"} label="size" title="Size of the file" />

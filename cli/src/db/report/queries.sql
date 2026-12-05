@@ -8,7 +8,7 @@
 
 -- name: build
 -- The build as a whole, and what makes its measurements less than whole.
-select t.*, t.preprocess_ns + t.parse_ns as front_ns, h.*, b.wall_ns, b.finished, b.exit_code, b.exit_signal,
+select t.*, h.*, b.wall_ns, b.finished, b.exit_code, b.exit_signal,
        b.cpus, b.ccache, b.busy_ns, b.max_parallelism, b.max_concurrent_rss_bytes,
        case when b.busy_ns = 0 then 0.0 else cast(b.units_wall_ns as double) / b.busy_ns end as average_parallelism,
        (select count(*) from unreadable_records) as unreadable_records,
@@ -19,8 +19,8 @@ from scope_totals t cross join data_health h cross join build b;
 
 -- name: units
 -- Every unit of the build, also those the report leaves out, when it ran,
--- with its preprocessing, parsing (front_ns) and optimization phases
--- (back_ns): for the build's timeline. Compiles of a source are told apart
+-- with its preprocessing, parsing and optimization phases: for the build's
+-- timeline. Compiles of a source are told apart
 -- by their options.
 with read as (
   select unit, sum(self_ns) as ns from include_nodes group by unit
@@ -28,7 +28,7 @@ with read as (
 parts as (
   select p.unit,
          sum(case when g.stage = 'frontend' then p.ns else 0 end) as frontend_ns,
-         sum(case when g.stage = 'optimization' then p.ns else 0 end) as back_ns
+         sum(case when g.stage = 'optimization' then p.ns else 0 end) as optimization_ns
   from unit_phases p left join phase_stages g on g.phase = p.phase
   group by p.unit
 )
@@ -36,8 +36,8 @@ select cast(r.unit as varchar) as unit, n.name, cast(r.source as varchar) as sou
        f.display as source_name, array_to_string(r.options, ' ') as options, r.variant,
        r.start_ns, r.end_ns, r.end_ns - r.start_ns as wall_ns, r.share_ns, r.peak_rss_bytes, r.errors,
        r.unit in (select unit from scope_units) as in_report,
-       coalesce(d.ns, 0) as preprocess_ns, coalesce(p.frontend_ns, 0) - coalesce(d.ns, 0) as front_ns,
-       coalesce(p.back_ns, 0) as back_ns
+       coalesce(d.ns, 0) as preprocess_ns, coalesce(p.frontend_ns, 0) - coalesce(d.ns, 0) as parse_ns,
+       coalesce(p.optimization_ns, 0) as optimization_ns
 from units r
 join report.unit_names n on n.unit = r.unit
 left join report.file_names f on f.file = r.source
@@ -92,8 +92,8 @@ with leads as (
   from include_reach r join scope_units s on s.unit = r.unit
   where r.file = $file and r.below <> r.file
 )
-select cast(h.file as varchar) as file, n.display as path, sp.spelled, h.preprocess_ns + h.parse_ns as front_ns,
-       h.est_ns, h.samples as est_samples, h.passes_ns, h.units as units, h.preprocess_ns as reading_ns,
+select cast(h.file as varchar) as file, n.display as path, sp.spelled, h.preprocess_ns, h.parse_ns,
+       h.est_ns, h.samples, h.passes_ns, h.units,
        (select files from leads) as files, h.bytes, (select count(*) from scope_units) as all_units
 from header_cost h
 join report.file_names n on n.file = h.file
@@ -104,16 +104,17 @@ where h.file = $file;
 -- What of a header ($file) alone each unit took: reading it, parsing it, and
 -- optimizing its functions.
 with own as (
-  select i.unit, sum(i.self_ns) as front_ns, cast(0 as bigint) as back_ns
+  select i.unit, sum(i.self_ns) as preprocess_ns, cast(0 as bigint) as parse_ns, cast(0 as bigint) as passes_ns
   from include_nodes i join scope_units s on s.unit = i.unit
   where i.file = $file
   group by i.unit
   union all
-  select t.unit, t.parse_ns, t.passes_ns
+  select t.unit, 0, t.parse_ns, t.passes_ns
   from file_itself t
   where t.file = $file
 )
-select cast(o.unit as varchar) as unit, n.name, sum(o.front_ns) as front_ns, sum(o.back_ns) as back_ns
+select cast(o.unit as varchar) as unit, n.name, sum(o.preprocess_ns) as preprocess_ns, sum(o.parse_ns) as parse_ns,
+       sum(o.passes_ns) as passes_ns
 from own o join report.unit_names n on n.unit = o.unit
 group by o.unit, n.name
 order by 1;
@@ -127,9 +128,9 @@ with rows as (
 )
 select cast(d.function as varchar) as function, d.name, cast(d.file as varchar) as file, n.display as path, d.line,
        d.declared_inline, cast(t.template as varchar) as template, t.name as template_name, t.is_template,
-       (select coalesce(sum(c.parse_ns), 0) from unit_function_cost c where c.function = d.function) as body_ns,
+       (select coalesce(sum(c.parse_ns), 0) from unit_function_cost c where c.function = d.function) as parse_ns,
        (select count(distinct c.unit) from unit_function_cost c where c.function = d.function and c.parse_ns > 0)
-         as body_units,
+         as parse_units,
        (select coalesce(sum(passes_ns), 0) from rows) as passes_ns,
        (select count(distinct case when passes_ns > 0 then unit end) from rows) as passes_units,
        (select coalesce(sum(main_ns), 0) from rows) as main_ns,
@@ -147,7 +148,7 @@ where d.function = $function;
 
 -- name: function_units
 -- What each unit took for a function ($function): its body and optimizing it.
-select cast(c.unit as varchar) as unit, n.name, sum(c.parse_ns) as front_ns, sum(c.passes_ns) as back_ns
+select cast(c.unit as varchar) as unit, n.name, sum(c.parse_ns) as parse_ns, sum(c.passes_ns) as passes_ns
 from unit_function_cost c
 join report.unit_names n on n.unit = c.unit
 where c.function = $function
@@ -195,7 +196,7 @@ with kinds as (
 select cast(t.template as varchar) as template, t.name, cast(t.file as varchar) as file, f.display as path,
        (select min(i.line) from instances i where i.template = t.template and i.file = t.file) as line,
        coalesce((select kind from kinds where kind <> 'match' order by n desc, kind limit 1), 'match') as kind,
-       t.self_est_ns as own_est_ns, t.incl_est_ns as est_ns, t.samples, t.passes_ns, t.units as units, t.instances,
+       t.self_est_ns, t.incl_est_ns, t.samples, t.passes_ns, t.units, t.instances,
        (select count(*) from scope_units) as all_units
 from template_cost t
 left join report.file_names f on f.file = t.file
@@ -213,12 +214,12 @@ with nodes as (
   where i.template = $template
 ),
 optimized as (
-  select n.instance, min(f.function) as function, sum(f.passes_ns) as back_ns
+  select n.instance, min(f.function) as function, sum(f.passes_ns) as passes_ns
   from nodes n join unit_functions f on f.unit = n.unit and f.request_node = n.node
   group by n.instance
 )
 select cast(n.instance as varchar) as instance, i.kind, i.name, i.arguments, cast(o.function as varchar) as function,
-       sum(n.est_ns) as front_ns, sum(n.samples) as samples, coalesce(min(o.back_ns), 0) as back_ns,
+       sum(n.est_ns) as parse_ns, sum(n.samples) as samples, coalesce(min(o.passes_ns), 0) as passes_ns,
        count(distinct n.unit) as units
 from nodes n
 join instances i on i.instance = n.instance
@@ -277,8 +278,8 @@ order by 1;
 -- A line ($file, $line) that requests instances: as request_lines has it.
 with lines as (
   select c.file, c.line,
-         sum(case when c.phase = 'parse' then c.ns else 0 end) as front_ns,
-         sum(case when c.phase = 'passes' then c.ns else 0 end) as back_ns,
+         sum(case when c.phase = 'parse' then c.ns else 0 end) as parse_ns,
+         sum(case when c.phase = 'passes' then c.ns else 0 end) as passes_ns,
          sum(c.est_ns) as est_ns, sum(c.samples) as samples, count(distinct c.unit) as units,
          min(c.function) as function
   from caused c
@@ -286,7 +287,7 @@ with lines as (
   group by c.file, c.line
 )
 select cast(l.file as varchar) as file, n.display as path, n.project, l.line, t.text, d.name as function,
-       l.front_ns, l.back_ns, l.est_ns, l.samples, l.units, (select count(*) from scope_units) as all_units
+       l.parse_ns, l.passes_ns, l.est_ns, l.samples, l.units, (select count(*) from scope_units) as all_units
 from lines l
 join report.file_names n on n.file = l.file
 left join source_lines t on t.file = l.file and t.line = l.line
@@ -295,7 +296,7 @@ left join functions d on d.function = l.function;
 -- name: pass_units
 -- A pass ($pass) in each unit: its time with the passes nested in it
 -- (without garbage collection), and how many times it ran.
-select cast(r.unit as varchar) as unit, n.name, sum(r.self_ns) as front_ns, cast(0 as bigint) as back_ns,
+select cast(r.unit as varchar) as unit, n.name, sum(r.self_ns) as passes_ns,
        sum(case when r.pass = $pass then r.count else 0 end) as count
 from unit_passes r
 join scope_units s on s.unit = r.unit
@@ -347,7 +348,7 @@ order by 1;
 -- keeps what is in it, and its own time as the Headers list has it where it
 -- is a header.
 select cast(f.file as varchar) as file, n.display as path, n.project, f.kept,
-       h.file is not null as header, h.own_ns, h.est_ns, h.samples as est_samples
+       h.file is not null as header, h.own_ns, h.est_ns, h.samples
 from files f
 join report.file_names n on n.file = f.file
 left join header_cost h on h.file = f.file
@@ -390,7 +391,7 @@ firsts as (
 select 'body' as part, f.line, max(f.end_line) as end_line,
        cast(coalesce(min(case when w.itself then f.function end), min(f.function)) as varchar) as function,
        coalesce(min(case when w.itself then d.name end), min(d.name)) as name,
-       sum(w.parse_ns) as front_ns, sum(w.passes_ns) as back_ns,
+       sum(w.parse_ns) as parse_ns, sum(w.passes_ns) as passes_ns,
        cast(0 as bigint) as est_ns, cast(0 as bigint) as samples, cast(0 as bigint) as instances
 from unit_functions f
 join picked k on k.unit = f.unit

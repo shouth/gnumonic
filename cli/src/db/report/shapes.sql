@@ -15,7 +15,7 @@ order by phase_order;
 
 -- name: compile_parts
 -- What of the compile time no file of the source is the cause of, by phase
--- ('front', 'back'): reading files (preprocessing, of the project's files and
+-- ('parse', 'optimization'): reading files (preprocessing, of the project's files and
 -- the others), garbage collection, gnumonic's own, what samples do not divide,
 -- and passes on whole units.
 -- Of one unit ($unit), or of all the report's ('').
@@ -25,7 +25,7 @@ read as (
   from include_nodes i join picked s on s.unit = i.unit
 ),
 phases as (
-  select p.unit, case when g.stage = 'frontend' then 'front' else 'back' end as phase, p.gc_ns, p.overhead_ns
+  select p.unit, case when g.stage = 'frontend' then 'parse' else 'optimization' end as phase, p.gc_ns, p.overhead_ns
   from unit_phases p join picked s on s.unit = p.unit
   join phase_stages g on g.phase = p.phase
 ),
@@ -36,7 +36,7 @@ whole as (
   left join (select unit, pass, sum(ns) as ns from function_passes group by unit, pass) f
     on f.unit = p.unit and f.pass = p.pass
 )
-select 'front' as phase, case when n.project then 'project headers' else 'headers from outside' end as part,
+select 'parse' as phase, case when n.project then 'project headers' else 'headers from outside' end as part,
        sum(r.self_ns) as ns, count(distinct r.unit) as units
 from read r join report.file_names n on n.file = r.file
 group by 1, 2
@@ -45,10 +45,10 @@ select phase, 'garbage collection', sum(gc_ns), count(distinct case when gc_ns >
 union all
 select phase, 'gnumonic', sum(overhead_ns), count(distinct case when overhead_ns > 0 then unit end) from phases group by phase
 union all
-select 'front', 'not divided', sum(r.undivided_ns), count(distinct case when r.undivided_ns > 0 then r.unit end)
+select 'parse', 'not divided', sum(r.undivided_ns), count(distinct case when r.undivided_ns > 0 then r.unit end)
 from units r join picked s on s.unit = r.unit
 union all
-select 'back', 'passes on whole units', sum(ns), count(distinct unit) from whole where ns > 0
+select 'optimization', 'passes on whole units', sum(ns), count(distinct unit) from whole where ns > 0
 order by 1, 2;
 
 -- name: caused_files
@@ -142,17 +142,17 @@ map as (
   select e.to_file from report.include_edges e join include_directives d on d.from_file = e.from_file and d.to_file = e.to_file join picked s on s.unit = d.unit
 ),
 own as (
-  select unit, file, sum(front_ns) as front_ns, sum(back_ns) as back_ns from (
-    select i.unit, i.file, i.self_ns as front_ns, 0 as back_ns from include_nodes i join picked s on s.unit = i.unit
+  select unit, file, sum(frontend_ns) as frontend_ns, sum(passes_ns) as passes_ns from (
+    select i.unit, i.file, i.self_ns as frontend_ns, 0 as passes_ns from include_nodes i join picked s on s.unit = i.unit
     union all
     select t.unit, t.file, t.parse_ns, t.passes_ns from file_itself t join picked s on s.unit = t.unit
   ) x group by unit, file
 ),
 itself as (
-  select file, sum(front_ns) as front_ns, sum(back_ns) as back_ns from own group by file
+  select file, sum(frontend_ns) as frontend_ns, sum(passes_ns) as passes_ns from own group by file
 ),
 below as (
-  select r.file, sum(o.front_ns) as front_ns, sum(o.back_ns) as back_ns
+  select r.file, sum(o.frontend_ns) as frontend_ns, sum(o.passes_ns) as passes_ns
   from include_reach r
   join own o on o.unit = r.unit and o.file = r.below
   where r.file in (select file from map) and r.unit in (select unit from picked)
@@ -161,7 +161,7 @@ below as (
 units_of as (
   select r.source as file,
          sum(p.ns - p.gc_ns - p.overhead_ns) as ns,
-         sum(case when g.stage = 'optimization' then p.ns - p.gc_ns - p.overhead_ns else 0 end) as back_ns,
+         sum(case when g.stage = 'optimization' then p.ns - p.gc_ns - p.overhead_ns else 0 end) as optimization_ns,
          count(distinct r.unit) as units
   from units r join picked s on s.unit = r.unit join unit_phases p on p.unit = r.unit
   left join phase_stages g on g.phase = p.phase
@@ -171,10 +171,10 @@ units_of as (
 select cast(m.file as varchar) as file, n.display as name,
        sp.spelled,
        u.file is not null as source,
-       coalesce(u.ns, b.front_ns + b.back_ns, 0) as value,
-       coalesce(u.ns, i.front_ns + i.back_ns, 0) as own,
-       coalesce(u.back_ns, b.back_ns, 0) as back,
-       coalesce(u.back_ns, i.back_ns, 0) as back_own
+       coalesce(u.ns, b.frontend_ns + b.passes_ns, 0) as value,
+       coalesce(u.ns, i.frontend_ns + i.passes_ns, 0) as own,
+       coalesce(u.optimization_ns, b.passes_ns, 0) as optimization,
+       coalesce(u.optimization_ns, i.passes_ns, 0) as optimization_own
 from map m
 join report.file_names n on n.file = m.file
 left join units_of u on u.file = m.file
@@ -209,7 +209,7 @@ with code as (
   group by f.function
 )
 select cast(c.function as varchar) as function, c.name, cast(c.file as varchar) as file,
-       c.parse_ns as front_ns, c.passes_ns, c.units as units,
+       c.parse_ns, c.passes_ns, c.units,
        coalesce(k.insns, 0) as insns, coalesce(k.code_units, 0) as code_units,
        coalesce(k.inlined_insns, 0) as inlined_insns, coalesce(k.inlined_copies, 0) as inlined_copies,
        coalesce(k.inlined_units, 0) as inlined_units
@@ -221,7 +221,7 @@ order by 1;
 -- samples, without the instances they request) and optimizing those that are
 -- functions; est_ns and samples are with what they request.
 select cast(t.template as varchar) as template, t.name, cast(t.file as varchar) as file,
-       t.self_est_ns as own_est_ns, t.incl_est_ns as est_ns, t.samples, t.passes_ns, t.units as units, t.instances
+       t.self_est_ns, t.incl_est_ns, t.samples, t.passes_ns, t.units, t.instances
 from template_cost t
 order by 1;
 
@@ -231,8 +231,8 @@ order by 1;
 -- them, their functions' bodies, what they declare; est_ns of it estimated)
 -- and optimizing their functions; one from outside also as the project
 -- includes it (<vector>).
-select cast(h.file as varchar) as file, n.display as path, sp.spelled, h.preprocess_ns + h.parse_ns as front_ns,
-       h.est_ns, h.samples as est_samples, h.passes_ns, h.units as units
+select cast(h.file as varchar) as file, n.display as path, sp.spelled, h.preprocess_ns, h.parse_ns,
+       h.est_ns, h.samples, h.passes_ns, h.units
 from header_cost h
 join report.file_names n on n.file = h.file
 left join report.file_spelled sp on sp.file = h.file
@@ -244,8 +244,8 @@ order by 1;
 -- end (est_ns of it estimated) and optimizing them.
 with lines as (
   select c.file, c.line,
-         sum(case when c.phase = 'parse' then c.ns else 0 end) as front_ns,
-         sum(case when c.phase = 'passes' then c.ns else 0 end) as back_ns,
+         sum(case when c.phase = 'parse' then c.ns else 0 end) as parse_ns,
+         sum(case when c.phase = 'passes' then c.ns else 0 end) as passes_ns,
          sum(c.est_ns) as est_ns, sum(c.samples) as samples, count(distinct c.unit) as units,
          min(c.function) as function
   from caused c
@@ -253,7 +253,7 @@ with lines as (
   group by c.file, c.line
 )
 select cast(l.file as varchar) as file, n.display as path, l.line, t.text, d.name as function,
-       l.front_ns, l.back_ns, l.est_ns, l.samples, l.units
+       l.parse_ns, l.passes_ns, l.est_ns, l.samples, l.units
 from lines l
 join report.file_names n on n.file = l.file
 left join source_lines t on t.file = l.file and t.line = l.line
@@ -308,8 +308,8 @@ nodes as (
 ),
 ways as (
   select n.path_id, min(case when n.top then null else p.path_id end) as parent, min(n.instance) as instance,
-         sum(n.outside_est_ns + coalesce(b.front_ns, 0)) as front_ns, sum(n.outside_est_ns) as est_ns,
-         sum(n.outside_samples) as samples, sum(coalesce(b.back_ns, 0)) as back_ns, count(distinct n.unit) as units
+         sum(n.outside_est_ns + coalesce(b.parse_ns, 0)) as parse_ns, sum(n.outside_est_ns) as est_ns,
+         sum(n.outside_samples) as samples, sum(coalesce(b.passes_ns, 0)) as passes_ns, count(distinct n.unit) as units
   from nodes n
   left join request_nodes p on p.unit = n.unit and p.node = n.parent
   left join report.node_bodies b on b.unit = n.unit and b.node = n.node
@@ -317,7 +317,7 @@ ways as (
 )
 select cast(w.path_id as varchar) as path, cast(w.parent as varchar) as parent, cast(w.instance as varchar) as instance,
        i.kind, i.name, i.arguments, cast(i.template as varchar) as template,
-       w.front_ns, w.est_ns, w.samples, w.back_ns, w.units
+       w.parse_ns, w.est_ns, w.samples, w.passes_ns, w.units
 from ways w left join instances i on i.instance = w.instance
 order by 1;
 
@@ -341,8 +341,8 @@ nodes as (
 ),
 ways as (
   select n.path_id, min(case when n.top then null else p.path_id end) as parent, min(n.instance) as instance,
-         sum(n.outside_est_ns + coalesce(b.front_ns, 0)) as front_ns, sum(n.outside_est_ns) as est_ns,
-         sum(n.outside_samples) as samples, sum(coalesce(b.back_ns, 0)) as back_ns, count(distinct n.unit) as units
+         sum(n.outside_est_ns + coalesce(b.parse_ns, 0)) as parse_ns, sum(n.outside_est_ns) as est_ns,
+         sum(n.outside_samples) as samples, sum(coalesce(b.passes_ns, 0)) as passes_ns, count(distinct n.unit) as units
   from nodes n
   left join request_nodes p on p.unit = n.unit and p.node = n.parent
   left join report.node_bodies b on b.unit = n.unit and b.node = n.node
@@ -350,7 +350,7 @@ ways as (
 )
 select cast(w.path_id as varchar) as path, cast(w.parent as varchar) as parent, cast(w.instance as varchar) as instance,
        i.kind, i.name, i.arguments, cast(i.template as varchar) as template,
-       w.front_ns, w.est_ns, w.samples, w.back_ns, w.units
+       w.parse_ns, w.est_ns, w.samples, w.passes_ns, w.units
 from ways w left join instances i on i.instance = w.instance
 order by 1;
 
@@ -367,8 +367,8 @@ with nodes as (
 ),
 ways as (
   select n.path_id, min(case when n.top then null else p.path_id end) as parent, min(n.instance) as instance,
-         sum(n.outside_est_ns + coalesce(b.front_ns, 0)) as front_ns, sum(n.outside_est_ns) as est_ns,
-         sum(n.outside_samples) as samples, sum(coalesce(b.back_ns, 0)) as back_ns, count(distinct n.unit) as units
+         sum(n.outside_est_ns + coalesce(b.parse_ns, 0)) as parse_ns, sum(n.outside_est_ns) as est_ns,
+         sum(n.outside_samples) as samples, sum(coalesce(b.passes_ns, 0)) as passes_ns, count(distinct n.unit) as units
   from nodes n
   left join request_nodes p on p.unit = n.unit and p.node = n.parent
   left join report.node_bodies b on b.unit = n.unit and b.node = n.node
@@ -376,6 +376,6 @@ ways as (
 )
 select cast(w.path_id as varchar) as path, cast(w.parent as varchar) as parent, cast(w.instance as varchar) as instance,
        i.kind, i.name, i.arguments, cast(i.template as varchar) as template,
-       w.front_ns, w.est_ns, w.samples, w.back_ns, w.units
+       w.parse_ns, w.est_ns, w.samples, w.passes_ns, w.units
 from ways w left join instances i on i.instance = w.instance
 order by 1;

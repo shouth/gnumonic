@@ -74,8 +74,8 @@ export function LineList({ rows, line, onPick }: { rows: ListedLine[]; line: num
                 {total > 0 && (
                   <span className="ll-time">
                     <span className="ll-bar">
-                      <span className={"tone-front" + (r.estimated ? " hatched" : "")} style={{ width: `${(100 * r.front) / most}%` }} />
-                      <span className="tone-back" style={{ width: `${(100 * r.back) / most}%` }} />
+                      <span className={"tone-parse" + (r.estimated ? " hatched" : "")} style={{ width: `${(100 * r.front) / most}%` }} />
+                      <span className="tone-optimization" style={{ width: `${(100 * r.back) / most}%` }} />
                     </span>
                     <span className="ll-value">{r.time}</span>
                   </span>

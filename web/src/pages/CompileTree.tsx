@@ -33,7 +33,7 @@ export const KINDS: Record<string, string> = {
   match: "Matching a template's arguments: overload resolution, partial specializations, aliases",
 };
 
-const frontAndBack = (n: FlameNode) => n.ref === "frontend" || n.ref === "backend";
+const frontAndBack = (n: FlameNode) => n.ref === "parsing" || n.ref === "optimization";
 
 /**
  * A tree the server builds, below a node, with what the chart shows of it: undefined till it comes, null for none. The
@@ -74,7 +74,7 @@ export function Tree({ root, facts, initiallyOpen = frontAndBack, fill = true }:
  */
 export function FileTree({ file, label, facts }: { file: string; label: string; facts: (root: FlameNode) => ReactNode }) {
   // The file's node in a phase, as the phase's: what is below it comes with it.
-  const phase = (p: "front" | "back", name: string, ref: string, title: string) =>
+  const phase = (p: "parse" | "optimization", name: string, ref: string, title: string) =>
     tree("compile", { unit: "", below: `${p}/file:${file}`, least: SHOWN }).then((a): FlameNode | null => {
       const n = treeOf(a, "");
       if (!n) return null;
@@ -82,7 +82,7 @@ export function FileTree({ file, label, facts }: { file: string; label: string; 
       return n;
     });
   const root = useAnswer(`file tree ${file} ${label}`, () =>
-    Promise.all([phase("front", "parsing", "frontend", "Parsing the bodies"), phase("back", "optimization", "backend", "The time of the optimization passes")]).then((phases) => {
+    Promise.all([phase("parse", "parsing", "parsing", "Parsing the bodies"), phase("optimization", "optimization", "optimization", "The time of the optimization passes")]).then((phases) => {
       const kids = phases.filter((n): n is FlameNode => n !== null && n.value > 0);
       if (kids.length === 0) return null;
       const r = node(label, "root", kids.reduce((a, c) => a + c.value, 0), undefined, kids);

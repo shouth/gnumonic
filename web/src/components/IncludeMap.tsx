@@ -522,8 +522,8 @@ export function IncludeMap({ m, graph, focus, single = false }: Props) {
           <rect className="ground" x={-1} y={-1} width={WIDE + 2} height={BOX + 2} rx={4} />
           <rect className="box" width={WIDE} height={BOX} rx={3} />
           <rect className="fill" width={Math.max(WIDE * share(n), 2)} height={BOX} rx={3} style={{ "--strength": `${FAINT + (100 - FAINT) * share(n)}%` } as CSSProperties} />
-          {n.back > 0 && (
-            <rect className="fill back" x={Math.max(WIDE * share(n), 2) * (1 - n.back / n.value)} width={Math.max(WIDE * share(n), 2) * (n.back / n.value)} height={BOX} rx={3} style={{ "--strength": `${FAINT + (100 - FAINT) * share(n)}%` } as CSSProperties} />
+          {n.optimization > 0 && (
+            <rect className="fill optimization" x={Math.max(WIDE * share(n), 2) * (1 - n.optimization / n.value)} width={Math.max(WIDE * share(n), 2) * (n.optimization / n.value)} height={BOX} rx={3} style={{ "--strength": `${FAINT + (100 - FAINT) * share(n)}%` } as CSSProperties} />
           )}
           {n.kind !== "source" && <rect className="over" width={Math.max(WIDE * share(n), 2)} height={BOX} rx={3} fill={`url(#${hatch})`} />}
           {n.kind !== "project" && <rect className="mark" x={-6} width={3} height={BOX} rx={1} />}
@@ -652,10 +652,10 @@ function Legend({ single, pairs }: { single: boolean; pairs: boolean }) {
       <span className="im-legend-set">
         <span className="im-legend-group">Time</span>
         <span title={"Preprocessing and parsing: of a header, reading it and all it includes, their functions' bodies and what they declare" + all + ", partly estimated from samples; of a unit, compiling it but the optimization phases"}>
-          <i className="im-swatch front" /> preprocessing and parsing
+          <i className="im-swatch parse" /> preprocessing and parsing
         </span>
         <span title={"Optimizing the functions defined in the files, but templates' instances, which are where they are requested first" + all + "; of a unit, its optimization phases"}>
-          <i className="im-swatch back" /> optimization
+          <i className="im-swatch optimization" /> optimization
         </span>
         <span title="A header's time is that of the files it includes too, which other headers include as well: the times of boxes overlap, and do not add up">
           <i className="im-swatch overlap" /> overlapping
@@ -773,13 +773,13 @@ function Selected(p: {
       {target.kind === "source" ? (
         <>
           <Fact value={dur(target.value)} label="compiling" title="Compiling its unit, without garbage collection and gnumonic's own time" />
-          <Fact value={dur(target.back)} label="optimization" title="Of it, the optimization phases: lowering, interprocedural passes, optimizing and generating code" />
+          <Fact value={dur(target.optimization)} label="optimization" title="Of it, the optimization phases: lowering, interprocedural passes, optimizing and generating code" />
         </>
       ) : (
         <>
           <Fact value={dur(target.own)} label="itself" title={"Preprocessing and parsing it, without what it includes (reading it, its functions' bodies and what it declares), and optimizing the functions defined in it" + (single ? "" : ", in all units") + "; partly estimated from samples"} />
           <Fact value={dur(target.value)} label="with includes" title={"The same for it and all it includes" + (single ? "" : ", in all units")} />
-          <Fact value={dur(target.back)} label="optimization" title="Of it with includes, optimizing the functions defined in them, but templates' instances; a function inlined into another is optimized as part of that one" />
+          <Fact value={dur(target.optimization)} label="optimization" title="Of it with includes, optimizing the functions defined in them, but templates' instances; a function inlined into another is optimized as part of that one" />
         </>
       )}
       {!single && <Fact value={target.units.size} label={target.units.size === 1 ? "unit" : "units"} />}

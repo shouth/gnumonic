@@ -34,7 +34,7 @@ export interface BuildRow {
   compile_ns: number;
   cpu_ns: number;
   gc_ns: number;
-  front_ns: number;
+  parse_ns: number;
   optimization_ns: number;
   precompiled: number;
   other_units: number;
@@ -63,8 +63,8 @@ interface UnitRow {
   errors: boolean;
   in_report: boolean;
   preprocess_ns: number;
-  front_ns: number;
-  back_ns: number;
+  parse_ns: number;
+  optimization_ns: number;
 }
 
 export function Overview({ b }: { b: BuildRow }) {
@@ -149,16 +149,16 @@ function unitsTree(units: UnitRow[], wall: number): FlameNode {
     n.link = `#/units/${r.unit}`;
     n.parts = [
       { value: r.preprocess_ns, tone: "pre" },
-      { value: r.front_ns, tone: "front" },
-      { value: r.back_ns, tone: "back" },
-      { value: Math.max(0, r.end_ns - r.start_ns - r.preprocess_ns - r.front_ns - r.back_ns), tone: "other" },
+      { value: r.parse_ns, tone: "parse" },
+      { value: r.optimization_ns, tone: "optimization" },
+      { value: Math.max(0, r.end_ns - r.start_ns - r.preprocess_ns - r.parse_ns - r.optimization_ns), tone: "other" },
     ];
     return n;
   };
   const byValue = (a: FlameNode, b: FlameNode) => b.value - a.value;
   const together = (label: string, kind: "source" | "group", children: FlameNode[], title: string) => {
     const n = node(label, kind, children.reduce((a, c) => a + c.value, 0), undefined, children.sort(byValue));
-    n.parts = (["pre", "front", "back", "other"] as const).map((tone, i) => ({ tone, value: children.reduce((a, c) => a + (c.parts?.[i].value ?? 0), 0) }));
+    n.parts = (["pre", "parse", "optimization", "other"] as const).map((tone, i) => ({ tone, value: children.reduce((a, c) => a + (c.parts?.[i].value ?? 0), 0) }));
     n.summed = true;
     n.title = title;
     return n;
