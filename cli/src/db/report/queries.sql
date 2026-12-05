@@ -8,20 +8,25 @@
 
 -- name: build
 -- The build as a whole, and what makes its measurements less than whole.
-select o.*, h.*, b.command, b.cwd, b.timevar_mode as timevars_mode,
+select t.*, t.preprocess_ns + t.parse_ns as front_ns, h.*, b.wall_ns, b.finished, b.exit_code, b.exit_signal,
+       b.cpus, b.ccache, b.busy_ns, b.max_parallelism, b.max_concurrent_rss_bytes,
+       case when b.busy_ns = 0 then 0.0 else cast(b.runs_wall_ns as double) / b.busy_ns end as average_parallelism,
+       (select count(*) from unreadable_records) as unreadable_records,
+       b.command, b.cwd, b.timevar_mode as timevars_mode,
        (select project_root from scope_settings) as project_root,
        (select count(*) from changed_files) as changed_files
-from build_overview o cross join data_health h cross join build b;
+from scope_totals t cross join data_health h cross join build b;
 
 -- name: runs
 -- Every compiler run of the build, also those the report leaves out, when it
 -- ran, with its front end and optimization: for the build's timeline.
 -- Compiles of a source are told apart by their options.
 with parts as (
-  select run,
-         sum(case when phase = 'frontend' then ns else 0 end) as front_ns,
-         sum(case when phase in ('lowering', 'ipa', 'late_ipa', 'optimize_codegen') then ns else 0 end) as back_ns
-  from run_phases group by run
+  select p.run,
+         sum(case when g.stage = 'frontend' then p.ns else 0 end) as front_ns,
+         sum(case when g.stage = 'optimization' then p.ns else 0 end) as back_ns
+  from run_phases p left join phase_stages g on g.phase = p.phase
+  group by p.run
 )
 select cast(r.run as varchar) as run, n.name, cast(r.source as varchar) as source,
        f.display as source_name, array_to_string(r.options, ' ') as options, r.variant,
@@ -73,20 +78,16 @@ group by f.pass;
 -- name: header
 -- A header ($file): what is of it alone over the runs (see headers), the
 -- part of it reading it, the files its includes lead to, and its size.
-with reading as (
-  select sum(i.self_ns) as ns
-  from include_nodes i join scope_runs s on s.run = i.run
-  where i.file = cast($file as bigint)
-),
-leads as (
+with leads as (
   select count(distinct r.below) as files
   from include_reach r join scope_runs s on s.run = r.run
   where r.file = cast($file as bigint) and r.below <> r.file
 )
-select cast(h.file as varchar) as file, h.path, sp.spelled, h.front_ns, h.est_ns, h.est_samples, h.passes_ns, h.units,
-       coalesce((select ns from reading), 0) as reading_ns, (select files from leads) as files, h.bytes,
-       (select count(*) from scope_runs) as all_units
+select cast(h.file as varchar) as file, n.display as path, sp.spelled, h.preprocess_ns + h.parse_ns as front_ns,
+       h.est_ns, h.samples as est_samples, h.passes_ns, h.runs as units, h.preprocess_ns as reading_ns,
+       (select files from leads) as files, h.bytes, (select count(*) from scope_runs) as all_units
 from header_cost h
+join file_names n on n.file = h.file
 left join file_spelled sp on sp.file = h.file
 where h.file = cast($file as bigint);
 
@@ -99,8 +100,8 @@ with own as (
   where i.file = cast($file as bigint)
   group by i.run
   union all
-  select t.run, t.front_ns, t.passes_ns
-  from file_itself t join scope_runs s on s.run = t.run
+  select t.run, t.parse_ns, t.passes_ns
+  from file_itself t
   where t.file = cast($file as bigint)
 )
 select cast(o.run as varchar) as run, n.name, sum(o.front_ns) as front_ns, sum(o.back_ns) as back_ns
@@ -116,8 +117,9 @@ with rows as (
 )
 select cast(d.function as varchar) as function, d.name, cast(d.file as varchar) as file, n.display as path, d.line,
        d.declared_inline, cast(t.template as varchar) as template, t.name as template_name, t.is_template,
-       (select coalesce(sum(case when body_kind <> 'template' then self_body_ns end), 0) from rows) as body_ns,
-       (select count(distinct case when self_body_ns > 0 and body_kind <> 'template' then run end) from rows) as body_units,
+       (select coalesce(sum(c.parse_ns), 0) from run_function_cost c where c.function = d.function) as body_ns,
+       (select count(distinct c.run) from run_function_cost c where c.function = d.function and c.parse_ns > 0)
+         as body_units,
        (select coalesce(sum(passes_ns), 0) from rows) as passes_ns,
        (select count(distinct case when passes_ns > 0 then run end) from rows) as passes_units,
        (select coalesce(sum(main_ns), 0) from rows) as main_ns,
@@ -135,23 +137,20 @@ where d.function = cast($function as bigint);
 
 -- name: function_units
 -- What each run took for a function ($function): its body and optimizing it.
-select cast(f.run as varchar) as run, n.name,
-       sum(case when f.body_kind <> 'template' then coalesce(f.self_body_ns, 0) else 0 end) as front_ns,
-       sum(f.passes_ns) as back_ns
-from run_functions f
-join scope_runs s on s.run = f.run
-join run_names n on n.run = f.run
-where f.function = cast($function as bigint)
-group by f.run, n.name;
+select cast(c.run as varchar) as run, n.name, sum(c.parse_ns) as front_ns, sum(c.passes_ns) as back_ns
+from run_function_cost c
+join run_names n on n.run = c.run
+where c.function = cast($function as bigint)
+group by c.run, n.name;
 
 -- name: function_origins
 -- Where in each run what needs a function ($function) first starts, as GCC's
 -- "required from here" tells: the place, and what the run took for it.
 select cast(q.place_file as varchar) as file, n.display as path, q.place_line as line, t.text, d.name as function,
        cast(f.run as varchar) as run, rn.name as run_name,
-       sum(case when f.body_kind <> 'template' then coalesce(f.self_body_ns, 0) else 0 end + f.passes_ns) as ns
+       sum(c.own_ns) as ns
 from run_functions f
-join scope_runs s on s.run = f.run
+join run_function_cost c on c.run = f.run and c.row = f.row
 join request_nodes q on q.run = f.run and q.node = f.request_node
 join run_names rn on rn.run = f.run
 left join file_names n on n.file = q.place_file
@@ -180,13 +179,13 @@ with kinds as (
   where template = cast($template as bigint)
   group by kind
 )
-select cast(t.template as varchar) as template, t.name, cast(f.file as varchar) as file, t.file as path,
-       (select min(i.line) from instances i where i.template = t.template and i.file = f.file) as line,
+select cast(t.template as varchar) as template, t.name, cast(t.file as varchar) as file, f.display as path,
+       (select min(i.line) from instances i where i.template = t.template and i.file = t.file) as line,
        coalesce((select kind from kinds where kind <> 'match' order by n desc, kind limit 1), 'match') as kind,
-       t.own_est_ns, t.est_ns, t.samples, t.passes_ns, t.units, t.instances,
+       t.self_est_ns as own_est_ns, t.incl_est_ns as est_ns, t.samples, t.passes_ns, t.runs as units, t.instances,
        (select count(*) from scope_runs) as all_units
 from template_cost t
-left join file_names f on f.display = t.file
+left join file_names f on f.file = t.file
 where t.template = cast($template as bigint);
 
 -- name: template_instances
@@ -219,9 +218,9 @@ group by n.instance, i.kind, i.name, i.arguments, o.function;
 -- for it (its body and optimizing it).
 select cast(q.place_file as varchar) as file, n.display as path, q.place_line as line, t.text, pf.name as place_function,
        cast(f.function as varchar) as function, d.name, cast(f.run as varchar) as run, rn.name as run_name,
-       sum(case when f.body_kind <> 'template' then coalesce(f.self_body_ns, 0) else 0 end + f.passes_ns) as ns
+       sum(c.own_ns) as ns
 from run_functions f
-join scope_runs s on s.run = f.run
+join run_function_cost c on c.run = f.run and c.row = f.row
 join functions d on d.function = f.function
 join request_nodes q on q.run = f.run and q.node = f.request_node
 join run_names rn on rn.run = f.run
@@ -261,8 +260,8 @@ group by t.template, t.name, t.is_template;
 -- A line ($file, $line) that requests instances: as request_lines has it.
 with lines as (
   select c.file, c.line,
-         sum(case when c.phase = 'front' then c.ns else 0 end) as front_ns,
-         sum(case when c.phase = 'back' then c.ns else 0 end) as back_ns,
+         sum(case when c.phase = 'parse' then c.ns else 0 end) as front_ns,
+         sum(case when c.phase = 'passes' then c.ns else 0 end) as back_ns,
          sum(c.est_ns) as est_ns, sum(c.samples) as samples, count(distinct c.run) as units,
          min(c.function) as function
   from caused c
@@ -328,7 +327,7 @@ group by r.pass;
 -- keeps what is in it, and its own time as the Headers list has it where it
 -- is a header.
 select cast(f.file as varchar) as file, n.display as path, n.project, f.kept,
-       h.file is not null as header, h.front_ns + h.passes_ns as own_ns, h.est_ns, h.est_samples
+       h.file is not null as header, h.own_ns, h.est_ns, h.samples as est_samples
 from files f
 join file_names n on n.file = f.file
 left join header_cost h on h.file = f.file
@@ -380,7 +379,7 @@ where f.file = cast($file as bigint) and f.placed_file = cast($file as bigint)
 group by f.line
 union all
 select 'requests', h.line, cast(null as int), cast(null as varchar), cast(null as varchar),
-       sum(case when h.phase = 'front' then h.ns else 0 end), sum(case when h.phase = 'back' then h.ns else 0 end),
+       sum(case when h.phase = 'parse' then h.ns else 0 end), sum(case when h.phase = 'passes' then h.ns else 0 end),
        sum(h.est_ns), sum(h.samples), coalesce(min(f.instances), 0)
 from here h left join firsts f on f.line = h.line
 where h.part = 'request' and h.line is not null

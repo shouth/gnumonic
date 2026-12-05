@@ -1,9 +1,18 @@
 -- SPDX-License-Identifier: Apache-2.0
 --
--- What the numbers of gnumonic's reports are, as views over the tables: the
--- text report and the HTML report show these, and only these. A view says
--- what its rows are and whether they overlap.
+-- What the numbers of gnumonic's reports are, as views over the tables: what
+-- one asks of, and what the reports show. A view says what its rows are and
+-- whether they overlap. Every view is of the report's runs (scope_runs): of
+-- the whole build, the table build tells.
 -- Standard SQL only, so that other engines (DuckDB) give the same results.
+--
+-- Words: self_* is without what is below in a tree, incl_* with it; own_* is
+-- what is of a thing itself (its view tells what that sums), not what it
+-- brings in or requests. preprocess_* is reading files (in C++ also
+-- lexing), parse_* the rest of the front end (parsing, semantic analysis,
+-- instantiating templates), passes_* what the optimization passes took,
+-- optimization_* the phases of optimization (the passes, collecting garbage,
+-- and what is between them). est_* is estimated from samples.
 
 -- Whether a file is in the paths the report is of and not in those it leaves
 -- out: of every file.
@@ -54,53 +63,63 @@ select r.pch_makes from runs r
 where r.pch_makes is not null
   and r.run in (select run from scope_runs except select run from scope_units);
 
--- Files as reports show them: relative to the project's directory when below
--- it; and whether they are of the project.
-create view file_names as
-select f.file,
-       case when starts_with(f.path, c.project_root || '/')
-            then substr(f.path, character_length(c.project_root) + 2)
-            else f.path end as display,
-       f.file in (select file from project_files) as project
-from files f
-cross join scope_settings c;
+-- The phases of compiling by the stage they are of: 'frontend' (reading
+-- files and parsing) or 'optimization'; the others (setup, output, finish)
+-- are of neither. Not of runs: what the views join to tell the stages.
+create view phase_stages as
+select * from (values ('frontend', 'frontend'), ('lowering', 'optimization'), ('ipa', 'optimization'),
+                      ('late_ipa', 'optimization'), ('optimize_codegen', 'optimization')) t(phase, stage);
 
--- Runs as reports name them: the source as shown, with what tells compiles of
--- the same source apart; a run without a source by its compiler and pid.
-create view run_names as
-select r.run,
-       coalesce(n.display, '<' || coalesce(c.frontend, '?') || ' pid ' || cast(r.pid as varchar) || '>')
-         || coalesce(' [' || r.variant || ']', '') as name
+-- The report's runs with their wall time, their share of the build's wall
+-- time, CPU time and peak memory, and their time by stage: reading files
+-- (preprocess_ns), the rest of the front end (parse_ns: in C, where the
+-- front end parses as it reads, parsing the declarations is in
+-- preprocess_ns), the phases of optimization; with collecting garbage and
+-- gnumonic's own time in them. Rows do not overlap.
+create view run_cost as
+with phases as (
+  select p.run,
+         sum(case when g.stage = 'frontend' then p.ns else 0 end) as frontend_ns,
+         sum(case when g.stage = 'optimization' then p.ns else 0 end) as optimization_ns,
+         sum(p.gc_ns) as gc_ns, sum(p.overhead_ns) as overhead_ns
+  from run_phases p join scope_runs s on s.run = p.run
+  left join phase_stages g on g.phase = p.phase
+  group by p.run
+),
+read as (
+  select i.run, sum(i.self_ns) as ns from include_nodes i join scope_runs s on s.run = i.run group by i.run
+)
+select r.run, r.end_ns - r.start_ns as wall_ns, r.share_ns, r.user_ns + r.sys_ns as cpu_ns, r.peak_rss_bytes,
+       r.errors, coalesce(d.ns, 0) as preprocess_ns, coalesce(p.frontend_ns, 0) - coalesce(d.ns, 0) as parse_ns,
+       coalesce(p.optimization_ns, 0) as optimization_ns, coalesce(p.gc_ns, 0) as gc_ns,
+       coalesce(p.overhead_ns, 0) as overhead_ns
 from runs r
-left join file_names n on n.file = r.source
-left join compilers c on c.compiler = r.compiler;
+join scope_runs s on s.run = r.run
+left join phases p on p.run = r.run
+left join read d on d.run = r.run;
 
--- The build as a whole: one row. Runs and the sums of their times are of the
--- runs the report is of; busy_ns, the parallelism and the memory of runs at
--- once are of all runs of the build.
-create view build_overview as
-select b.wall_ns, b.finished, b.exit_code, b.exit_signal, b.cpus, b.ccache,
-       b.busy_ns, b.max_parallelism, b.max_concurrent_rss_bytes,
-       case when b.busy_ns = 0 then 0.0 else cast(b.runs_wall_ns as double) / b.busy_ns end as average_parallelism,
-       (select count(*) from scope_runs) as runs,
-       (select count(*) from runs r join scope_runs s on s.run = r.run where r.errors) as failed_runs,
-       (select coalesce(sum(r.end_ns - r.start_ns), 0) from runs r join scope_runs s on s.run = r.run) as compile_ns,
-       (select coalesce(sum(r.user_ns + r.sys_ns), 0) from runs r join scope_runs s on s.run = r.run) as cpu_ns,
-       (select coalesce(sum(r.gc_ns), 0) from runs r join scope_runs s on s.run = r.run) as gc_ns,
-       (select coalesce(max(r.peak_rss_bytes), 0) from runs r join scope_runs s on s.run = r.run) as max_peak_rss_bytes,
-       (select coalesce(sum(p.ns), 0) from run_phases p join scope_runs s on s.run = p.run
-         where p.phase = 'frontend') as front_ns,
-       (select coalesce(sum(p.ns), 0) from run_phases p join scope_runs s on s.run = p.run
-         where p.phase in ('lowering', 'ipa', 'late_ipa', 'optimize_codegen')) as optimization_ns,
+-- The report's runs together: one row. How many, how many failed, their
+-- wall time, CPU time and time by stage summed (see run_cost), the largest
+-- peak memory; how many make precompiled headers its units use; and the
+-- units and configure checks it leaves out, with their wall time.
+create view scope_totals as
+select (select count(*) from scope_runs) as runs,
+       (select count(*) from run_cost where errors) as failed_runs,
+       (select coalesce(sum(wall_ns), 0) from run_cost) as compile_ns,
+       (select coalesce(sum(cpu_ns), 0) from run_cost) as cpu_ns,
+       (select coalesce(sum(preprocess_ns), 0) from run_cost) as preprocess_ns,
+       (select coalesce(sum(parse_ns), 0) from run_cost) as parse_ns,
+       (select coalesce(sum(optimization_ns), 0) from run_cost) as optimization_ns,
+       (select coalesce(sum(gc_ns), 0) from run_cost) as gc_ns,
+       (select coalesce(sum(overhead_ns), 0) from run_cost) as overhead_ns,
+       (select coalesce(max(peak_rss_bytes), 0) from run_cost) as max_peak_rss_bytes,
        (select count(*) from scope_runs) - (select count(*) from scope_units) as precompiled,
        (select count(*) from runs r where r.kind = 'unit' and r.run not in (select run from scope_runs)) as other_runs,
        (select coalesce(sum(r.end_ns - r.start_ns), 0) from runs r
          where r.kind = 'unit' and r.run not in (select run from scope_runs)) as other_ns,
        (select count(*) from runs r where r.kind = 'check' and r.run not in (select run from scope_runs)) as check_runs,
        (select coalesce(sum(r.end_ns - r.start_ns), 0) from runs r
-         where r.kind = 'check' and r.run not in (select run from scope_runs)) as check_ns,
-       (select count(*) from unreadable_records) as unreadable_records
-from build b;
+         where r.kind = 'check' and r.run not in (select run from scope_runs)) as check_ns;
 
 -- Versions of GCC and how many of the report's runs each made.
 create view compiler_runs as
@@ -108,30 +127,32 @@ select c.version, count(*) as runs
 from runs r join scope_runs s on s.run = r.run join compilers c on c.compiler = r.compiler
 group by c.version;
 
--- The report's runs with their wall time, share of the build's wall time,
--- front end and peak memory. Rows do not overlap.
-create view unit_cost as
-select r.run, n.name, r.end_ns - r.start_ns as wall_ns, r.share_ns,
-       r.user_ns + r.sys_ns as cpu_ns, r.peak_rss_bytes, r.errors, p.ns as front_ns
-from runs r
-join scope_runs s on s.run = r.run
-join run_names n on n.run = r.run
-left join run_phases p on p.run = r.run and p.phase = 'frontend';
-
 -- The report's runs' time by phase of compiling. Rows do not overlap.
 create view phase_cost as
 select p.phase, min(p.phase_order) as phase_order, sum(p.ns) as ns
 from run_phases p join scope_runs s on s.run = p.run
 group by p.phase;
 
--- Optimization passes by name, over the instances of each in the pipeline:
--- their self time, and in how many runs. Rows do not overlap.
+-- The optimization passes, each where it is in the pipeline (one name can
+-- be in several places): its time without the passes nested in it
+-- (self_ns: rows do not overlap), with them (incl_ns: rows overlap), how
+-- many times it ran and in how many runs. By name, sum self_ns.
 create view pass_cost as
-select n.name, sum(r.self_ns) as self_ns, count(distinct r.run) as units
-from run_passes r
-join scope_runs s on s.run = r.run
-join pass_nodes n on n.pass = r.pass
-group by n.name;
+with ran as (
+  select r.pass, sum(r.self_ns) as self_ns, sum(r.count) as count, count(distinct r.run) as runs
+  from run_passes r join scope_runs s on s.run = r.run
+  group by r.pass
+),
+nested as (
+  select c.ancestor as pass, sum(r.self_ns) as incl_ns
+  from pass_closure c join ran r on r.pass = c.pass
+  group by c.ancestor
+)
+select n.pass, n.name, n.occurrence, n.parent, coalesce(r.self_ns, 0) as self_ns, d.incl_ns,
+       coalesce(r.count, 0) as count, coalesce(r.runs, 0) as runs
+from nested d
+join pass_nodes n on n.pass = d.pass
+left join ran r on r.pass = d.pass;
 
 -- GCC's timevars at the top of each run's report (but the total and the
 -- phases), summed over the runs that reported them. They overlap: name
@@ -142,45 +163,49 @@ from timevars t join scope_runs s on s.run = t.run
 where t.parent is null and t.name <> 'TOTAL' and not starts_with(t.name, 'phase ')
 group by ltrim(t.name, '|');
 
--- Functions by their own time: the front end's in their bodies (but template
--- definitions) and the optimization passes' on them, summed over the
--- report's runs; in how many runs; where they are defined. Measured, and
--- rows do not overlap.
-create view function_cost as
-select f.function, min(d.name) as name, min(n.display) as file, min(d.file) as file_id,
-       sum(case when f.body_kind <> 'template' then coalesce(f.self_body_ns, 0) else 0 end) as front_ns,
-       sum(f.passes_ns) as passes_ns,
-       sum(case when f.body_kind <> 'template' then coalesce(f.self_body_ns, 0) else 0 end) + sum(f.passes_ns) as own_ns,
-       count(distinct f.run) as units
+-- Of each of the report's runs, the functions by their own time in it: the
+-- front end's in their bodies (parse_ns; not of a template's definition,
+-- which is no code yet) and the optimization passes' on them (passes_ns); a
+-- row of run_functions each (a function's clones are rows of their own).
+-- Measured, and rows do not overlap.
+create view run_function_cost as
+select f.run, f.row, f.function,
+       case when f.body_kind <> 'template' then coalesce(f.self_body_ns, 0) else 0 end as parse_ns,
+       f.passes_ns,
+       case when f.body_kind <> 'template' then coalesce(f.self_body_ns, 0) else 0 end + f.passes_ns as own_ns
 from run_functions f
 join scope_runs s on s.run = f.run
-join functions d on d.function = f.function
-left join file_names n on n.file = d.file
-where f.passes_ns > 0 or (f.self_body_ns is not null and f.body_kind <> 'template')
-group by f.function;
+where f.passes_ns > 0 or (f.self_body_ns is not null and f.body_kind <> 'template');
+
+-- Functions by their own time (see run_function_cost) over the report's
+-- runs; in how many runs; where they are defined. Measured, and rows do not
+-- overlap.
+create view function_cost as
+select c.function, min(d.name) as name, min(d.file) as file, min(d.line) as line,
+       sum(c.parse_ns) as parse_ns, sum(c.passes_ns) as passes_ns, sum(c.own_ns) as own_ns,
+       count(distinct c.run) as runs
+from run_function_cost c
+join functions d on d.function = c.function
+group by c.function;
 
 -- Of the functions' own time, the part in functions that several runs
--- process: the front end's in their bodies where several have a body, and
--- the optimization's where several optimize them. One row.
+-- process: parsing their bodies where several runs do, and optimizing them
+-- where several do. One row.
 create view in_several as
-select coalesce(sum(ns), 0) as ns from (
-  select sum(f.self_body_ns) as ns
-  from run_functions f join scope_runs s on s.run = f.run
-  where f.self_body_ns is not null and f.body_kind <> 'template'
-  group by f.function having count(distinct f.run) > 1
+select coalesce(sum(ns), 0) as own_ns from (
+  select sum(parse_ns) as ns from run_function_cost where parse_ns > 0
+  group by function having count(distinct run) > 1
   union all
-  select sum(f.passes_ns) as ns
-  from run_functions f join scope_runs s on s.run = f.run
-  where f.passes_ns > 0
-  group by f.function having count(distinct f.run) > 1
+  select sum(passes_ns) as ns from run_function_cost where passes_ns > 0
+  group by function having count(distinct run) > 1
 ) t;
 
 -- Templates by what processing their instances takes: the front end's time
--- at their requests, estimated from samples (own_est_ns: without what they
--- request; est_ns and samples: with it, each request counted once however
--- often the template is on its way), and optimizing those that are
+-- at their requests, estimated from samples (self_est_ns: without what they
+-- request; incl_est_ns and samples: with it, each request counted once
+-- however often the template is on its way), and optimizing those that are
 -- functions, measured (passes_ns); in how many runs, of how many instances,
--- where defined. Rows do not overlap in own_est_ns and passes_ns.
+-- where defined. Rows do not overlap in self_est_ns and passes_ns.
 create view template_cost as
 with nodes as (
   select r.run, r.node, r.est_ns, i.template
@@ -196,20 +221,20 @@ below as (
   join instances i on i.instance = a.instance
 ),
 with_requests as (
-  select b.template, sum(d.est_ns) as est_ns, sum(d.samples) as samples
+  select b.template, sum(d.est_ns) as incl_est_ns, sum(d.samples) as samples
   from below b join request_nodes d on d.run = b.run and d.node = b.node
   where d.kind <> 'file'
   group by b.template
 ),
 own as (
-  select template, sum(est_ns) as own_est_ns from nodes group by template
+  select template, sum(est_ns) as self_est_ns from nodes group by template
 ),
 made as (
   select i.template, m.run, m.instance
   from run_instances m join scope_runs s on s.run = m.run join instances i on i.instance = m.instance
 ),
-units as (
-  select template, count(distinct run) as units from (
+runs as (
+  select template, count(distinct run) as runs from (
     select template, run from made union select template, run from nodes
   ) u group by template
 ),
@@ -222,59 +247,60 @@ placed as (
   -- Where most runs have one of its instances; of one with none made, where
   -- one is matched.
   select template, file from (
-    select i.template, n.display as file,
+    select i.template, i.file,
            row_number() over (partition by i.template
-                              order by count(distinct m.run) desc, n.display nulls first, i.line) as rank
+                              order by count(distinct m.run) desc, f.path nulls first, i.line) as rank
     from (select instance from made
           union
           select r.instance from request_nodes r join scope_runs s on s.run = r.run
           where r.instance is not null) c
     join instances i on i.instance = c.instance
     left join made m on m.instance = i.instance
-    left join file_names n on n.file = i.file
-    group by i.template, i.instance, n.display, i.line
+    left join files f on f.file = i.file
+    group by i.template, i.instance, i.file, f.path, i.line
   ) p where rank = 1
 )
-select t.template, t.name, o.own_est_ns, w.est_ns, w.samples,
-       coalesce(p.passes_ns, 0) as passes_ns, u.units,
+select t.template, t.name, o.self_est_ns, w.incl_est_ns, w.samples,
+       coalesce(p.passes_ns, 0) as passes_ns, u.runs,
        (select count(distinct m.instance) from made m where m.template = t.template) as instances,
        pl.file
 from templates t
 join own o on o.template = t.template
 join with_requests w on w.template = t.template
-join units u on u.template = t.template
+join runs u on u.template = t.template
 left join passes p on p.template = t.template
 left join placed pl on pl.template = t.template;
 
 -- Of each file and run: what is of the file itself, as including it brings it
 -- (not the instances its lines request, which are where they are requested
 -- first): the front end's time in its functions' bodies, measured, and at
--- its declarations, estimated from samples outside of bodies; and optimizing
--- its functions. Of runs whose front end is told by files (C++); in others
--- only optimizing. Rows do not overlap.
+-- its declarations, estimated from samples outside of bodies (parse_ns, est_ns
+-- of it estimated from samples); and optimizing its functions (passes_ns). Of
+-- runs whose front end is told by files (C++); in others only optimizing.
+-- Rows do not overlap.
 create view file_itself as
-select run, file, sum(front_ns) as front_ns, sum(est_ns) as est_ns, sum(samples) as samples,
-       sum(passes_ns) as passes_ns
+select t.run, t.file, sum(t.parse_ns) as parse_ns, sum(t.est_ns) as est_ns, sum(t.samples) as samples,
+       sum(t.passes_ns) as passes_ns
 from (
   select f.run, f.placed_file as file,
-         case when r.requests then coalesce(f.self_body_ns, 0) else 0 end as front_ns,
+         case when r.requests then coalesce(f.self_body_ns, 0) else 0 end as parse_ns,
          0 as est_ns, 0 as samples, f.passes_ns
   from run_functions f join runs r on r.run = f.run
   where f.placed_itself
   union all
-  select q.run, q.place_file as file, q.outside_est_ns as front_ns, q.outside_est_ns as est_ns,
+  select q.run, q.place_file as file, q.outside_est_ns as parse_ns, q.outside_est_ns as est_ns,
          q.outside_samples as samples, 0 as passes_ns
   from request_nodes q
   where q.place_file is not null and not q.on_instance and q.outside_samples > 0
 ) t
-group by run, file;
+join scope_runs s on s.run = t.run
+group by t.run, t.file;
 
 -- Headers the project includes (by a unit's source or a file of the project),
--- by their own cost: preprocessing them (without what they include), what
--- file_itself has of them, and optimizing their functions; summed over the
--- report's runs; in how many runs; their size. front_ns is preprocessing and
--- the front end's, est_ns the part of it estimated from est_samples. Rows do
--- not overlap.
+-- by their own time: reading them (preprocess_ns, without what they
+-- include), what file_itself has of them (parse_ns, est_ns of it estimated
+-- from samples; passes_ns), and all of it (own_ns); summed over the report's
+-- runs; in how many runs; their size. Rows do not overlap.
 create view header_cost as
 with read as (
   select i.run, i.node, i.parent, i.file, i.self_ns
@@ -289,24 +315,22 @@ by_project as (
   where c.parent is null or p.file in (select file from project_files)
 ),
 headers as (
-  select r.file, sum(r.self_ns) as own_ns, count(distinct r.run) as units
+  select r.file, sum(r.self_ns) as preprocess_ns, count(distinct r.run) as runs
   from read r join files f on f.file = r.file
   where not starts_with(f.path, '<')
   group by r.file
 ),
 itself as (
-  select t.file, sum(t.front_ns) as front_ns, sum(t.est_ns) as est_ns, sum(t.samples) as samples,
-         sum(t.passes_ns) as passes_ns
-  from file_itself t join scope_runs s on s.run = t.run
-  group by t.file
+  select file, sum(parse_ns) as parse_ns, sum(est_ns) as est_ns, sum(samples) as samples,
+         sum(passes_ns) as passes_ns
+  from file_itself group by file
 )
-select h.file, n.display as path,
-       h.own_ns + coalesce(i.front_ns, 0) as front_ns,
-       coalesce(i.est_ns, 0) as est_ns, coalesce(i.samples, 0) as est_samples,
-       coalesce(i.passes_ns, 0) as passes_ns, h.units, f.bytes
+select h.file, h.preprocess_ns, coalesce(i.parse_ns, 0) as parse_ns, coalesce(i.est_ns, 0) as est_ns,
+       coalesce(i.samples, 0) as samples, coalesce(i.passes_ns, 0) as passes_ns,
+       h.preprocess_ns + coalesce(i.parse_ns, 0) + coalesce(i.passes_ns, 0) as own_ns,
+       h.runs, f.bytes
 from headers h
 join files f on f.file = h.file
-join file_names n on n.file = h.file
 left join itself i on i.file = h.file
 where h.file in (select file from by_project)
   and h.file not in (select file from sources);
@@ -319,32 +343,30 @@ select
   (select coalesce(sum(h.bodies_dropped_ns), 0) from run_health h join scope_runs s on s.run = h.run) as untimed_ns,
   (select count(*) from run_health h join scope_runs s on s.run = h.run where h.stale_pass_frames > 0)
     as pass_mismatch_runs,
-  (select coalesce(sum(p.overhead_ns), 0) from run_phases p join scope_runs s on s.run = p.run) as own_ns,
   (select count(*) from runs r join scope_runs s on s.run = r.run where r.timevar_status = 'read') as timevar_runs,
   (select count(*) from runs r join scope_runs s on s.run = r.run where r.timevar_status = 'unread') as unread_timevars;
 
 -- Files of the project that changed while the build read them: not kept.
 create view changed_files as
-select distinct n.display
+select distinct f.file
 from (
   select i.file from include_nodes i join scope_runs s on s.run = i.run
   union
   select r.source from runs r join scope_runs s on s.run = r.run where r.source is not null
 ) read
 join files f on f.file = read.file
-join file_names n on n.file = f.file
-where f.kept = 'changed' and n.project;
+where f.kept = 'changed' and f.file in (select file from project_files);
 
 -- The compile time of the report's runs by where in the source the code is
--- that caused it, in the front end ('front': function bodies, measured, and
--- what samples tell outside of them, estimated) and in optimization ('back':
--- the passes on each function). Each row is placed: a function's own body or
--- passes ('itself', the function itself), what a line requests (the way from
--- it, path, of request_nodes; a line without one is the line's own), or what
--- a file declares outside of bodies ('declarations', no line). What GCC
--- tells no place of (at the end of a unit, say) has no file.
+-- that caused it, in the front end ('parse': function bodies, measured, and
+-- what samples tell outside of them, estimated) and in optimization
+-- ('passes': the passes on each function). Each row is placed: a function's
+-- own body or passes ('itself', the function itself), what a line requests
+-- (the way from it, path, of request_nodes; a line without one is the line's
+-- own), or what a file declares outside of bodies ('declarations', no line).
+-- What GCC tells no place of (at the end of a unit, say) has no file.
 create view caused as
-select f.run, 'front' as phase, f.placed_file as file, f.placed_function as function,
+select f.run, 'parse' as phase, f.placed_file as file, f.placed_function as function,
        f.placed_line as line,
        case when f.placed_itself then 'itself' else 'request' end as part,
        q.path_id as path, f.self_body_ns as ns, cast(0 as bigint) as est_ns, cast(0 as bigint) as samples
@@ -354,7 +376,7 @@ join scope_runs s on s.run = f.run
 left join request_nodes q on q.run = f.run and q.node = f.request_node
 where r.requests and f.self_body_ns > 0 and f.placed_file is not null
 union all
-select q.run, 'front', q.place_file, q.place_function, q.place_line,
+select q.run, 'parse', q.place_file, q.place_function, q.place_line,
        case when q.kind = 'file' then 'declarations' else 'request' end,
        case when q.on_instance then q.path_id end as path,
        q.outside_est_ns as ns, q.outside_est_ns as est_ns, q.outside_samples as samples
@@ -362,7 +384,7 @@ from request_nodes q
 join scope_runs s on s.run = q.run
 where q.outside_est_ns > 0
 union all
-select f.run, 'back', f.placed_file, f.placed_function, f.placed_line,
+select f.run, 'passes', f.placed_file, f.placed_function, f.placed_line,
        case when f.placed_itself then 'itself' else 'request' end,
        q.path_id as path, f.passes_ns as ns, cast(0 as bigint) as est_ns, cast(0 as bigint) as samples
 from run_functions f

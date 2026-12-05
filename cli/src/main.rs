@@ -84,7 +84,7 @@ enum Cmd {
     },
     /// Query the session's data with SQL (see `gnumonic schema`).
     ///
-    /// Example: gnumonic query "select name, own_ns, units from function_cost
+    /// Example: gnumonic query "select name, own_ns, runs from function_cost
     /// order by own_ns desc limit 10"
     Query {
         /// The query; - reads it from the standard input.

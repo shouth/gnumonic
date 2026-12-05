@@ -25,9 +25,9 @@ read as (
   from include_nodes i join picked s on s.run = i.run
 ),
 phases as (
-  select p.run, case when p.phase = 'frontend' then 'front' else 'back' end as phase, p.gc_ns, p.overhead_ns
+  select p.run, case when g.stage = 'frontend' then 'front' else 'back' end as phase, p.gc_ns, p.overhead_ns
   from run_phases p join picked s on s.run = p.run
-  where p.phase in ('frontend', 'lowering', 'ipa', 'late_ipa', 'optimize_codegen')
+  join phase_stages g on g.phase = p.phase
 ),
 whole as (
   select p.run, p.self_ns - coalesce(f.ns, 0) as ns
@@ -51,8 +51,8 @@ union all
 select 'back', 'passes on whole units', sum(ns), count(distinct run) from whole where ns > 0;
 
 -- name: caused_files
--- What each file of the source is the cause of in a phase ($phase: 'front' or
--- 'back'): see the view caused.
+-- What each file of the source is the cause of in a phase ($phase: 'parse'
+-- or 'passes'): see the view caused.
 -- Of one run ($run), or of all the report's ('').
 with picked as (select run from scope_runs where $run = '' or run = cast(nullif($run, '') as int)),
 -- By run first: the runs are then counted, not told apart.
@@ -141,7 +141,7 @@ own as (
   select run, file, sum(front_ns) as front_ns, sum(back_ns) as back_ns from (
     select i.run, i.file, i.self_ns as front_ns, 0 as back_ns from include_nodes i join picked s on s.run = i.run
     union all
-    select t.run, t.file, t.front_ns, t.passes_ns from file_itself t join picked s on s.run = t.run
+    select t.run, t.file, t.parse_ns, t.passes_ns from file_itself t join picked s on s.run = t.run
   ) x group by run, file
 ),
 itself as (
@@ -157,9 +157,10 @@ below as (
 runs_of as (
   select r.source as file,
          sum(p.ns - p.gc_ns - p.overhead_ns) as ns,
-         sum(case when p.phase in ('lowering', 'ipa', 'late_ipa', 'optimize_codegen') then p.ns - p.gc_ns - p.overhead_ns else 0 end) as back_ns,
+         sum(case when g.stage = 'optimization' then p.ns - p.gc_ns - p.overhead_ns else 0 end) as back_ns,
          count(distinct r.run) as units
   from runs r join picked s on s.run = r.run join run_phases p on p.run = r.run
+  left join phase_stages g on g.phase = p.phase
   where r.source is not null
   group by r.source
 )
@@ -201,8 +202,8 @@ with code as (
   from run_functions f join scope_runs s on s.run = f.run
   group by f.function
 )
-select cast(c.function as varchar) as function, c.name, cast(c.file_id as varchar) as file,
-       c.front_ns, c.passes_ns, c.units,
+select cast(c.function as varchar) as function, c.name, cast(c.file as varchar) as file,
+       c.parse_ns as front_ns, c.passes_ns, c.runs as units,
        coalesce(k.insns, 0) as insns, coalesce(k.code_units, 0) as code_units,
        coalesce(k.inlined_insns, 0) as inlined_insns, coalesce(k.inlined_copies, 0) as inlined_copies,
        coalesce(k.inlined_units, 0) as inlined_units
@@ -212,18 +213,19 @@ from function_cost c left join code k on k.function = c.function;
 -- Templates by the front end's time in their instances (estimated from
 -- samples, without the instances they request) and optimizing those that are
 -- functions; est_ns and samples are with what they request.
-select cast(t.template as varchar) as template, t.name, cast(f.file as varchar) as file,
-       t.own_est_ns, t.est_ns, t.samples, t.passes_ns, t.units, t.instances
-from template_cost t
-left join file_names f on f.display = t.file;
+select cast(t.template as varchar) as template, t.name, cast(t.file as varchar) as file,
+       t.self_est_ns as own_est_ns, t.incl_est_ns as est_ns, t.samples, t.passes_ns, t.runs as units, t.instances
+from template_cost t;
 
 -- name: headers
 -- Headers by what is of them alone, over the runs: the front end's (reading
 -- them, their functions' bodies, what they declare; est_ns of it estimated)
 -- and optimizing their functions; one from outside also as the project
 -- includes it (<vector>).
-select cast(h.file as varchar) as file, h.path, sp.spelled, h.front_ns, h.est_ns, h.est_samples, h.passes_ns, h.units
+select cast(h.file as varchar) as file, n.display as path, sp.spelled, h.preprocess_ns + h.parse_ns as front_ns,
+       h.est_ns, h.samples as est_samples, h.passes_ns, h.runs as units
 from header_cost h
+join file_names n on n.file = h.file
 left join file_spelled sp on sp.file = h.file;
 
 -- name: request_lines
@@ -232,8 +234,8 @@ left join file_spelled sp on sp.file = h.file;
 -- end (est_ns of it estimated) and optimizing them.
 with lines as (
   select c.file, c.line,
-         sum(case when c.phase = 'front' then c.ns else 0 end) as front_ns,
-         sum(case when c.phase = 'back' then c.ns else 0 end) as back_ns,
+         sum(case when c.phase = 'parse' then c.ns else 0 end) as front_ns,
+         sum(case when c.phase = 'passes' then c.ns else 0 end) as back_ns,
          sum(c.est_ns) as est_ns, sum(c.samples) as samples, count(distinct c.run) as units,
          min(c.function) as function
   from caused c
@@ -251,17 +253,7 @@ left join functions d on d.function = l.function;
 -- Each pass of the pipeline that ran, over the runs: alone, with the passes
 -- nested in it, and how many times it ran; with the passes it is in, from
 -- the pass list down.
-with ran as (
-  select r.pass, sum(r.self_ns) as self_ns, sum(r.count) as runs
-  from run_passes r join scope_runs s on s.run = r.run
-  group by r.pass
-),
-nested as (
-  select c.ancestor as pass, sum(r.self_ns) as incl_ns
-  from pass_closure c join ran r on r.pass = c.pass
-  group by c.ancestor
-),
-named as (
+with named as (
   select pass, name || case when occurrence > 1 then ' #' || cast(occurrence as varchar) else '' end as name, parent
   from pass_nodes
 ),
@@ -271,13 +263,12 @@ within as (
   where c.distance > 0
   group by c.pass
 )
-select cast(n.pass as varchar) as pass, n.name, p.name as parent, w.within, r.self_ns, d.incl_ns, r.runs
-from ran r
-join nested d on d.pass = r.pass
-join named n on n.pass = r.pass
-join named p on p.pass = n.parent
-join within w on w.pass = r.pass
-where r.runs > 0 or d.incl_ns > 0;
+select cast(c.pass as varchar) as pass, n.name, p.name as parent, w.within, c.self_ns, c.incl_ns, c.count as runs
+from pass_cost c
+join named n on n.pass = c.pass
+join named p on p.pass = c.parent
+join within w on w.pass = c.pass
+where c.runs > 0 and (c.count > 0 or c.incl_ns > 0);
 
 -- name: function_requests
 -- What a function ($function) requests over the runs: the instances its

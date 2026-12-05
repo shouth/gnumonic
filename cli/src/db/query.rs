@@ -488,6 +488,14 @@ pub fn describe() -> String {
         "SCOPE\n\nscope_paths (path, exclude) and scope_settings (project_root, everything, has_paths, configure_checks): what `gnumonic query PATH... --exclude PATH` is of.\n"
     );
     let _ = writeln!(out, "VIEWS\n");
+    // What the top of views.sql tells of them all, as the rules above.
+    for line in VIEWS.lines().skip(2) {
+        let Some(text) = line.strip_prefix("--") else {
+            break;
+        };
+        let _ = writeln!(out, "{}", text.strip_prefix(' ').unwrap_or(text));
+    }
+    out.push('\n');
     for (name, sql) in views(VIEWS) {
         let _ = writeln!(out, "{name}: {}", view_doc(&sql));
     }

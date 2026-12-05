@@ -45,7 +45,7 @@ export interface BuildRow {
   untimed_bodies: number;
   untimed_ns: number;
   pass_mismatch_runs: number;
-  own_ns: number;
+  overhead_ns: number;
   timevar_runs: number;
   unread_timevars: number;
   changed_files: number;
@@ -201,8 +201,8 @@ function Notes({ b }: { b: BuildRow }) {
   if (b.untimed_bodies > 0)
     warn.push(`${plural(b.untimed_bodies, "function body")} could not be timed (their start or end was not seen)${b.untimed_ns > 0 ? `; ${dur(b.untimed_ns)} of time is in no body` : ""}.`);
   if (b.pass_mismatch_runs > 0) warn.push(`In ${plural(b.pass_mismatch_runs, "unit")} gnumonic's marks of passes did not match GCC's: some pass times may be off.`);
-  if (b.own_ns * 10 > b.compile_ns)
-    warn.push(`gnumonic's callbacks took ${dur(b.own_ns)} (${pct(b.own_ns, b.compile_ns)}) of the compiler runs, more than usual: that is apart from the times told, but measuring slows GCC down more than its callbacks take, and that is in them.`);
+  if (b.overhead_ns * 10 > b.compile_ns)
+    warn.push(`gnumonic's callbacks took ${dur(b.overhead_ns)} (${pct(b.overhead_ns, b.compile_ns)}) of the compiler runs, more than usual: that is apart from the times told, but measuring slows GCC down more than its callbacks take, and that is in them.`);
   if (b.changed_files > 0) warn.push(`${plural(b.changed_files, "file")} of the project changed while the build read them: they are not kept, and what is written on their lines is not shown.`);
   if (b.precompiled > 0) out.push(`With ${plural(b.precompiled, "precompiled header")} from elsewhere that units of this report use.`);
   if (b.other_runs > 0) out.push(`Not in this report: ${plural(b.other_runs, "compiler run")}, ${dur(b.other_ns)}. What runs at once is told of all of them.`);

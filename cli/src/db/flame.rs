@@ -390,7 +390,7 @@ functions_here as (
   where c.file is not null and c.part <> 'declarations'
   group by c.phase, c.file, coalesce(c.function, 0)
 )
-select h.phase, cast(h.file as varchar) as file, h.part, cast(h.function as varchar) as function,
+select case h.phase when 'parse' then 'front' else 'back' end as phase, cast(h.file as varchar) as file, h.part, cast(h.function as varchar) as function,
        d.name as function_name, d.line as function_line, coalesce(u.units, 0) as function_units,
        h.line, l.text, h.ns, h.est_ns, h.samples, h.units
 from here h
@@ -752,7 +752,7 @@ impl Flames {
                 .collect::<Result<Vec<_>>>()?
                 .join(", ");
             let sql = format!("{PICKED}{}", WAYS.replace("LIST", &list));
-            let batches = sql_of(ctx, &sql, &[("run", &d.run), ("phase", phase)]).await?;
+            let batches = sql_of(ctx, &sql, &[("run", &d.run), ("phase", caused(phase))]).await?;
             let mut by_line: HashMap<(String, i64), Vec<WayRow>> =
                 wanted.iter().map(|k| (k.clone(), Vec::new())).collect();
             for b in &batches {
@@ -1707,6 +1707,14 @@ fn spawn(
     })
 }
 
+/// A phase of the tree ("front", "back") as the view caused tells it.
+fn caused(phase: &str) -> &'static str {
+    match phase {
+        "front" => "parse",
+        _ => "passes",
+    }
+}
+
 async fn load(ctx: &SessionContext, run: &str) -> Result<RunData> {
     let r = || vec![("run", run.to_owned())];
     let size = spawn(ctx, format!("{PICKED}{SIZE}"), r());
@@ -1715,12 +1723,12 @@ async fn load(ctx: &SessionContext, run: &str) -> Result<RunData> {
     let front = spawn(
         ctx,
         named_sql("caused_files")?,
-        vec![("run", run.to_owned()), ("phase", "front".into())],
+        vec![("run", run.to_owned()), ("phase", caused("front").into())],
     );
     let back = spawn(
         ctx,
         named_sql("caused_files")?,
-        vec![("run", run.to_owned()), ("phase", "back".into())],
+        vec![("run", run.to_owned()), ("phase", caused("back").into())],
     );
     let lines = spawn(ctx, format!("{PICKED}{LINES}"), r());
     let whole = spawn(ctx, named_sql("whole_passes")?, r());

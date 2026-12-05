@@ -421,7 +421,7 @@ fn check_capture(cxx: &Path) {
         query("select sum(passes_ns) as n from run_functions"),
         format!("n\n{passes}\n")
     );
-    let functions = query("select name, own_ns, units from function_cost order by own_ns desc");
+    let functions = query("select name, own_ns, runs from function_cost order by own_ns desc");
     assert!(functions.lines().count() > 3, "{functions}");
     // Every function's passes are of a pass of the pipeline, every request of a
     // node of its run.

@@ -4,6 +4,27 @@
 -- shown, the include map's edges, the parts of the trees of requests. They
 -- are over the views of views.sql; gnumonic schema does not tell of them.
 
+-- Files as reports show them: relative to the project's directory when below
+-- it; and whether they are of the project.
+create view file_names as
+select f.file,
+       case when starts_with(f.path, c.project_root || '/')
+            then substr(f.path, character_length(c.project_root) + 2)
+            else f.path end as display,
+       f.file in (select file from project_files) as project
+from files f
+cross join scope_settings c;
+
+-- Runs as reports name them: the source as shown, with what tells compiles of
+-- the same source apart; a run without a source by its compiler and pid.
+create view run_names as
+select r.run,
+       coalesce(n.display, '<' || coalesce(c.frontend, '?') || ' pid ' || cast(r.pid as varchar) || '>')
+         || coalesce(' [' || r.variant || ']', '') as name
+from runs r
+left join file_names n on n.file = r.source
+left join compilers c on c.compiler = r.compiler;
+
 -- The includes the project's files have, over the report's runs, numbered:
 -- what the include map draws.
 create view include_edges as

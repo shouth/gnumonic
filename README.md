@@ -60,7 +60,7 @@ To ask questions of your own, or to let a coding agent ask them, query the
 measurements with SQL:
 
 ```sh
-gnumonic query "select name, own_ns, units from function_cost order by own_ns desc limit 10"
+gnumonic query "select name, own_ns, runs from function_cost order by own_ns desc limit 10"
 gnumonic schema             # the tables and views, and what each column is
 ```
 
