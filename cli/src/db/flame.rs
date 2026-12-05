@@ -35,7 +35,7 @@ pub struct Ask {
     /// Which tree.
     pub of: Of,
     /// One unit, or all the report's ('').
-    pub run: String,
+    pub unit: String,
     /// The node whose part is asked: '' the root.
     pub below: String,
     /// How many levels below it; None all. A list of items is no level: its
@@ -64,7 +64,7 @@ impl Ask {
         };
         for (k, v) in params {
             match k.as_str() {
-                "unit" => ask.run = v.clone(),
+                "unit" => ask.unit = v.clone(),
                 "below" => ask.below = v.clone(),
                 "depth" if v.is_empty() => {}
                 "depth" => ask.depth = Some(v.parse().context("depth")?),
@@ -73,8 +73,8 @@ impl Ask {
                 _ => bail!("no parameter {k}"),
             }
         }
-        if !ask.run.is_empty() && ask.run.parse::<i64>().is_err() {
-            bail!("no unit {}", ask.run);
+        if !ask.unit.is_empty() && ask.unit.parse::<i64>().is_err() {
+            bail!("no unit {}", ask.unit);
         }
         Ok(ask)
     }
@@ -359,8 +359,8 @@ struct PassRow {
     name: String,
 }
 
-struct RunData {
-    run: String,
+struct UnitData {
+    unit: String,
     label: String,
     total: i64,
     phases: Vec<(String, i64)>,
@@ -457,7 +457,7 @@ type PassTimes = Vec<(String, i64)>;
 /// Trees of compile time, and what they are made of, kept.
 #[derive(Default)]
 pub struct Flames {
-    runs: Mutex<HashMap<String, Arc<RunData>>>,
+    by_unit: Mutex<HashMap<String, Arc<UnitData>>>,
     /// By unit, phase, file and line.
     ways: Mutex<HashMap<LineKey, Arc<Vec<WayRow>>>>,
     /// By unit and function.
@@ -474,7 +474,7 @@ impl Flames {
     pub async fn tree(&self, ctx: &SessionContext, ask: &Ask) -> Result<Vec<Node>> {
         match ask.of {
             Of::Compile => {
-                let d = self.run_data(ctx, &ask.run).await?;
+                let d = self.unit_data(ctx, &ask.unit).await?;
                 self.walk(ctx, Some(&d), root(&d), ask).await
             }
             Of::Requests => {
@@ -493,7 +493,7 @@ impl Flames {
     async fn walk(
         &self,
         ctx: &SessionContext,
-        d: Option<&RunData>,
+        d: Option<&UnitData>,
         root: Node,
         ask: &Ask,
     ) -> Result<Vec<Node>> {
@@ -647,7 +647,7 @@ impl Flames {
                 text(b, "arguments")?,
                 text(b, "template")?,
             );
-            let (front, est, samples, back, units) = (
+            let (parse, est, samples, optimization, units) = (
                 int(b, "parse_ns")?,
                 int(b, "est_ns")?,
                 int(b, "samples")?,
@@ -663,10 +663,10 @@ impl Flames {
                     name: s(&name, i),
                     arguments: s(&arguments, i),
                     template: s(&template, i),
-                    parse_ns: front.value(i),
+                    parse_ns: parse.value(i),
                     est_ns: est.value(i),
                     samples: samples.value(i),
-                    passes_ns: back.value(i),
+                    passes_ns: optimization.value(i),
                     units: units.value(i),
                 });
             }
@@ -685,16 +685,16 @@ impl Flames {
     }
 
     /// Of a unit, or all (''), what its trees are made of, asked once.
-    async fn run_data(&self, ctx: &SessionContext, run: &str) -> Result<Arc<RunData>> {
-        if let Some(d) = self.runs.lock().unwrap().get(run) {
+    async fn unit_data(&self, ctx: &SessionContext, unit: &str) -> Result<Arc<UnitData>> {
+        if let Some(d) = self.by_unit.lock().unwrap().get(unit) {
             return Ok(Arc::clone(d));
         }
-        let d = Arc::new(load(ctx, run).await?);
-        let mut runs = self.runs.lock().unwrap();
-        if runs.len() > 16 {
-            runs.clear();
+        let d = Arc::new(load(ctx, unit).await?);
+        let mut by_unit = self.by_unit.lock().unwrap();
+        if by_unit.len() > 16 {
+            by_unit.clear();
         }
-        runs.insert(run.to_owned(), Arc::clone(&d));
+        by_unit.insert(unit.to_owned(), Arc::clone(&d));
         Ok(d)
     }
 
@@ -702,7 +702,7 @@ impl Flames {
     async fn find(
         &self,
         ctx: &SessionContext,
-        d: Option<&RunData>,
+        d: Option<&UnitData>,
         root: Node,
         below: &str,
     ) -> Result<Option<Node>> {
@@ -741,7 +741,7 @@ impl Flames {
 
     /// What opening these nodes asks of the database, asked at once: the
     /// ways from lines, and the passes on functions.
-    async fn fetch(&self, ctx: &SessionContext, d: &RunData, nodes: &[&Node]) -> Result<()> {
+    async fn fetch(&self, ctx: &SessionContext, d: &UnitData, nodes: &[&Node]) -> Result<()> {
         for phase in ["parse", "optimization"] {
             let line = format!("line_{phase}");
             let wanted: Vec<(String, i64)> = {
@@ -750,7 +750,7 @@ impl Flames {
                     .iter()
                     .filter(|n| n.what == line)
                     .filter_map(|n| Some((n.file.clone()?, n.line?)))
-                    .filter(|(f, l)| !ways.contains_key(&(d.run.clone(), phase, f.clone(), *l)))
+                    .filter(|(f, l)| !ways.contains_key(&(d.unit.clone(), phase, f.clone(), *l)))
                     .collect()
             };
             if wanted.is_empty() {
@@ -762,7 +762,7 @@ impl Flames {
                 .collect::<Result<Vec<_>>>()?
                 .join(", ");
             let sql = format!("{PICKED}{}", WAYS.replace("LIST", &list));
-            let batches = sql_of(ctx, &sql, &[("unit", &d.run), ("phase", caused(phase))]).await?;
+            let batches = sql_of(ctx, &sql, &[("unit", &d.unit), ("phase", caused(phase))]).await?;
             let mut by_line: HashMap<(String, i64), Vec<WayRow>> =
                 wanted.iter().map(|k| (k.clone(), Vec::new())).collect();
             for b in &batches {
@@ -806,7 +806,7 @@ impl Flames {
                 ways.clear();
             }
             for ((f, l), rows) in by_line {
-                ways.insert((d.run.clone(), phase, f, l), Arc::new(rows));
+                ways.insert((d.unit.clone(), phase, f, l), Arc::new(rows));
             }
         }
         let wanted: Vec<String> = {
@@ -815,7 +815,7 @@ impl Flames {
                 .iter()
                 .filter(|n| n.what == "body_optimization")
                 .filter_map(|n| n.function.clone())
-                .filter(|f| !passes.contains_key(&(d.run.clone(), f.clone())))
+                .filter(|f| !passes.contains_key(&(d.unit.clone(), f.clone())))
                 .collect()
         };
         if !wanted.is_empty() {
@@ -825,7 +825,7 @@ impl Flames {
                 .collect::<Result<Vec<_>>>()?
                 .join(", ");
             let sql = format!("{PICKED}{}", FUNCTION_PASSES.replace("LIST", &list));
-            let batches = sql_of(ctx, &sql, &[("unit", &d.run)]).await?;
+            let batches = sql_of(ctx, &sql, &[("unit", &d.unit)]).await?;
             let mut by_function: HashMap<String, Vec<(String, i64)>> =
                 wanted.iter().map(|f| (f.clone(), Vec::new())).collect();
             for b in &batches {
@@ -842,7 +842,7 @@ impl Flames {
                 passes.clear();
             }
             for (f, rows) in by_function {
-                passes.insert((d.run.clone(), f), Arc::new(rows));
+                passes.insert((d.unit.clone(), f), Arc::new(rows));
             }
         }
         Ok(())
@@ -850,7 +850,7 @@ impl Flames {
 
     /// What is below a node whose children come when it is opened (asked
     /// for by `fetch` first).
-    fn expand(&self, d: &RunData, n: &Node) -> Vec<Node> {
+    fn expand(&self, d: &UnitData, n: &Node) -> Vec<Node> {
         match n.what.as_str() {
             "root" => phases(d),
             "parsing" => front_end(d, n.ns),
@@ -880,7 +880,7 @@ impl Flames {
                     .ways
                     .lock()
                     .unwrap()
-                    .get(&(d.run.clone(), phase, file, line))
+                    .get(&(d.unit.clone(), phase, file, line))
                     .cloned();
                 rows.map_or_else(Vec::new, |rows| ways(d, phase, n, &rows))
             }
@@ -892,7 +892,7 @@ impl Flames {
                     .passes
                     .lock()
                     .unwrap()
-                    .get(&(d.run.clone(), f))
+                    .get(&(d.unit.clone(), f))
                     .cloned();
                 own.map_or_else(Vec::new, |own| pass_blocks(d, &own, &n.id))
             }
@@ -965,11 +965,11 @@ fn by_size(nodes: &mut [Node]) {
     nodes.sort_by(|a, b| b.ns.cmp(&a.ns).then_with(|| a.id.cmp(&b.id)));
 }
 
-fn units(d: &RunData, n: i64) -> Option<i64> {
-    d.run.is_empty().then_some(n)
+fn units(d: &UnitData, n: i64) -> Option<i64> {
+    d.unit.is_empty().then_some(n)
 }
 
-fn root(d: &RunData) -> Node {
+fn root(d: &UnitData) -> Node {
     Node {
         in_order: true,
         opens: true,
@@ -979,8 +979,8 @@ fn root(d: &RunData) -> Node {
 
 const OPTIMIZATION: [&str; 4] = ["lowering", "ipa", "late_ipa", "optimize_codegen"];
 
-fn phases(d: &RunData) -> Vec<Node> {
-    let back: i64 = d
+fn phases(d: &UnitData) -> Vec<Node> {
+    let optimization: i64 = d
         .phases
         .iter()
         .filter(|(p, _)| OPTIMIZATION.contains(&p.as_str()))
@@ -999,7 +999,7 @@ fn phases(d: &RunData) -> Vec<Node> {
                 "optimization",
                 "phase",
                 "optimization",
-                back,
+                optimization,
             )
         } else if phase == "frontend" {
             // Reading files, and parsing: the rest of the phase.
@@ -1025,7 +1025,7 @@ fn phases(d: &RunData) -> Vec<Node> {
     out
 }
 
-fn part_node(d: &RunData, at: &str, p: &PartRow) -> Node {
+fn part_node(d: &UnitData, at: &str, p: &PartRow) -> Node {
     let (kind, what) = match p.part.as_str() {
         "garbage collection" => ("gc", "gc"),
         "gnumonic" => ("gc", "gnumonic"),
@@ -1043,7 +1043,7 @@ fn part_node(d: &RunData, at: &str, p: &PartRow) -> Node {
 
 /// Reading files, of GCC's frontend phase: the project's headers and those
 /// from outside; of one unit, what it read by #include.
-fn preprocessing(d: &RunData) -> Option<Node> {
+fn preprocessing(d: &UnitData) -> Option<Node> {
     let read: Vec<&PartRow> = d
         .parts
         .iter()
@@ -1061,7 +1061,7 @@ fn preprocessing(d: &RunData) -> Option<Node> {
         "preprocessing",
         read.iter().map(|p| p.ns).sum(),
     );
-    if d.run.is_empty() {
+    if d.unit.is_empty() {
         pre.children = Some(read.iter().map(|p| part_node(d, "pre", p)).collect());
     } else {
         pre.opens = true;
@@ -1070,7 +1070,7 @@ fn preprocessing(d: &RunData) -> Option<Node> {
 }
 
 /// Parsing: GCC's frontend phase but reading files.
-fn front_end(d: &RunData, ns: i64) -> Vec<Node> {
+fn front_end(d: &UnitData, ns: i64) -> Vec<Node> {
     let mut kids = files(d, "parse");
     let files_end = kids.len();
     kids.extend(
@@ -1101,7 +1101,7 @@ fn front_end(d: &RunData, ns: i64) -> Vec<Node> {
     kids
 }
 
-fn optimization(d: &RunData, ns: i64) -> Vec<Node> {
+fn optimization(d: &UnitData, ns: i64) -> Vec<Node> {
     let mut kids = files(d, "optimization");
     kids.extend(
         d.parts
@@ -1122,7 +1122,7 @@ fn optimization(d: &RunData, ns: i64) -> Vec<Node> {
 
 /// The files a phase's time is caused in: those of the project one by one,
 /// the others together.
-fn files(d: &RunData, phase: &'static str) -> Vec<Node> {
+fn files(d: &UnitData, phase: &'static str) -> Vec<Node> {
     let rows = d.files.get(phase).map_or(&[][..], Vec::as_slice);
     let file_node = |f: &FileRow| -> Node {
         let n = if f.nowhere {
@@ -1179,11 +1179,11 @@ fn files(d: &RunData, phase: &'static str) -> Vec<Node> {
 
 /// What a file is the cause of in a phase: what it declares, its functions
 /// with their lines, and lines outside of functions.
-fn in_file(d: &RunData, phase: &'static str, file: &str, at: &str) -> Vec<Node> {
+fn in_file(d: &UnitData, phase: &'static str, file: &str, at: &str) -> Vec<Node> {
     let Some(rows) = d.lines.get(&(phase.to_owned(), file.to_owned())) else {
         return Vec::new();
     };
-    let back = phase == "optimization";
+    let in_optimization = phase == "optimization";
     let mut out = Vec::new();
     let declared: Vec<&LineRow> = rows.iter().filter(|r| r.part == "declarations").collect();
     if !declared.is_empty() {
@@ -1229,7 +1229,7 @@ fn in_file(d: &RunData, phase: &'static str, file: &str, at: &str) -> Vec<Node> 
                 ..node(
                     id.clone(),
                     first.function_name.clone().unwrap_or_else(|| "?".into()),
-                    if back { "fn" } else { "request" },
+                    if in_optimization { "fn" } else { "request" },
                     format!("function_{phase}"),
                     0,
                 )
@@ -1245,10 +1245,14 @@ fn in_file(d: &RunData, phase: &'static str, file: &str, at: &str) -> Vec<Node> 
                 kids.push(Node {
                     units: units(d, r.units),
                     function: f.map(str::to_owned),
-                    opens: back && f.is_some(),
+                    opens: in_optimization && f.is_some(),
                     ..node(
                         format!("{id}/body"),
-                        if back { "itself" } else { "its body" },
+                        if in_optimization {
+                            "itself"
+                        } else {
+                            "its body"
+                        },
                         "part",
                         format!("body_{phase}"),
                         r.ns,
@@ -1312,8 +1316,8 @@ struct ChainRow {
 fn chains(key: &str, label: &str, kind: &'static str, rows: &[ChainRow]) -> Node {
     struct Acc<'a> {
         row: Option<&'a ChainRow>,
-        front: i64,
-        back: i64,
+        parse: i64,
+        passes: i64,
         est: i64,
         samples: i64,
         units: i64,
@@ -1323,8 +1327,8 @@ fn chains(key: &str, label: &str, kind: &'static str, rows: &[ChainRow]) -> Node
     fn new(row: Option<&ChainRow>) -> Acc<'_> {
         Acc {
             row,
-            front: 0,
-            back: 0,
+            parse: 0,
+            passes: 0,
             est: 0,
             samples: 0,
             units: 0,
@@ -1374,8 +1378,8 @@ fn chains(key: &str, label: &str, kind: &'static str, rows: &[ChainRow]) -> Node
                 }
             };
             let acc = &mut accs[a];
-            acc.front += r.parse_ns;
-            acc.back += r.passes_ns;
+            acc.parse += r.parse_ns;
+            acc.passes += r.passes_ns;
             acc.est += r.est_ns;
             acc.samples += r.samples;
             acc.units = acc.units.max(r.units);
@@ -1398,8 +1402,8 @@ fn chains(key: &str, label: &str, kind: &'static str, rows: &[ChainRow]) -> Node
             .filter(|k| k.ns > 0)
             .collect();
         by_size(&mut kids);
-        let front = acc.front + kids.iter().filter_map(|k| k.parse_ns).sum::<i64>();
-        let back = acc.back + kids.iter().filter_map(|k| k.passes_ns).sum::<i64>();
+        let parse = acc.parse + kids.iter().filter_map(|k| k.parse_ns).sum::<i64>();
+        let passes = acc.passes + kids.iter().filter_map(|k| k.passes_ns).sum::<i64>();
         let est = acc.est + kids.iter().map(|k| k.est_ns).sum::<i64>();
         let samples = acc.samples + kids.iter().map(|k| k.samples).sum::<i64>();
         let mut n = match acc.row {
@@ -1417,14 +1421,14 @@ fn chains(key: &str, label: &str, kind: &'static str, rows: &[ChainRow]) -> Node
                         instance_name(r.name.as_deref(), r.arguments.as_deref()),
                         "request",
                         what,
-                        front + back,
+                        parse + passes,
                     )
                 }
             }
-            None => node(id, "", "root", "requests", front + back),
+            None => node(id, "", "root", "requests", parse + passes),
         };
-        n.parse_ns = Some(front);
-        n.passes_ns = Some(back);
+        n.parse_ns = Some(parse);
+        n.passes_ns = Some(passes);
         n.est_ns = est;
         n.samples = samples;
         n.children = Some(kids);
@@ -1449,7 +1453,7 @@ fn instance_name(name: Option<&str>, arguments: Option<&str>) -> String {
 }
 
 /// What a line requests, by the way to it.
-fn ways(d: &RunData, phase: &'static str, line: &Node, rows: &[WayRow]) -> Vec<Node> {
+fn ways(d: &UnitData, phase: &'static str, line: &Node, rows: &[WayRow]) -> Vec<Node> {
     let paths: HashSet<&str> = rows.iter().map(|r| r.path.as_str()).collect();
     let mut below: HashMap<Option<&str>, Vec<usize>> = HashMap::new();
     for (i, r) in rows.iter().enumerate() {
@@ -1457,7 +1461,7 @@ fn ways(d: &RunData, phase: &'static str, line: &Node, rows: &[WayRow]) -> Vec<N
         below.entry(parent).or_default().push(i);
     }
     fn build(
-        d: &RunData,
+        d: &UnitData,
         phase: &'static str,
         rows: &[WayRow],
         below: &HashMap<Option<&str>, Vec<usize>>,
@@ -1534,7 +1538,7 @@ fn ways(d: &RunData, phase: &'static str, line: &Node, rows: &[WayRow]) -> Vec<N
 
 /// The passes of `own` (pass, its own time) in GCC's pipeline, each with
 /// those in it, the largest first.
-fn pass_blocks(d: &RunData, own: &[(String, i64)], at: &str) -> Vec<Node> {
+fn pass_blocks(d: &UnitData, own: &[(String, i64)], at: &str) -> Vec<Node> {
     let of: HashMap<&str, &PassRow> = d.pipeline.iter().map(|p| (p.pass.as_str(), p)).collect();
     let mine: HashMap<&str, i64> = own
         .iter()
@@ -1608,7 +1612,7 @@ fn pass_blocks(d: &RunData, own: &[(String, i64)], at: &str) -> Vec<Node> {
 
 /// What a unit read by #include, in the order it read the files; the reads
 /// of a file by the same one together.
-fn includes(d: &RunData, at: &str) -> Vec<Node> {
+fn includes(d: &UnitData, at: &str) -> Vec<Node> {
     struct Read<'a> {
         row: &'a IncludeRow,
         ns: i64,
@@ -1745,36 +1749,36 @@ fn caused(phase: &str) -> &'static str {
     }
 }
 
-async fn load(ctx: &SessionContext, run: &str) -> Result<RunData> {
-    let r = || vec![("unit", run.to_owned())];
+async fn load(ctx: &SessionContext, unit: &str) -> Result<UnitData> {
+    let r = || vec![("unit", unit.to_owned())];
     let size = spawn(ctx, format!("{PICKED}{SIZE}"), r());
     let phases = spawn(ctx, named_sql("phases")?, r());
     let parts = spawn(ctx, named_sql("compile_parts")?, r());
-    let front = spawn(
+    let parse = spawn(
         ctx,
         named_sql("caused_files")?,
-        vec![("unit", run.to_owned()), ("phase", caused("parse").into())],
+        vec![("unit", unit.to_owned()), ("phase", caused("parse").into())],
     );
-    let back = spawn(
+    let optimization = spawn(
         ctx,
         named_sql("caused_files")?,
         vec![
-            ("unit", run.to_owned()),
+            ("unit", unit.to_owned()),
             ("phase", caused("optimization").into()),
         ],
     );
     let lines = spawn(ctx, format!("{PICKED}{LINES}"), r());
     let whole = spawn(ctx, named_sql("whole_passes")?, r());
     let pipeline = spawn(ctx, named_sql("pass_tree")?, vec![]);
-    let includes = (!run.is_empty())
+    let includes = (!unit.is_empty())
         .then(|| Ok::<_, anyhow::Error>(spawn(ctx, named_sql("include_tree")?, r())))
         .transpose()?;
     let join = |h: tokio::task::JoinHandle<Result<Vec<RecordBatch>>>| async move {
         h.await.context("a question of the tree")?
     };
 
-    let mut d = RunData {
-        run: run.to_owned(),
+    let mut d = UnitData {
+        unit: unit.to_owned(),
         label: String::new(),
         total: 0,
         phases: Vec::new(),
@@ -1814,7 +1818,7 @@ async fn load(ctx: &SessionContext, run: &str) -> Result<RunData> {
             });
         }
     }
-    for (phase, h) in [("parse", front), ("optimization", back)] {
+    for (phase, h) in [("parse", parse), ("optimization", optimization)] {
         let mut rows = Vec::new();
         for b in &join(h).await? {
             let (file, name, project, nowhere) = (
@@ -2016,7 +2020,7 @@ mod tests {
             ask,
             Ask {
                 of: Of::Compile,
-                run: "3".into(),
+                unit: "3".into(),
                 below: "parse".into(),
                 depth: Some(1),
                 least: 0.01

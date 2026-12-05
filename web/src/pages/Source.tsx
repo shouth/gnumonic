@@ -66,8 +66,8 @@ interface Body {
   end: number;
   names: string[];
   function: string | null;
-  front: number;
-  back: number;
+  parse: number;
+  passes: number;
 }
 
 const KEPT: Record<string, string> = {
@@ -117,11 +117,11 @@ export function SourcePage({ file, unit }: { file: string; unit: string }) {
     const bodies = new Map<number, Body>();
     for (const p of parts) {
       if (p.part !== "body" || p.line === null) continue;
-      const b = bodies.get(p.line) ?? { start: p.line, end: p.end_line ?? p.line, names: [], function: p.function, front: 0, back: 0 };
+      const b = bodies.get(p.line) ?? { start: p.line, end: p.end_line ?? p.line, names: [], function: p.function, parse: 0, passes: 0 };
       b.names.push(p.name ?? "?");
       b.end = Math.max(b.end, p.end_line ?? p.line);
-      b.front += p.parse_ns;
-      b.back += p.passes_ns;
+      b.parse += p.parse_ns;
+      b.passes += p.passes_ns;
       bodies.set(p.line, b);
     }
     const lines = new Map(parts.filter((p) => p.part === "requests" && p.line !== null && p.parse_ns + p.passes_ns > 0).map((p) => [p.line!, p]));
@@ -161,7 +161,7 @@ export function SourcePage({ file, unit }: { file: string; unit: string }) {
         title: [n.title, "Where nothing is read, the file was read before, and an include guard or #pragma once kept it from being read again"].filter(Boolean).join("\n"),
       });
     }
-    const shown = [...data.bodies.values()].filter((b) => b.front + b.back > 0);
+    const shown = [...data.bodies.values()].filter((b) => b.parse + b.passes > 0);
     const bodies: BodyRange[] = shown.map((b) => ({ start: b.start, end: b.end }));
     // Lines with something of their own: the bodies they start, what they request, the files they include.
     const marked = new Map<number, MarkKind[]>();
@@ -176,13 +176,13 @@ export function SourcePage({ file, unit }: { file: string; unit: string }) {
       if (to) links.set(l, { href: sourceHref(to.file!, unit), title: `Open the source of ${to.name}` });
     }
     const rows: ListedLine[] = [
-      ...shown.map((b) => ({ line: b.start, kind: "body" as const, label: b.names[0] ?? "?", front: b.front, back: b.back, estimated: false, time: dur(b.front + b.back) })),
-      ...[...data.requests].map(([l, r]) => ({ line: l, kind: "requests" as const, label: data.lines[l - 1]?.trim() ?? "", front: r.parse_ns, back: r.passes_ns, estimated: r.est_ns * 2 > r.parse_ns, time: requestTime(r) })),
+      ...shown.map((b) => ({ line: b.start, kind: "body" as const, label: b.names[0] ?? "?", parse: b.parse, passes: b.passes, estimated: false, time: dur(b.parse + b.passes) })),
+      ...[...data.requests].map(([l, r]) => ({ line: l, kind: "requests" as const, label: data.lines[l - 1]?.trim() ?? "", parse: r.parse_ns, passes: r.passes_ns, estimated: r.est_ns * 2 > r.parse_ns, time: requestTime(r) })),
       ...[...data.includes].map(([l, incs]) => {
         const read = incs.reduce((a, i) => a + i.read, 0);
         const skipped = incs.reduce((a, i) => a + i.skipped, 0);
         const words = unit ? (read > 0 ? "read" : "read nothing") : [read > 0 && `read in ${plural(read, "unit")}`, skipped > 0 && `nothing in ${plural(skipped, "unit")}`].filter(Boolean).join(", ");
-        return { line: l, kind: "include" as const, label: incs.map((i) => i.name).join(", "), gloss: words, front: 0, back: 0, estimated: false, time: "" };
+        return { line: l, kind: "include" as const, label: incs.map((i) => i.name).join(", "), gloss: words, parse: 0, passes: 0, estimated: false, time: "" };
       }),
     ];
     return { notes, bodies, marked, links, rows };
@@ -196,7 +196,7 @@ export function SourcePage({ file, unit }: { file: string; unit: string }) {
   const own = () => {
     if (f.header && !unit && f.own_ns !== null) return partlyEstimated(f.own_ns, f.est_ns ?? 0, f.samples ?? 0);
     if (!data) return "";
-    return dur(data.reading + data.declarations + [...data.bodies.values()].reduce((a, b) => a + b.front + b.back, 0));
+    return dur(data.reading + data.declarations + [...data.bodies.values()].reduce((a, b) => a + b.parse + b.passes, 0));
   };
   const chosen = view && line !== null ? (view.bodies.filter((b) => b.start <= line && line <= b.end).sort((a, b) => a.end - a.start - (b.end - b.start))[0] ?? null) : null;
   const unitChoice = units.length > 1 && f.kept === "kept" && (
@@ -316,8 +316,8 @@ function LineBar({ file, line, data, unit, unitName, body, onClose }: { file: st
       <SelectionBar name={unit ? unitName ?? "" : "all units"} mono={!!unit}>
         {data.reading > 0 && <Fact value={dur(data.reading)} label="reading" title="Preprocessing (and lexing) the file itself, without what it includes" />}
         <Fact value={partlyEstimated(data.declarations, data.declarationsEst, data.declarationsSamples)} label="declarations" title="Parsing what the file declares and defines, outside of function bodies" />
-        <Fact value={dur(sum((b) => b.front))} label="bodies" title="Parsing the bodies of the functions defined here (those that are not instances of templates)" />
-        <Fact value={dur(sum((b) => b.back))} label="optimization" title="Optimizing the functions defined here, but instances of templates, which are where they are requested first" />
+        <Fact value={dur(sum((b) => b.parse))} label="bodies" title="Parsing the bodies of the functions defined here (those that are not instances of templates)" />
+        <Fact value={dur(sum((b) => b.passes))} label="optimization" title="Optimizing the functions defined here, but instances of templates, which are where they are requested first" />
         <Fact
           value={dur([...data.requests.values()].reduce((a, r) => a + r.parse_ns + r.passes_ns, 0))}
           label="requested by its lines"
@@ -384,8 +384,8 @@ function LineBar({ file, line, data, unit, unitName, body, onClose }: { file: st
         ))}
       {b && body && (
         <>
-          <Fact value={dur(b.front)} label="its body" title={`Parsing the body of ${b.names.join(", ")} (lines ${b.start}–${b.end})`} />
-          {b.back > 0 && <Fact value={dur(b.back)} label="optimizing it" title={`Optimizing ${b.names.join(", ")}`} />}
+          <Fact value={dur(b.parse)} label="its body" title={`Parsing the body of ${b.names.join(", ")} (lines ${b.start}–${b.end})`} />
+          {b.passes > 0 && <Fact value={dur(b.passes)} label="optimizing it" title={`Optimizing ${b.names.join(", ")}`} />}
         </>
       )}
       {!r && incs.length === 0 && !b && <span className="im-fact">nothing told of this line</span>}

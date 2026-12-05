@@ -117,8 +117,8 @@ export function Flame({ root, selected, onSelect, hovered, onHover, version = 0 
               <rect x={x0} y={n.depth * ROW - shownTop} width={Math.max(w - 1, 0.5)} height={ROW - 1} fill={n.kind === "rest" ? "url(#fl-hatch)" : undefined} />
               {/* Of parsing and optimization together: optimization's part in its color, on the right. */}
               {n.parts && n.kind !== "rest" && (() => {
-                const back = n.parts.find((q) => q.tone === "optimization")?.value ?? 0;
-                const bw = n.value > 0 ? ((w - 1) * back) / n.value : 0;
+                const optimization = n.parts.find((q) => q.tone === "optimization")?.value ?? 0;
+                const bw = n.value > 0 ? ((w - 1) * optimization) / n.value : 0;
                 return bw >= 0.5 && <rect x={x0 + w - 1 - bw} y={n.depth * ROW - shownTop} width={bw} height={ROW - 1} style={{ fill: `var(--fl-c${hash(n.label) % 3})` }} />;
               })()}
               {text && (

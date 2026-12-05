@@ -73,20 +73,20 @@ pub struct Includes {
 impl Includes {
     /// The map of a unit (or all, ''), or of the paths through a file
     /// (`around`) in it, as JSON; with no files where there are none.
-    pub fn answer(&self, db: &Db, run: &str, around: Option<&str>) -> Result<Vec<u8>> {
-        if !run.is_empty() && run.parse::<i64>().is_err() {
-            bail!("no unit {run}");
+    pub fn answer(&self, db: &Db, unit: &str, around: Option<&str>) -> Result<Vec<u8>> {
+        if !unit.is_empty() && unit.parse::<i64>().is_err() {
+            bail!("no unit {unit}");
         }
-        let kept = self.maps.lock().unwrap().get(run).cloned();
+        let kept = self.maps.lock().unwrap().get(unit).cloned();
         let map = match kept {
             Some(map) => map,
             None => {
-                let map = Arc::new(load(db, run)?);
+                let map = Arc::new(load(db, unit)?);
                 let mut maps = self.maps.lock().unwrap();
                 if maps.len() > 16 {
                     maps.clear();
                 }
-                maps.insert(run.to_owned(), Arc::clone(&map));
+                maps.insert(unit.to_owned(), Arc::clone(&map));
                 map
             }
         };
@@ -140,10 +140,10 @@ fn flags(b: &datafusion::arrow::array::RecordBatch, name: &str) -> Result<Vec<bo
     Ok((0..c.len()).map(|i| c.is_valid(i) && c.value(i)).collect())
 }
 
-fn load(db: &Db, run: &str) -> Result<Map> {
-    let params = [("unit".to_owned(), run.to_owned())];
+fn load(db: &Db, unit: &str) -> Result<Map> {
+    let params = [("unit".to_owned(), unit.to_owned())];
     let edge_rows = db.shaped("include_edges", &params)?;
-    let run_rows = db.shaped("include_edge_units", &params)?;
+    let unit_rows = db.shaped("include_edge_units", &params)?;
     let file_rows = db.shaped("include_files", &params)?;
 
     struct Info {
@@ -235,19 +235,19 @@ fn load(db: &Db, run: &str) -> Result<Map> {
             });
         }
     }
-    let mut in_runs = Vec::new();
-    for b in &run_rows.batches {
+    let mut in_units = Vec::new();
+    for b in &unit_rows.batches {
         let (r, edge, read) = (ints(b, "unit")?, ints(b, "edge")?, flags(b, "read")?);
-        in_runs.extend((0..b.num_rows()).map(|i| (r[i], edge[i], read[i])));
+        in_units.extend((0..b.num_rows()).map(|i| (r[i], edge[i], read[i])));
     }
-    let units = in_runs.iter().map(|r| r.0 + 1).max().unwrap_or(0).max(0) as usize;
+    let units = in_units.iter().map(|r| r.0 + 1).max().unwrap_or(0).max(0) as usize;
     let words = units.div_ceil(32);
     let by_id: HashMap<i64, usize> = edges.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
     for e in &mut edges {
         e.units = vec![0; words];
         e.read = vec![0; words];
     }
-    for (r, edge, read) in in_runs {
+    for (r, edge, read) in in_units {
         let Some(&e) = by_id.get(&edge) else { continue };
         let (w, bit) = ((r / 32) as usize, 1u32 << (r % 32));
         edges[e].units[w] |= bit;

@@ -29,7 +29,7 @@ pub struct Time {
 pub struct FunctionFact {
     pub name: String,
     /// Parsing its body, and its optimization: measured.
-    pub itself_ns: u64,
+    pub own_ns: u64,
     pub units: u32,
     pub file: Option<String>,
 }
@@ -44,7 +44,7 @@ pub struct HeaderFact {
     /// much of so many samples; not the instances its lines request. Then
     /// optimizing the functions defined in it, but instances.
     pub itself: Time,
-    pub back_ns: u64,
+    pub passes_ns: u64,
     pub bytes: Option<u64>,
 }
 
@@ -53,18 +53,18 @@ pub struct TemplateFact {
     pub name: String,
     /// Parsing it with what it requests, without, and the samples
     /// that tell it.
-    pub ns: u64,
-    pub own_ns: u64,
+    pub incl_ns: u64,
+    pub self_ns: u64,
     pub samples: u64,
     /// Optimizing its instances that are functions: measured.
-    pub back_ns: u64,
+    pub passes_ns: u64,
     pub units: u32,
     pub instances: u32,
     pub file: Option<String>,
 }
 
 pub struct LeftOut {
-    pub runs: usize,
+    pub units: usize,
     /// Their wall times, summed.
     pub wall_ns: u64,
 }
@@ -78,10 +78,10 @@ pub struct Health {
     /// Units where a pass was left open: gnumonic's marks of passes did not
     /// match GCC's.
     pub pass_mismatch_units: usize,
-    /// gnumonic's own time in its callbacks in the compiler runs: measuring
+    /// gnumonic's own time in its callbacks in the units: measuring
     /// slows GCC down more than that (GCC's timers, sampling, being called
     /// after every pass), which is in the times told.
-    pub own_ns: u64,
+    pub overhead_ns: u64,
     /// Files of the project that changed while the build read them: they are
     /// not kept, and what is written on their lines is not shown.
     pub changed_files: Vec<String>,
@@ -91,8 +91,8 @@ pub struct BuildStats {
     /// Wall time of the whole build command.
     pub wall_ns: u64,
     pub cpus: usize,
-    pub compiler_runs: usize,
-    pub failed_runs: usize,
+    pub units: usize,
+    pub failed_units: usize,
     /// Sum of compiler process wall times.
     pub compiler_wall_ns: u64,
     /// Sum of compiler process CPU (user + system) times.
@@ -147,7 +147,7 @@ pub struct TimevarTotal {
 
 pub struct Compiler {
     pub version: String,
-    pub runs: usize,
+    pub units: usize,
 }
 
 /// What a text report tells, as the database's views have it.
@@ -180,7 +180,7 @@ pub struct Data {
 pub fn render_overview(summary: &Data) -> String {
     let mut out = String::new();
     build_section(&mut out, summary);
-    if summary.build.compiler_runs == 0 {
+    if summary.build.units == 0 {
         notes(&mut out, summary);
         return out;
     }
@@ -195,7 +195,7 @@ pub fn render_details(summary: &Data, top: usize) -> String {
     let mut out = String::new();
     let top = top.max(1);
     build_section(&mut out, summary);
-    if summary.build.compiler_runs == 0 {
+    if summary.build.units == 0 {
         notes(&mut out, summary);
         return out;
     }
@@ -228,19 +228,19 @@ fn build_section(out: &mut String, summary: &Data) {
         };
         let _ = writeln!(out, "Report of {scope}{precompiled}");
     }
-    let all_runs = b.compiler_runs + summary.others.runs;
+    let all_units = b.units + summary.others.units;
     let _ = writeln!(
         out,
         "Build {exit} in {}: {}{} unit{}{}{} on {} CPU{}",
         duration(b.wall_ns),
         match summary.scope {
-            Some(_) => format!("{} of ", b.compiler_runs),
+            Some(_) => format!("{} of ", b.units),
             None => String::new(),
         },
-        all_runs,
-        plural(all_runs),
-        if b.failed_runs > 0 {
-            format!(" ({} with errors)", b.failed_runs)
+        all_units,
+        plural(all_units),
+        if b.failed_units > 0 {
+            format!(" ({} with errors)", b.failed_units)
         } else {
             String::new()
         },
@@ -250,7 +250,7 @@ fn build_section(out: &mut String, summary: &Data) {
             all => format!(
                 " with {}",
                 all.iter()
-                    .map(|c| format!("GCC {} ({})", c.version, c.runs))
+                    .map(|c| format!("GCC {} ({})", c.version, c.units))
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
@@ -258,11 +258,11 @@ fn build_section(out: &mut String, summary: &Data) {
         b.cpus,
         plural(b.cpus),
     );
-    if b.compiler_runs == 0 {
+    if b.units == 0 {
         let _ = writeln!(
             out,
             "  no units{}",
-            if summary.checks.runs > 0 {
+            if summary.checks.units > 0 {
                 " but configure checks"
             } else {
                 " were recorded"
@@ -446,7 +446,7 @@ fn timevars_section(out: &mut String, summary: &Data, top: usize) {
     let _ = writeln!(
         out,
         "\nGCC timevars ({} of {} units; categories overlap; allocated: in GCC's collected heap, freed or not)",
-        summary.timevar_units, b.compiler_runs
+        summary.timevar_units, b.units
     );
     let rows: Vec<Vec<String>> = summary
         .timevars
@@ -502,7 +502,7 @@ fn functions_section(out: &mut String, facts: &Data, top: usize) {
         .map(|f| {
             vec![
                 abbreviate_templates(&f.name, MAX_NAME),
-                duration(f.itself_ns),
+                duration(f.own_ns),
                 f.units.to_string(),
                 short_location(f.file.as_deref().unwrap_or("")).to_owned(),
             ]
@@ -531,16 +531,16 @@ fn templates_section(out: &mut String, facts: &Data, top: usize) {
         .take(top)
         .map(|t| {
             // Of so many of its samples as its time is of the whole.
-            let samples = t.samples * t.own_ns / t.ns.max(1);
+            let samples = t.samples * t.self_ns / t.incl_ns.max(1);
             vec![
                 abbreviate_templates(&t.name, MAX_NAME),
-                if t.own_ns > t.back_ns {
-                    estimate(t.own_ns + t.back_ns, samples)
+                if t.self_ns > t.passes_ns {
+                    estimate(t.self_ns + t.passes_ns, samples)
                 } else {
-                    duration(t.own_ns + t.back_ns)
+                    duration(t.self_ns + t.passes_ns)
                 },
-                estimate(t.own_ns, samples),
-                duration(t.back_ns),
+                estimate(t.self_ns, samples),
+                duration(t.passes_ns),
                 t.units.to_string(),
                 t.instances.to_string(),
                 short_location(t.file.as_deref().unwrap_or("")).to_owned(),
@@ -579,7 +579,7 @@ fn headers_section(out: &mut String, facts: &Data, top: usize) {
         .take(top)
         .map(|h| {
             let all = Time {
-                ns: h.preprocess_ns + h.itself.ns + h.back_ns,
+                ns: h.preprocess_ns + h.itself.ns + h.passes_ns,
                 ..h.itself
             };
             vec![
@@ -587,7 +587,7 @@ fn headers_section(out: &mut String, facts: &Data, top: usize) {
                 time(all),
                 duration(h.preprocess_ns),
                 time(h.itself),
-                duration(h.back_ns),
+                duration(h.passes_ns),
                 h.units.to_string(),
                 h.bytes.map(bytes_short).unwrap_or_default(),
             ]
@@ -651,22 +651,22 @@ pub fn estimate(ns: u64, samples: u64) -> String {
 }
 
 fn notes(out: &mut String, summary: &Data) {
-    if summary.others.runs > 0 {
+    if summary.others.units > 0 {
         let _ = writeln!(
             out,
             "\nNot in this report: {} unit{}, {}",
-            summary.others.runs,
-            plural(summary.others.runs),
+            summary.others.units,
+            plural(summary.others.units),
             duration(summary.others.wall_ns)
         );
     }
     let checks = &summary.checks;
-    if checks.runs > 0 {
+    if checks.units > 0 {
         let _ = writeln!(
             out,
             "\nConfigure checks: {} run{}, {} (not included{})",
-            checks.runs,
-            plural(checks.runs),
+            checks.units,
+            plural(checks.units),
             duration(checks.wall_ns),
             match summary.scope {
                 // Their sources can be elsewhere.
@@ -675,7 +675,7 @@ fn notes(out: &mut String, summary: &Data) {
             }
         );
     }
-    if summary.build.compiler_runs == 0 && checks.runs == 0 {
+    if summary.build.units == 0 && checks.units == 0 {
         let _ = writeln!(
             out,
             "\nNo units were recorded: the build may have had nothing to compile, may use \
@@ -707,12 +707,12 @@ fn notes(out: &mut String, summary: &Data) {
     }
     let b = &summary.build;
     let h = &summary.health;
-    if b.failed_runs > 0 {
+    if b.failed_units > 0 {
         let _ = writeln!(
             out,
             "\n{} unit{} ended with errors: GCC stopped, so what it measured stops there too",
-            b.failed_runs,
-            plural(b.failed_runs)
+            b.failed_units,
+            plural(b.failed_units)
         );
     }
     if b.max_parallelism > b.cpus {
@@ -743,13 +743,13 @@ fn notes(out: &mut String, summary: &Data) {
             plural(h.pass_mismatch_units)
         );
     }
-    if h.own_ns * 10 > b.compiler_wall_ns {
+    if h.overhead_ns * 10 > b.compiler_wall_ns {
         let _ = writeln!(
             out,
             "\ngnumonic's callbacks took {} of compiling the units ({}), more than usual: that is apart from \
              the times told, but measuring slows GCC down more than its callbacks take, and that is in them",
-            duration(h.own_ns),
-            percent(h.own_ns, b.compiler_wall_ns)
+            duration(h.overhead_ns),
+            percent(h.overhead_ns, b.compiler_wall_ns)
         );
     }
     if !h.changed_files.is_empty() {

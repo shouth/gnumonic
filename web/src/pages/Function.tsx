@@ -152,14 +152,14 @@ function Times({ f, units, compile, time }: { f: FunctionRow; units: FunctionUni
       its.title = byUnit ? "Parsing its body (or instantiating it), by unit" : "Parsing its body (or instantiating it)";
       its.unitCount = f.parse_units;
       if (byUnit) its.children = units.filter((u) => u.parse_ns > 0).map((u) => unitNode(u, u.parse_ns)).sort((a, b) => b.value - a.value);
-      const front = node("parsing", "phase", f.parse_ns, "parsing", [its]);
-      front.title = "Parsing the bodies";
-      front.unitCount = f.parse_units;
-      const back = node("optimization", "phase", f.passes_ns, "optimization");
-      back.title = "The time of the optimization passes";
-      back.unitCount = f.passes_units;
+      const parsing = node("parsing", "phase", f.parse_ns, "parsing", [its]);
+      parsing.title = "Parsing the bodies";
+      parsing.unitCount = f.parse_units;
+      const optimization = node("optimization", "phase", f.passes_ns, "optimization");
+      optimization.title = "The time of the optimization passes";
+      optimization.unitCount = f.passes_units;
       if (byUnit) {
-        back.children = units
+        optimization.children = units
           .filter((u) => u.passes_ns > 0)
           .map((u) => {
             const n = unitNode(u, u.passes_ns);
@@ -168,12 +168,12 @@ function Times({ f, units, compile, time }: { f: FunctionRow; units: FunctionUni
           })
           .sort((a, b) => b.value - a.value);
       } else {
-        back.children = await functionPasses("", f.function);
-        withRest(back, "not attributed to passes");
+        optimization.children = await functionPasses("", f.function);
+        withRest(optimization, "not attributed to passes");
       }
       // Sums over units, as all below them.
-      for (const n of [its, front, back]) n.summed = true;
-      const r = node(f.name, "root", time, undefined, [front, back].filter((n) => n.value > 0));
+      for (const n of [its, parsing, optimization]) n.summed = true;
+      const r = node(f.name, "root", time, undefined, [parsing, optimization].filter((n) => n.value > 0));
       r.inOrder = true;
       return layout(r);
     };

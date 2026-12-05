@@ -35,8 +35,8 @@ pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<D
     let build = BuildStats {
         wall_ns: b.u64("wall_ns", 0),
         cpus: b.u64("cpus", 0) as usize,
-        compiler_runs: b.u64("units", 0) as usize,
-        failed_runs: b.u64("failed_units", 0) as usize,
+        units: b.u64("units", 0) as usize,
+        failed_units: b.u64("failed_units", 0) as usize,
         compiler_wall_ns: b.u64("compile_ns", 0),
         compiler_cpu_ns: b.u64("cpu_ns", 0),
         gc_ns: b.u64("gc_ns", 0),
@@ -106,7 +106,7 @@ pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<D
     let compilers = (0..c.len())
         .map(|i| Compiler {
             version: c.text("version", i),
-            runs: c.u64("units", i) as usize,
+            units: c.u64("units", i) as usize,
         })
         .collect();
 
@@ -134,7 +134,7 @@ pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<D
     let functions = (0..f.len())
         .map(|i| FunctionFact {
             name: f.text("name", i),
-            itself_ns: f.u64("own_ns", i),
+            own_ns: f.u64("own_ns", i),
             units: f.u64("units", i) as u32,
             file: f.text_opt("file", i),
         })
@@ -151,10 +151,10 @@ pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<D
     let templates = (0..t.len())
         .map(|i| TemplateFact {
             name: t.text("name", i),
-            ns: t.u64("incl_est_ns", i),
-            own_ns: t.u64("self_est_ns", i),
+            incl_ns: t.u64("incl_est_ns", i),
+            self_ns: t.u64("self_est_ns", i),
             samples: t.u64("samples", i),
-            back_ns: t.u64("passes_ns", i),
+            passes_ns: t.u64("passes_ns", i),
             units: t.u64("units", i) as u32,
             instances: t.u64("instances", i) as u32,
             file: t.text_opt("file", i),
@@ -179,7 +179,7 @@ pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<D
                 estimated_ns: h.u64("est_ns", i),
                 samples: h.u64("samples", i),
             },
-            back_ns: h.u64("passes_ns", i),
+            passes_ns: h.u64("passes_ns", i),
             bytes: h.int_opt("bytes", i).map(|b| b as u64),
         })
         .collect();
@@ -220,11 +220,11 @@ pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<D
         ccache: ccache.boolean("ccache", 0),
         precompiled: b.u64("precompiled", 0) as usize,
         others: LeftOut {
-            runs: b.u64("other_units", 0) as usize,
+            units: b.u64("other_units", 0) as usize,
             wall_ns: b.u64("other_ns", 0),
         },
         checks: LeftOut {
-            runs: b.u64("check_units", 0) as usize,
+            units: b.u64("check_units", 0) as usize,
             wall_ns: b.u64("check_ns", 0),
         },
         unreadable_records: b.u64("unreadable_records", 0) as usize,
@@ -232,7 +232,7 @@ pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<D
             untimed_bodies: d.u64("untimed_bodies", 0),
             untimed_ns: d.u64("untimed_ns", 0),
             pass_mismatch_units: d.u64("pass_mismatch_units", 0) as usize,
-            own_ns: b.u64("overhead_ns", 0),
+            overhead_ns: b.u64("overhead_ns", 0),
             changed_files: (0..changed.len())
                 .map(|i| changed.text("display", i))
                 .collect(),

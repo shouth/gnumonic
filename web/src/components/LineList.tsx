@@ -15,8 +15,8 @@ export interface ListedLine {
   label: string;
   /** Said after it (what an #include read). */
   gloss?: string;
-  front: number;
-  back: number;
+  parse: number;
+  passes: number;
   /** The parsing time is mostly estimated from samples. */
   estimated: boolean;
   time: string;
@@ -33,11 +33,11 @@ const ROW = 28;
 export function LineList({ rows, line, onPick }: { rows: ListedLine[]; line: number | null; onPick: (line: number) => void }) {
   const [byTime, setByTime] = useState(false);
   const sorted = useMemo(
-    () => [...rows].sort(byTime ? (a, b) => b.front + b.back - (a.front + a.back) || a.line - b.line : (a, b) => a.line - b.line),
+    () => [...rows].sort(byTime ? (a, b) => b.parse + b.passes - (a.parse + a.passes) || a.line - b.line : (a, b) => a.line - b.line),
     [rows, byTime],
   );
   const lineWidth = `${String(rows.reduce((max, r) => Math.max(max, r.line), 0)).length}ch`;
-  const most = Math.max(1, ...rows.map((r) => r.front + r.back));
+  const most = Math.max(1, ...rows.map((r) => r.parse + r.passes));
   const scroller = useRef<HTMLDivElement>(null);
   const virt = useVirtualizer({ count: sorted.length, getScrollElement: () => scroller.current, estimateSize: () => ROW, overscan: 12 });
   return (
@@ -54,7 +54,7 @@ export function LineList({ rows, line, onPick }: { rows: ListedLine[]; line: num
         <div style={{ height: virt.getTotalSize(), position: "relative" }}>
           {virt.getVirtualItems().map((v) => {
             const r = sorted[v.index];
-            const total = r.front + r.back;
+            const total = r.parse + r.passes;
             return (
               <button
                 key={v.key}
@@ -74,8 +74,8 @@ export function LineList({ rows, line, onPick }: { rows: ListedLine[]; line: num
                 {total > 0 && (
                   <span className="ll-time">
                     <span className="ll-bar">
-                      <span className={"tone-parse" + (r.estimated ? " hatched" : "")} style={{ width: `${(100 * r.front) / most}%` }} />
-                      <span className="tone-optimization" style={{ width: `${(100 * r.back) / most}%` }} />
+                      <span className={"tone-parse" + (r.estimated ? " hatched" : "")} style={{ width: `${(100 * r.parse) / most}%` }} />
+                      <span className="tone-optimization" style={{ width: `${(100 * r.passes) / most}%` }} />
                     </span>
                     <span className="ll-value">{r.time}</span>
                   </span>

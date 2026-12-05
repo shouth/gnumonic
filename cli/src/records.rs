@@ -36,7 +36,7 @@ pub fn compress(session: &Path) -> Result<Compressed> {
     let plain: Vec<&PathBuf> = files.iter().filter(|p| !is_compressed(p)).collect();
     let results = in_parallel(&plain, |path| compress_file(path));
     let mut compressed = Compressed {
-        runs: files.len(),
+        units: files.len(),
         ..Compressed::default()
     };
     for result in results {
@@ -52,7 +52,7 @@ pub fn compress(session: &Path) -> Result<Compressed> {
 /// and what each tells of the files its compiler read.
 #[derive(Debug, Default)]
 pub struct Compressed {
-    pub runs: usize,
+    pub units: usize,
     pub errors: Vec<io::Error>,
     pub reads: Vec<crate::copies::Read>,
 }
@@ -314,7 +314,7 @@ mod tests {
         assert_eq!(pids(), (vec![1, 2, 3], 1));
 
         let c = compress(session).unwrap();
-        assert_eq!((c.runs, c.errors.len()), (4, 0));
+        assert_eq!((c.units, c.errors.len()), (4, 0));
         let compressed = ["1-9.json.gz", "2-10.json.gz", "2-9.json.gz", "3-9.json.gz"];
         assert_eq!(names(session)[..4], compressed);
         assert_eq!(pids(), (vec![1, 2, 3], 1));
@@ -323,7 +323,7 @@ mod tests {
         fs::write(dir(session).join("5-9.json"), record(5)).unwrap();
         fs::write(dir(session).join("3-9.json"), record(3)).unwrap();
         assert_eq!(pids(), (vec![1, 2, 3, 5], 1));
-        assert_eq!(compress(session).unwrap().runs, 5);
+        assert_eq!(compress(session).unwrap().units, 5);
         assert_eq!(pids(), (vec![1, 2, 3, 5], 1));
     }
 

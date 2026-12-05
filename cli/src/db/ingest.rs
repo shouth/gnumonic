@@ -35,7 +35,7 @@ use crate::summary::SessionInfo;
 const PER_THREAD: usize = 2;
 
 pub struct Ingested {
-    pub runs: usize,
+    pub records: usize,
     pub unreadable: usize,
 }
 
@@ -44,32 +44,32 @@ pub fn ingest(session: &Path, info: &SessionInfo, out: &Path) -> Result<Ingested
     fs::create_dir_all(out).with_context(|| format!("cannot create {}", out.display()))?;
     let mut writer = Writer::new(out);
 
-    // The runs, numbered by when they started.
+    // The units' records, numbered by when the units started.
     let files = records::list(session)?;
     let heads = in_parallel(&files, |path| records::read_head(path));
-    let mut runs: Vec<(PathBuf, Head)> = Vec::new();
+    let mut records: Vec<(PathBuf, Head)> = Vec::new();
     let mut unreadable = UnreadableRecords::default();
     for (path, head) in files.into_iter().zip(heads) {
         match head {
-            Ok(head) => runs.push((path, head)),
+            Ok(head) => records.push((path, head)),
             Err(_) => unreadable.path.push(path.display().to_string()),
         }
     }
-    runs.sort_by(|a, b| (a.1.time.start_ns, &a.0).cmp(&(b.1.time.start_ns, &b.0)));
+    records.sort_by(|a, b| (a.1.time.start_ns, &a.0).cmp(&(b.1.time.start_ns, &b.0)));
 
     let mut dims = Dims::default();
     let mut pch_uses = PchUses::default();
-    let pchs: Vec<&Pch> = runs.iter().map(|(_, h)| &h.pch).collect();
-    for (run, used) in pch::uses(&pchs).into_iter().enumerate() {
-        for pch_run in used.into_iter().filter(|&u| u != run) {
-            pch_uses.unit.push(run as i32);
-            pch_uses.pch_unit.push(pch_run as i32);
+    let pchs: Vec<&Pch> = records.iter().map(|(_, h)| &h.pch).collect();
+    for (unit, used) in pch::uses(&pchs).into_iter().enumerate() {
+        for pch_unit in used.into_iter().filter(|&u| u != unit) {
+            pch_uses.unit.push(unit as i32);
+            pch_uses.pch_unit.push(pch_unit as i32);
         }
     }
     writer.write(PchUses::NAME, pch_uses.batch())?;
 
-    // What several runs do at once, of all of them.
-    let times: Vec<(u64, u64, u64)> = runs
+    // What several units do at once, of all of them.
+    let times: Vec<(u64, u64, u64)> = records
         .iter()
         .map(|(_, h)| (h.time.start_ns, h.time.end_ns, h.peak_rss_bytes))
         .collect();
@@ -78,16 +78,20 @@ pub fn ingest(session: &Path, info: &SessionInfo, out: &Path) -> Result<Ingested
 
     let build_start = info.start_ns;
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let numbered: Vec<(usize, &Path)> = runs.iter().map(|(p, _)| p.as_path()).enumerate().collect();
+    let numbered: Vec<(usize, &Path)> = records
+        .iter()
+        .map(|(p, _)| p.as_path())
+        .enumerate()
+        .collect();
     let mut sources = Vec::new();
     for chunk in numbered.chunks(threads * PER_THREAD) {
-        let done = in_parallel(chunk, |&(run, path)| -> Result<Rows> {
+        let done = in_parallel(chunk, |&(unit, path)| -> Result<Rows> {
             let record = records::read_file(path)?;
             Ok(rows(
-                run as i32,
+                unit as i32,
                 &record,
                 build_start,
-                ns(sweep.attributed[run]),
+                ns(sweep.attributed[unit]),
             ))
         });
         for (result, &(_, path)) in done.into_iter().zip(chunk) {
@@ -162,16 +166,16 @@ pub fn ingest(session: &Path, info: &SessionInfo, out: &Path) -> Result<Ingested
         root.as_deref().unwrap_or(Path::new(&info.cwd)),
         Default::default(),
     );
-    let r = &mut dims.runs;
-    let units: Vec<usize> = (0..r.unit.len())
+    let r = &mut dims.units;
+    let builds: Vec<usize> = (0..r.unit.len())
         .filter(|&i| r.kind[i] == "build")
         .collect();
     // Units without a source are each one of their own.
-    let ids: Vec<String> = units
+    let ids: Vec<String> = builds
         .iter()
         .map(|&i| r.source[i].map_or_else(|| format!("run {i}"), |s| s.to_string()))
         .collect();
-    let of: Vec<(&str, &[String])> = units
+    let of: Vec<(&str, &[String])> = builds
         .iter()
         .map(|&i| (r.cwd[i].as_str(), r.argv[i].as_slice()))
         .collect();
@@ -180,10 +184,10 @@ pub fn ingest(session: &Path, info: &SessionInfo, out: &Path) -> Result<Ingested
         .map(|i| crate::summary::options_of(&r.cwd[i], &r.argv[i], &project))
         .collect();
     r.variant = vec![None; r.unit.len()];
-    for (&i, v) in units.iter().zip(variants) {
+    for (&i, v) in builds.iter().zip(variants) {
         r.variant[i] = v;
     }
-    writer.write(Units::NAME, dims.runs.batch())?;
+    writer.write(Units::NAME, dims.units.batch())?;
 
     let mut unmeasured = UnmeasuredCompilers::default();
     for c in &info.unmeasured_compilers {
@@ -222,7 +226,7 @@ pub fn ingest(session: &Path, info: &SessionInfo, out: &Path) -> Result<Ingested
     writer.write(Build::NAME, build.batch())?;
     writer.finish()?;
     Ok(Ingested {
-        runs: runs.len(),
+        records: records.len(),
         unreadable: unreadable_count,
     })
 }
@@ -271,7 +275,7 @@ fn ns(v: u64) -> i64 {
     i64::try_from(v).unwrap_or(i64::MAX)
 }
 
-/// A time of a run, from the start of the build.
+/// A time of a unit, from the start of the build.
 fn at(t: u64, build_start: u64) -> i64 {
     t as i64 - build_start as i64
 }
@@ -282,7 +286,7 @@ fn file_id(path: &str) -> i64 {
 
 /// Where the preprocessor found a file: of a system directory (whichever),
 /// of a searched directory, or beside the sources; in this order of
-/// preference, where runs differ as many times.
+/// preference, where units differ as many times.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Found {
     Dir(String),
@@ -304,7 +308,7 @@ fn absolute(cwd: &str, path: &str) -> String {
 struct Dims {
     /// path, bytes
     files: HashMap<i64, (String, Option<i64>)>,
-    /// Where runs found each file, and how many.
+    /// Where units found each file, and how many.
     found: HashMap<i64, HashMap<Found, u32>>,
     functions: Functions,
     function_ids: HashSet<i64>,
@@ -315,7 +319,7 @@ struct Dims {
     compilers: Compilers,
     compiler_ids: HashSet<i64>,
     /// Written at the end, with what tells compiles of a source apart.
-    runs: Units,
+    units: Units,
     passes: PassDims,
 }
 
@@ -376,7 +380,7 @@ impl PassDims {
 struct Rows {
     check: bool,
     source: Option<String>,
-    runs: Units,
+    units: Units,
     phases: UnitPhases,
     hooks: PluginHooks,
     gc: GcEvents,
@@ -414,7 +418,7 @@ impl Rows {
     }
 
     fn write(self, w: &mut Writer, dims: &mut Dims) -> Result<()> {
-        dims.runs.append(self.runs);
+        dims.units.append(self.units);
         w.write(UnitPhases::NAME, self.phases.batch())?;
         w.write(PluginHooks::NAME, self.hooks.batch())?;
         w.write(GcEvents::NAME, self.gc.batch())?;
@@ -488,15 +492,15 @@ impl Rows {
     }
 }
 
-/// The rows of a record, as run `run`.
-fn rows(run: i32, r: &Invocation, build_start: u64, share_ns: i64) -> Rows {
+/// The rows of a record, as unit `unit`.
+fn rows(unit: i32, r: &Invocation, build_start: u64, share_ns: i64) -> Rows {
     let mut rows = Rows {
         check: crate::checks::is_check(&r.process.cwd),
         ..Rows::default()
     };
     let cwd = r.process.cwd.as_str();
 
-    // The run.
+    // The unit.
     let source = source_path(cwd, r.unit.main_input.as_deref()).map(|p| p.display().to_string());
     let source_id = source.clone().map(|s| rows.file(s, None));
     rows.source = source;
@@ -518,8 +522,8 @@ fn rows(run: i32, r: &Invocation, build_start: u64, share_ns: i64) -> Rows {
     };
     let req = r.requests.as_ref();
     let scale = crate::requests::scale(r);
-    let w = &mut rows.runs;
-    w.unit.push(run);
+    let w = &mut rows.units;
+    w.unit.push(unit);
     w.kind
         .push(if rows.check { "check" } else { "build" }.to_owned());
     w.source.push(source_id);
@@ -564,7 +568,7 @@ fn rows(run: i32, r: &Invocation, build_start: u64, share_ns: i64) -> Rows {
     let own = r.own_by_phase();
     for (i, (phase, time)) in r.phases().into_iter().enumerate() {
         let p = &mut rows.phases;
-        p.unit.push(run);
+        p.unit.push(unit);
         p.phase.push(phase.name().to_owned());
         p.phase_order.push(i as i32);
         p.start_ns.push(at(bounds[i], build_start));
@@ -574,19 +578,19 @@ fn rows(run: i32, r: &Invocation, build_start: u64, share_ns: i64) -> Rows {
         debug_assert_eq!(phase, Phase::ALL[i]);
     }
     for (what, count, time) in &r.own.hooks {
-        rows.hooks.unit.push(run);
+        rows.hooks.unit.push(unit);
         rows.hooks.what.push(what.clone());
         rows.hooks.count.push(ns(*count));
         rows.hooks.ns.push(ns(*time));
     }
     for &(start, time) in &r.gc.events {
-        rows.gc.unit.push(run);
+        rows.gc.unit.push(unit);
         rows.gc.start_ns.push(at(start, build_start));
         rows.gc.ns.push(ns(time));
     }
     let d = &r.diagnostics;
     let h = &mut rows.health;
-    h.unit.push(run);
+    h.unit.push(unit);
     h.markers_without_pass.push(ns(d.markers_without_pass));
     h.stale_pass_frames.push(ns(d.stale_pass_frames));
     h.bodies_unmatched.push(ns(d.bodies_unmatched));
@@ -596,19 +600,19 @@ fn rows(run: i32, r: &Invocation, build_start: u64, share_ns: i64) -> Rows {
     h.timer_owned.push(d.timer_owned);
     h.finish_ns.push(ns(d.finish_ns));
     if let Ok(timevars) = timevars {
-        timevar_rows(run, &timevars, None, &mut rows.timevars);
+        timevar_rows(unit, &timevars, None, &mut rows.timevars);
     }
 
-    includes(run, r, &mut rows);
-    let pass_ids = passes(run, r, &mut rows);
-    let defined = functions(run, r, &pass_ids, &mut rows);
+    includes(unit, r, &mut rows);
+    let pass_ids = passes(unit, r, &mut rows);
+    let defined = functions(unit, r, &pass_ids, &mut rows);
     let bodies = Bodies::of(r, &defined);
-    requests(run, r, scale, &bodies, &mut rows);
+    requests(unit, r, scale, &bodies, &mut rows);
     copies(r, &defined, &mut rows.functions);
     rows
 }
 
-/// The bodies of a run's functions by file: (first line, last line, function,
+/// The bodies of a unit's functions by file: (first line, last line, function,
 /// whether it is a template's instance).
 struct Bodies(HashMap<i64, Vec<(i64, i64, i64, bool)>>);
 
@@ -675,20 +679,20 @@ fn copies(r: &Invocation, defined: &[(i64, Option<i64>)], t: &mut UnitFunctions)
     }
 }
 
-fn timevar_rows(run: i32, list: &[Timevar], parent: Option<i32>, out: &mut Timevars) {
+fn timevar_rows(unit: i32, list: &[Timevar], parent: Option<i32>, out: &mut Timevars) {
     for t in list {
         let node = out.node.len() as i32;
-        out.unit.push(run);
+        out.unit.push(unit);
         out.node.push(node);
         out.parent.push(parent);
         out.name.push(t.name.clone());
         out.incl_wall_ns.push(ns(t.wall_ns));
         out.ggc_bytes.push(ns(t.ggc_bytes));
-        timevar_rows(run, &t.children, Some(node), out);
+        timevar_rows(unit, &t.children, Some(node), out);
     }
 }
 
-fn includes(run: i32, r: &Invocation, rows: &mut Rows) {
+fn includes(unit: i32, r: &Invocation, rows: &mut Rows) {
     let Some(inc) = &r.includes else { return };
     let cwd = r.process.cwd.as_str();
     let paths: Vec<String> = inc.files.iter().map(|f| absolute(cwd, &f.path)).collect();
@@ -736,7 +740,7 @@ fn includes(run: i32, r: &Invocation, rows: &mut Rows) {
     let t = &mut rows.include_nodes;
     for (i, &(file, _, incl)) in inc.nodes.iter().enumerate() {
         let f = inc.files.get(file);
-        t.unit.push(run);
+        t.unit.push(unit);
         t.node.push(i as i32);
         t.parent.push(parents[i].map(|p| p as i32));
         t.file
@@ -752,7 +756,7 @@ fn includes(run: i32, r: &Invocation, rows: &mut Rows) {
     }
     let c = &mut rows.include_closure;
     walk.closure(&parents, |a, n, d| {
-        c.unit.push(run);
+        c.unit.push(unit);
         c.ancestor.push(a as i32);
         c.node.push(n as i32);
         c.distance.push(d);
@@ -765,7 +769,7 @@ fn includes(run: i32, r: &Invocation, rows: &mut Rows) {
         let from = rows.file(e.from.display().to_string(), None);
         let to = e.to.map(|t| rows.file(t.display().to_string(), None));
         let d = &mut rows.directives;
-        d.unit.push(run);
+        d.unit.push(unit);
         d.from_file.push(from);
         d.line.push(e.line as i32);
         d.directive.push(e.directive);
@@ -802,7 +806,7 @@ fn includes(run: i32, r: &Invocation, rows: &mut Rows) {
         let mut below: Vec<i64> = seen.iter().copied().collect();
         below.sort_unstable();
         for b in below {
-            rows.reach.unit.push(run);
+            rows.reach.unit.push(unit);
             rows.reach.file.push(file);
             rows.reach.below.push(b);
         }
@@ -810,7 +814,7 @@ fn includes(run: i32, r: &Invocation, rows: &mut Rows) {
 }
 
 /// The pass of each of the record's passes.
-fn passes(run: i32, r: &Invocation, rows: &mut Rows) -> Vec<i64> {
+fn passes(unit: i32, r: &Invocation, rows: &mut Rows) -> Vec<i64> {
     let mut ids: Vec<i64> = Vec::with_capacity(r.passes.len());
     let mut seen: HashMap<(i64, &str), i32> = HashMap::new();
     for p in &r.passes {
@@ -847,7 +851,7 @@ fn passes(run: i32, r: &Invocation, rows: &mut Rows) -> Vec<i64> {
         });
         ids.push(id);
         let t = &mut rows.passes;
-        t.unit.push(run);
+        t.unit.push(unit);
         t.pass.push(id);
         t.static_number.push(p.instance);
         t.count.push(ns(p.count));
@@ -861,7 +865,7 @@ fn passes(run: i32, r: &Invocation, rows: &mut Rows) -> Vec<i64> {
 /// The function of each of the record's functions.
 /// The function of each of the record's functions, and the file it is defined in.
 fn functions(
-    run: i32,
+    unit: i32,
     r: &Invocation,
     pass_ids: &[i64],
     rows: &mut Rows,
@@ -918,7 +922,7 @@ fn functions(
             .map(|(_, t)| t)
             .sum();
         let t = &mut rows.functions;
-        t.unit.push(run);
+        t.unit.push(unit);
         t.row.push(row as i32);
         t.function.push(id);
         t.asm_name.push(f.asm_name.map(str::to_owned));
@@ -949,7 +953,7 @@ fn functions(
         );
         for &(pass, time) in f.pass_times {
             let p = &mut rows.function_passes;
-            p.unit.push(run);
+            p.unit.push(unit);
             p.row.push(row as i32);
             p.function.push(id);
             p.pass.push(pass_ids.get(pass).copied().unwrap_or_default());
@@ -962,7 +966,7 @@ fn functions(
                 continue;
             };
             let t = &mut rows.inlinings;
-            t.unit.push(run);
+            t.unit.push(unit);
             t.into_row.push(row as i32);
             t.from_row.push(from as i32);
             t.into_function.push(ids[row]);
@@ -1017,7 +1021,7 @@ fn instance(
     }
 }
 
-fn requests(run: i32, r: &Invocation, scale: f64, bodies: &Bodies, rows: &mut Rows) {
+fn requests(unit: i32, r: &Invocation, scale: f64, bodies: &Bodies, rows: &mut Rows) {
     let Some(req) = &r.requests else {
         return;
     };
@@ -1128,7 +1132,7 @@ fn requests(run: i32, r: &Invocation, scale: f64, bodies: &Bodies, rows: &mut Ro
         items.push(Some(add(i, rows)));
     }
 
-    // The instances the run made: functions of templates with a body, and the
+    // The instances the unit made: functions of templates with a body, and the
     // classes and variables GCC lists.
     let mut made: Vec<i64> = Vec::new();
     for (row, f) in r.functions.iter().enumerate() {
@@ -1175,7 +1179,7 @@ fn requests(run: i32, r: &Invocation, scale: f64, bodies: &Bodies, rows: &mut Ro
     made.sort_unstable();
     made.dedup();
     for id in made {
-        rows.instances.unit.push(run);
+        rows.instances.unit.push(unit);
         rows.instances.instance.push(id);
     }
     let template_of: HashMap<i64, i64> = rows
@@ -1232,7 +1236,7 @@ fn requests(run: i32, r: &Invocation, scale: f64, bodies: &Bodies, rows: &mut Ro
             _ => i as i32,
         };
         let t = &mut rows.requests;
-        t.unit.push(run);
+        t.unit.push(unit);
         t.node.push(i as i32);
         t.parent.push(parent.map(|p| p as i32));
         t.kind.push(kind.to_owned());
@@ -1259,7 +1263,7 @@ fn requests(run: i32, r: &Invocation, scale: f64, bodies: &Bodies, rows: &mut Ro
     }
     let c = &mut rows.request_closure;
     walk.closure(&parents, |a, n, d| {
-        c.unit.push(run);
+        c.unit.push(unit);
         c.ancestor.push(a as i32);
         c.node.push(n as i32);
         c.distance.push(d);
