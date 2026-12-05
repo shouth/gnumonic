@@ -288,11 +288,11 @@ nodes as (
   where c.distance > 0
   union all
   select q.run, q.node, q.parent, q.path_id, q.instance, q.outside_est_ns, q.outside_samples,
-         not p.on_instance as top
+         not pp.on_instance as top
   from request_nodes q
-  join scope_runs s on s.run = q.run
-  join request_nodes p on p.run = q.run and p.node = q.parent
-  where q.place_function = cast($function as bigint) and q.on_instance
+  join request_places qp on qp.run = q.run and qp.node = q.node
+  join request_places pp on pp.run = q.run and pp.node = q.parent
+  where qp.place_function = cast($function as bigint) and qp.on_instance
 ),
 ways as (
   select n.path_id, min(case when n.top then null else p.path_id end) as parent, min(n.instance) as instance,
@@ -345,11 +345,11 @@ from ways w left join instances i on i.instance = w.instance;
 -- function_requests.
 with nodes as (
   select q.run, q.node, q.parent, q.path_id, q.instance, q.outside_est_ns, q.outside_samples,
-         not p.on_instance as top
+         not pp.on_instance as top
   from request_nodes q
-  join scope_runs s on s.run = q.run
-  join request_nodes p on p.run = q.run and p.node = q.parent
-  where q.place_file = cast($file as bigint) and q.place_line = cast($line as int) and q.on_instance
+  join request_places qp on qp.run = q.run and qp.node = q.node
+  join request_places pp on pp.run = q.run and pp.node = q.parent
+  where qp.place_file = cast($file as bigint) and qp.place_line = cast($line as int) and qp.on_instance
 ),
 ways as (
   select n.path_id, min(case when n.top then null else p.path_id end) as parent, min(n.instance) as instance,

@@ -41,6 +41,8 @@ pub fn run(args: Args) -> Result<()> {
         "project_files",
         "file_names",
         "file_spelled",
+        "request_places",
+        "run_function_places",
         "caused",
         "node_bodies",
         "request_ways",

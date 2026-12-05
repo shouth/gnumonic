@@ -271,6 +271,61 @@ join runs u on u.template = t.template
 left join passes p on p.template = t.template
 left join placed pl on pl.template = t.template;
 
+-- Of each node of request_nodes, where its way starts in the source: the
+-- place at the top (its file and line, and the innermost function whose body
+-- that line is in), and whether an instance is on the way from the top to
+-- it, itself included (else it is of the place's file itself).
+create view request_places as
+with on_way as (
+  select c.run, c.node
+  from request_closure c
+  join scope_runs s on s.run = c.run
+  join request_nodes a on a.run = c.run and a.node = c.ancestor
+  where a.instance is not null
+  group by c.run, c.node
+)
+select q.run, q.node, r.file as place_file, case when r.file is not null then r.line end as place_line,
+       r.function as place_function, w.node is not null as on_instance
+from request_nodes q
+join scope_runs s on s.run = q.run
+join request_nodes r on r.run = q.run and r.node = q.root_node
+left join on_way w on w.run = q.run and w.node = q.node;
+
+-- Of each function of each run (a row of run_functions), where its body and
+-- optimization are told: where the code is that caused it. Of an instance,
+-- where it is requested first: the place at the top of its way, its line and
+-- the innermost function around (request_places). Of any other, where it is
+-- defined, and the function itself (itself). A function's rows go by one of
+-- them: the first with a request, else the first with a body; a copy GCC made
+-- (.isra, .constprop) by its function's. None of one with no body and no
+-- optimization.
+create view run_function_places as
+with mains as (
+  select f.run, f.function,
+         coalesce(min(case when f.request_node is not null then f.row end),
+                  min(case when f.self_body_ns is not null then f.row end)) as row
+  from run_functions f join scope_runs s on s.run = f.run
+  group by f.run, f.function
+),
+placed as (
+  select f.run, f.row, f.self_body_ns is not null or f.passes_ns > 0 as told,
+         a.request_node is not null as requested, a.file as defined_in, a.function,
+         p.place_file, p.place_line, p.place_function, p.on_instance
+  from run_functions f
+  join scope_runs s on s.run = f.run
+  left join mains m on m.run = f.run and m.function = f.function
+  join run_functions a on a.run = f.run and a.row = coalesce(m.row, f.row)
+  left join request_places p on p.run = a.run and p.node = a.request_node
+)
+select run, row,
+       case when not told then null when requested then place_file else defined_in end as file,
+       case when told and requested and on_instance then place_line end as line,
+       case when not told then null when requested then case when on_instance then place_function end
+            else function end as function,
+       case when not told then false when requested then not on_instance and place_file is not null
+            else defined_in is not null end as itself
+from placed;
+
 -- Of each file and run: what is of the file itself, as including it brings it
 -- (not the instances its lines request, which are where they are requested
 -- first): the front end's time in its functions' bodies, measured, and at
@@ -282,16 +337,19 @@ create view file_itself as
 select t.run, t.file, sum(t.parse_ns) as parse_ns, sum(t.est_ns) as est_ns, sum(t.samples) as samples,
        sum(t.passes_ns) as passes_ns
 from (
-  select f.run, f.placed_file as file,
+  select f.run, w.file,
          case when r.requests then coalesce(f.self_body_ns, 0) else 0 end as parse_ns,
          0 as est_ns, 0 as samples, f.passes_ns
-  from run_functions f join runs r on r.run = f.run
-  where f.placed_itself
+  from run_functions f
+  join runs r on r.run = f.run
+  join run_function_places w on w.run = f.run and w.row = f.row
+  where w.itself
   union all
-  select q.run, q.place_file as file, q.outside_est_ns as parse_ns, q.outside_est_ns as est_ns,
+  select q.run, p.place_file as file, q.outside_est_ns as parse_ns, q.outside_est_ns as est_ns,
          q.outside_samples as samples, 0 as passes_ns
   from request_nodes q
-  where q.place_file is not null and not q.on_instance and q.outside_samples > 0
+  join request_places p on p.run = q.run and p.node = q.node
+  where p.place_file is not null and not p.on_instance and q.outside_samples > 0
 ) t
 join scope_runs s on s.run = t.run
 group by t.run, t.file;
@@ -366,28 +424,27 @@ where f.kept = 'changed' and f.file in (select file from project_files);
 -- own), or what a file declares outside of bodies ('declarations', no line).
 -- What GCC tells no place of (at the end of a unit, say) has no file.
 create view caused as
-select f.run, 'parse' as phase, f.placed_file as file, f.placed_function as function,
-       f.placed_line as line,
-       case when f.placed_itself then 'itself' else 'request' end as part,
+select f.run, 'parse' as phase, w.file, w.function, w.line,
+       case when w.itself then 'itself' else 'request' end as part,
        q.path_id as path, f.self_body_ns as ns, cast(0 as bigint) as est_ns, cast(0 as bigint) as samples
 from run_functions f
 join runs r on r.run = f.run
-join scope_runs s on s.run = f.run
+join run_function_places w on w.run = f.run and w.row = f.row
 left join request_nodes q on q.run = f.run and q.node = f.request_node
-where r.requests and f.self_body_ns > 0 and f.placed_file is not null
+where r.requests and f.self_body_ns > 0 and w.file is not null
 union all
-select q.run, 'parse', q.place_file, q.place_function, q.place_line,
+select q.run, 'parse', p.place_file, p.place_function, p.place_line,
        case when q.kind = 'file' then 'declarations' else 'request' end,
-       case when q.on_instance then q.path_id end as path,
+       case when p.on_instance then q.path_id end as path,
        q.outside_est_ns as ns, q.outside_est_ns as est_ns, q.outside_samples as samples
 from request_nodes q
-join scope_runs s on s.run = q.run
+join request_places p on p.run = q.run and p.node = q.node
 where q.outside_est_ns > 0
 union all
-select f.run, 'passes', f.placed_file, f.placed_function, f.placed_line,
-       case when f.placed_itself then 'itself' else 'request' end,
+select f.run, 'passes', w.file, w.function, w.line,
+       case when w.itself then 'itself' else 'request' end,
        q.path_id as path, f.passes_ns as ns, cast(0 as bigint) as est_ns, cast(0 as bigint) as samples
 from run_functions f
-join scope_runs s on s.run = f.run
+join run_function_places w on w.run = f.run and w.row = f.row
 left join request_nodes q on q.run = f.run and q.node = f.request_node
-where f.passes_ns > 0 and f.placed_file is not null;
+where f.passes_ns > 0 and w.file is not null;

@@ -10,6 +10,10 @@
 // - Fact tables have times that add up: a row's time is its own, not with
 //   what is below it. Where a table has both, `self_*` is without what is
 //   below and `incl_*` with it.
+// - Trees have `parent`, `depth` and `pre`/`post` orders, and a closure
+//   table of each node and those above it; what is told by the tree alone
+//   (`root_node`, `path_id`, `fold_node`) is the tree's encoding, not
+//   measured.
 // - `run` is a compiler process (runs.run). Ids of what is the same over the
 //   build (file, function, template, instance, pass, compiler) are 64-bit hashes of
 //   what tells it apart; a node is numbered within its run.
@@ -409,16 +413,6 @@ table! {
         /// no template is involved. A copy GCC made of a function (.isra,
         /// .constprop) has its function's.
         request_node: Option<i32>,
-        /// Where the code is that caused it, where its body and optimization are
-        /// told: an instance where it is requested first (the place at the top of
-        /// its way, the line, the innermost function around), else where it is
-        /// defined (and the function itself). A clone (.isra, .constprop) is where
-        /// its function is. Null for a function with no body and no optimization.
-        placed_file: Option<i64>,
-        placed_line: Option<i32>,
-        placed_function: Option<i64>,
-        /// Whether that is the file itself, not instances its lines request.
-        placed_itself: bool,
     }
 }
 
@@ -531,9 +525,11 @@ table! {
         /// (samples taken in a file outside of any request).
         kind: String,
         instance: Option<i64>,
-        /// Of a place or file: where.
+        /// Of a place or file: where, and the innermost function whose body that
+        /// line is in.
         file: Option<i64>,
         line: Option<i32>,
+        function: Option<i64>,
         /// The samples taken there (not below), their CPU time, and the time
         /// estimated from them.
         samples: i64,
@@ -545,14 +541,6 @@ table! {
         outside_samples: i64,
         outside_cpu_ns: i64,
         outside_est_ns: i64,
-        /// Where the way to it starts in the source: the place at the top (its file
-        /// and line), and the innermost function whose body that line is in.
-        place_file: Option<i64>,
-        place_line: Option<i32>,
-        place_function: Option<i64>,
-        /// Whether an instance is on the way from the top to it, itself included:
-        /// else it is of the place's file itself.
-        on_instance: bool,
         depth: i32,
         pre: i32,
         post: i32,

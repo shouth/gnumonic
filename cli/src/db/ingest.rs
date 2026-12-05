@@ -601,8 +601,8 @@ fn rows(run: i32, r: &Invocation, build_start: u64, share_ns: i64) -> Rows {
     let pass_ids = passes(run, r, &mut rows);
     let defined = functions(run, r, &pass_ids, &mut rows);
     let bodies = Bodies::of(r, &defined);
-    let places = requests(run, r, scale, &bodies, &mut rows);
-    placement(r, &defined, &places, &mut rows.functions);
+    requests(run, r, scale, &bodies, &mut rows);
+    copies(r, &defined, &mut rows.functions);
     rows
 }
 
@@ -644,27 +644,12 @@ impl Bodies {
     }
 }
 
-/// Of each request node: the place at the top of its way, the function around
-/// it, and whether an instance is on the way.
-#[derive(Default)]
-struct Places {
-    file: Vec<Option<i64>>,
-    line: Vec<Option<i32>>,
-    function: Vec<Option<i64>>,
-    on_instance: Vec<bool>,
-}
-
-/// Where each function's body and optimization are told (see run_functions).
-fn placement(
-    r: &Invocation,
-    defined: &[(i64, Option<i64>)],
-    places: &Places,
-    t: &mut RunFunctions,
-) {
+/// A copy GCC made of a function (.isra, .constprop), which has no body and
+/// no request of its own, came the way its function did: of the function's
+/// rows, the first with a request, else the first with a body.
+fn copies(r: &Invocation, defined: &[(i64, Option<i64>)], t: &mut RunFunctions) {
     let requests = &r.functions.requests;
     let request = |i: usize| usize::try_from(requests.get(i).copied().unwrap_or(-1)).ok();
-    // Of each function, the row it is placed by: where it is requested, or its
-    // body; a copy GCC made of it, which has neither, is where its function is.
     let mut main: HashMap<i64, usize> = HashMap::new();
     for first in [true, false] {
         for (i, f) in r.functions.iter().enumerate() {
@@ -677,35 +662,14 @@ fn placement(
             }
         }
     }
-    let base = t.placed_file.len();
+    let base = t.request_node.len() - defined.len();
     for (i, f) in r.functions.iter().enumerate() {
-        let (mut file, mut line, mut function, mut itself) = (None, None, None, false);
-        if f.body.is_some() || f.passes_ns > 0 {
+        if f.body.is_none() && f.passes_ns > 0 && request(i).is_none() {
             let at = main.get(&defined[i].0).copied().unwrap_or(i);
-            // A copy came the way its function did.
-            if at != i && f.body.is_none() && request(i).is_none() {
+            if at != i {
                 t.request_node[base + i] = request(at).and_then(|n| i32::try_from(n).ok());
             }
-            match request(at).filter(|&n| n < places.file.len()) {
-                Some(n) => {
-                    file = places.file[n];
-                    itself = !places.on_instance[n];
-                    if places.on_instance[n] {
-                        line = places.line[n];
-                        function = places.function[n];
-                    }
-                }
-                None => {
-                    file = defined[at].1;
-                    function = Some(defined[at].0);
-                    itself = true;
-                }
-            }
         }
-        t.placed_file.push(file);
-        t.placed_line.push(line);
-        t.placed_function.push(function);
-        t.placed_itself.push(itself && file.is_some());
     }
 }
 
@@ -1051,9 +1015,9 @@ fn instance(
     }
 }
 
-fn requests(run: i32, r: &Invocation, scale: f64, bodies: &Bodies, rows: &mut Rows) -> Places {
+fn requests(run: i32, r: &Invocation, scale: f64, bodies: &Bodies, rows: &mut Rows) {
     let Some(req) = &r.requests else {
-        return Places::default();
+        return;
     };
     // What is outside of bodies is a part of the front end's rest.
     let sampled_outside: u64 = req.nodes.iter().map(|n| n.4).sum();
@@ -1232,12 +1196,6 @@ fn requests(run: i32, r: &Invocation, scale: f64, bodies: &Bodies, rows: &mut Ro
     let mut fold = vec![0i32; n];
     // What folds with the same above it: a template, or a place.
     let mut fold_keys: Vec<Option<i64>> = vec![None; n];
-    let mut places = Places {
-        file: vec![None; n],
-        line: vec![None; n],
-        function: vec![None; n],
-        on_instance: vec![false; n],
-    };
     // Parents come first.
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by_key(|&i| walk.pre[i]);
@@ -1271,21 +1229,6 @@ fn requests(run: i32, r: &Invocation, scale: f64, bodies: &Bodies, rows: &mut Ro
             Some(p) if fold_keys[i].is_some() && fold_keys[p] == fold_keys[i] => fold[p],
             _ => i as i32,
         };
-        match parent {
-            Some(p) => {
-                places.file[i] = places.file[p];
-                places.line[i] = places.line[p];
-                places.function[i] = places.function[p];
-                places.on_instance[i] = places.on_instance[p] || instance.is_some();
-            }
-            None => {
-                // The top of a way is a place, or else not in the source.
-                places.file[i] = file;
-                places.line[i] = file.and(line);
-                places.function[i] = file.and_then(|f| bodies.around(f, it.line));
-                places.on_instance[i] = instance.is_some();
-            }
-        }
         let t = &mut rows.requests;
         t.run.push(run);
         t.node.push(i as i32);
@@ -1294,6 +1237,10 @@ fn requests(run: i32, r: &Invocation, scale: f64, bodies: &Bodies, rows: &mut Ro
         t.instance.push(instance);
         t.file.push(file);
         t.line.push(line);
+        // Where a place is, the function around it (a place's line can be in
+        // a function's body).
+        t.function
+            .push(file.and_then(|f| bodies.around(f, it.line)));
         t.samples.push(ns(samples));
         t.cpu_ns.push(ns(cpu));
         t.est_ns.push((cpu as f64 * scale) as i64);
@@ -1301,10 +1248,6 @@ fn requests(run: i32, r: &Invocation, scale: f64, bodies: &Bodies, rows: &mut Ro
         t.outside_cpu_ns.push(ns(outside_cpu));
         t.outside_est_ns
             .push((outside_cpu as f64 * rest_scale) as i64);
-        t.place_file.push(places.file[i]);
-        t.place_line.push(places.line[i]);
-        t.place_function.push(places.function[i]);
-        t.on_instance.push(places.on_instance[i]);
         t.depth.push(walk.depth[i]);
         t.pre.push(walk.pre[i]);
         t.post.push(walk.post[i]);
@@ -1319,5 +1262,4 @@ fn requests(run: i32, r: &Invocation, scale: f64, bodies: &Bodies, rows: &mut Ro
         c.node.push(n as i32);
         c.distance.push(d);
     });
-    places
 }

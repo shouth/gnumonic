@@ -67,8 +67,10 @@ group by f.run, f.request_node;
 -- (parent_path, null below a place): the trees by place, as they are merged
 -- over runs.
 create view request_ways as
-select q.run, q.node, q.path_id, case when p.on_instance then p.path_id end as parent_path,
-       q.place_file, q.place_line, q.kind, q.instance
+select q.run, q.node, q.path_id, case when pp.on_instance then p.path_id end as parent_path,
+       qp.place_file, qp.place_line, q.kind, q.instance
 from request_nodes q
+join request_places qp on qp.run = q.run and qp.node = q.node
 left join request_nodes p on p.run = q.run and p.node = q.parent
-where q.on_instance;
+left join request_places pp on pp.run = p.run and pp.node = p.node
+where qp.on_instance;

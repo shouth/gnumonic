@@ -110,11 +110,12 @@ impl Db {
 
     /// Views computed once and kept as tables, for many questions of them;
     /// in the order given, each of those before it as kept.
-    pub fn materialize(&self, views: &[&str]) -> Result<()> {
+    pub fn materialize(&self, names: &[&str]) -> Result<()> {
         use datafusion::arrow::datatypes::{Field, Schema};
         use datafusion::datasource::MemTable;
         use std::sync::Arc;
-        for &name in views {
+        let mut kept: Vec<&str> = Vec::new();
+        for &name in names {
             let df = self.block(self.ctx.table(name))?;
             let schema = df.schema().as_arrow().clone();
             let batches = self.block(df.collect())?;
@@ -139,6 +140,17 @@ impl Db {
             self.ctx
                 .register_table(name, Arc::new(MemTable::try_new(plain, split)?))
                 .with_context(|| format!("cannot keep {name}"))?;
+            kept.push(name);
+            // A view holds the plan it was made with: made again, those over
+            // this one read it as kept.
+            for (view, sql) in views(VIEWS).into_iter().chain(views(PARTS)) {
+                if kept.contains(&view.as_str()) {
+                    continue;
+                }
+                let sql = sql.replacen("create view", "create or replace view", 1);
+                self.block(async { self.ctx.sql(&sql).await?.collect().await })
+                    .with_context(|| format!("in the view {view}"))?;
+            }
         }
         Ok(())
     }

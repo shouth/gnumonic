@@ -151,7 +151,7 @@ select cast(q.place_file as varchar) as file, n.display as path, q.place_line as
        sum(c.own_ns) as ns
 from run_functions f
 join run_function_cost c on c.run = f.run and c.row = f.row
-join request_nodes q on q.run = f.run and q.node = f.request_node
+join request_places q on q.run = f.run and q.node = f.request_node
 join run_names rn on rn.run = f.run
 left join file_names n on n.file = q.place_file
 left join source_lines t on t.file = q.place_file and t.line = q.place_line
@@ -222,7 +222,7 @@ select cast(q.place_file as varchar) as file, n.display as path, q.place_line as
 from run_functions f
 join run_function_cost c on c.run = f.run and c.row = f.row
 join functions d on d.function = f.function
-join request_nodes q on q.run = f.run and q.node = f.request_node
+join request_places q on q.run = f.run and q.node = f.request_node
 join run_names rn on rn.run = f.run
 left join file_names n on n.file = q.place_file
 left join source_lines t on t.file = q.place_file and t.line = q.place_line
@@ -359,23 +359,25 @@ here as (
   select c.* from caused c join picked k on k.run = c.run where c.file = cast($file as bigint)
 ),
 firsts as (
-  select q.place_line as line, count(distinct q.instance) as instances
+  select qp.place_line as line, count(distinct q.instance) as instances
   from request_nodes q
   join picked k on k.run = q.run
-  join request_nodes p on p.run = q.run and p.node = q.parent
-  where q.place_file = cast($file as bigint) and q.on_instance and not p.on_instance
-  group by q.place_line
+  join request_places qp on qp.run = q.run and qp.node = q.node
+  join request_places pp on pp.run = q.run and pp.node = q.parent
+  where qp.place_file = cast($file as bigint) and qp.on_instance and not pp.on_instance
+  group by qp.place_line
 )
 select 'body' as part, f.line, max(f.end_line) as end_line,
-       cast(coalesce(min(case when f.placed_itself then f.function end), min(f.function)) as varchar) as function,
-       coalesce(min(case when f.placed_itself then d.name end), min(d.name)) as name,
+       cast(coalesce(min(case when w.itself then f.function end), min(f.function)) as varchar) as function,
+       coalesce(min(case when w.itself then d.name end), min(d.name)) as name,
        sum(case when r.requests then coalesce(f.self_body_ns, 0) else 0 end) as front_ns, sum(f.passes_ns) as back_ns,
        cast(0 as bigint) as est_ns, cast(0 as bigint) as samples, cast(0 as bigint) as instances
 from run_functions f
 join picked k on k.run = f.run
 join runs r on r.run = f.run
 join functions d on d.function = f.function
-where f.file = cast($file as bigint) and f.placed_file = cast($file as bigint)
+join run_function_places w on w.run = f.run and w.row = f.row
+where f.file = cast($file as bigint) and w.file = cast($file as bigint)
 group by f.line
 union all
 select 'requests', h.line, cast(null as int), cast(null as varchar), cast(null as varchar),
