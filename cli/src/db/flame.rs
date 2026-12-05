@@ -371,7 +371,7 @@ const PICKED: &str = "with picked as (select run from scope_runs where $run is n
 const SIZE: &str = "
 select coalesce(sum(r.end_ns - r.start_ns), 0) as total,
        case when $run is null then 'all units' else min(n.name) end as label
-from runs r join picked s on s.run = r.run join run_names n on n.run = r.run";
+from runs r join picked s on s.run = r.run join report.run_names n on n.run = r.run";
 
 /// Of every file, what its functions and lines are the cause of in each
 /// phase, as caused_in_file has it of one.
@@ -403,7 +403,7 @@ order by 1, 2, 3, 4, 8";
 const WAYS: &str = "
 , nodes as (
   select q.run, q.place_file, q.place_line, q.path_id, q.parent_path, q.kind as node_kind, q.instance
-  from request_ways q join picked s on s.run = q.run
+  from report.request_ways q join picked s on s.run = q.run
   where cast(q.place_file as varchar) || ':' || cast(q.place_line as varchar) in (LIST)
 ),
 own as (

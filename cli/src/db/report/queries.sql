@@ -34,8 +34,8 @@ select cast(r.run as varchar) as run, n.name, cast(r.source as varchar) as sourc
        r.run in (select run from scope_runs) as in_report,
        coalesce(p.front_ns, 0) as front_ns, coalesce(p.back_ns, 0) as back_ns
 from runs r
-join run_names n on n.run = r.run
-left join file_names f on f.file = r.source
+join report.run_names n on n.run = r.run
+left join report.file_names f on f.file = r.source
 left join parts p on p.run = r.run
 order by r.start_ns, n.name;
 
@@ -56,8 +56,8 @@ select cast(r.run as varchar) as run, n.name, cast(r.source as varchar) as sourc
        r.errors, r.run in (select run from scope_runs) as in_report,
        (select count(*) from runs o join scope_runs s on s.run = o.run where o.source = r.source) as compiles
 from runs r
-join run_names n on n.run = r.run
-left join file_names f on f.file = r.source
+join report.run_names n on n.run = r.run
+left join report.file_names f on f.file = r.source
 where r.run = $run;
 
 -- name: pass_tree
@@ -89,8 +89,8 @@ select cast(h.file as varchar) as file, n.display as path, sp.spelled, h.preproc
        h.est_ns, h.samples as est_samples, h.passes_ns, h.runs as units, h.preprocess_ns as reading_ns,
        (select files from leads) as files, h.bytes, (select count(*) from scope_runs) as all_units
 from header_cost h
-join file_names n on n.file = h.file
-left join file_spelled sp on sp.file = h.file
+join report.file_names n on n.file = h.file
+left join report.file_spelled sp on sp.file = h.file
 where h.file = $file;
 
 -- name: header_units
@@ -107,7 +107,7 @@ with own as (
   where t.file = $file
 )
 select cast(o.run as varchar) as run, n.name, sum(o.front_ns) as front_ns, sum(o.back_ns) as back_ns
-from own o join run_names n on n.run = o.run
+from own o join report.run_names n on n.run = o.run
 group by o.run, n.name
 order by 1;
 
@@ -135,14 +135,14 @@ select cast(d.function as varchar) as function, d.name, cast(d.file as varchar) 
        (select count(*) from scope_runs) as all_units
 from functions d
 left join templates t on t.template = d.template
-left join file_names n on n.file = d.file
+left join report.file_names n on n.file = d.file
 where d.function = $function;
 
 -- name: function_units
 -- What each run took for a function ($function): its body and optimizing it.
 select cast(c.run as varchar) as run, n.name, sum(c.parse_ns) as front_ns, sum(c.passes_ns) as back_ns
 from run_function_cost c
-join run_names n on n.run = c.run
+join report.run_names n on n.run = c.run
 where c.function = $function
 group by c.run, n.name
 order by 1;
@@ -156,8 +156,8 @@ select cast(q.place_file as varchar) as file, n.display as path, q.place_line as
 from run_functions f
 join run_function_cost c on c.run = f.run and c.row = f.row
 join request_places q on q.run = f.run and q.node = f.request_node
-join run_names rn on rn.run = f.run
-left join file_names n on n.file = q.place_file
+join report.run_names rn on rn.run = f.run
+left join report.file_names n on n.file = q.place_file
 left join source_lines t on t.file = q.place_file and t.line = q.place_line
 left join functions d on d.function = q.place_function
 where f.function = $function
@@ -191,7 +191,7 @@ select cast(t.template as varchar) as template, t.name, cast(t.file as varchar) 
        t.self_est_ns as own_est_ns, t.incl_est_ns as est_ns, t.samples, t.passes_ns, t.runs as units, t.instances,
        (select count(*) from scope_runs) as all_units
 from template_cost t
-left join file_names f on f.file = t.file
+left join report.file_names f on f.file = t.file
 where t.template = $template;
 
 -- name: template_instances
@@ -230,8 +230,8 @@ from run_functions f
 join run_function_cost c on c.run = f.run and c.row = f.row
 join functions d on d.function = f.function
 join request_places q on q.run = f.run and q.node = f.request_node
-join run_names rn on rn.run = f.run
-left join file_names n on n.file = q.place_file
+join report.run_names rn on rn.run = f.run
+left join report.file_names n on n.file = q.place_file
 left join source_lines t on t.file = q.place_file and t.line = q.place_line
 left join functions pf on pf.function = q.place_function
 where d.template = $template
@@ -281,7 +281,7 @@ with lines as (
 select cast(l.file as varchar) as file, n.display as path, n.project, l.line, t.text, d.name as function,
        l.front_ns, l.back_ns, l.est_ns, l.samples, l.units, (select count(*) from scope_runs) as all_units
 from lines l
-join file_names n on n.file = l.file
+join report.file_names n on n.file = l.file
 left join source_lines t on t.file = l.file and t.line = l.line
 left join functions d on d.function = l.function;
 
@@ -293,7 +293,7 @@ select cast(r.run as varchar) as run, n.name, sum(r.self_ns) as front_ns, cast(0
 from run_passes r
 join scope_runs s on s.run = r.run
 join pass_closure c on c.pass = r.pass
-join run_names n on n.run = r.run
+join report.run_names n on n.run = r.run
 where c.ancestor = $pass
 group by r.run, n.name
 order by 1;
@@ -342,7 +342,7 @@ order by 1;
 select cast(f.file as varchar) as file, n.display as path, n.project, f.kept,
        h.file is not null as header, h.own_ns, h.est_ns, h.samples as est_samples
 from files f
-join file_names n on n.file = f.file
+join report.file_names n on n.file = f.file
 left join header_cost h on h.file = f.file
 where f.file = $file;
 
@@ -355,7 +355,7 @@ select line, text from source_lines where file = $file order by line;
 select cast(r.run as varchar) as run, n.name
 from runs r
 join scope_runs s on s.run = r.run
-join run_names n on n.run = r.run
+join report.run_names n on n.run = r.run
 where r.source = $file
    or r.run in (select run from include_nodes where file = $file)
 order by n.name;
@@ -425,9 +425,9 @@ select e.line, cast(e.to_file as varchar) as file, coalesce(sp.spelled, n.displa
        count(distinct case when e.read then e.run end) as read,
        count(distinct case when not e.read then e.run end) as skipped
 from each e
-left join file_names n on n.file = e.to_file
+left join report.file_names n on n.file = e.to_file
 left join files f on f.file = e.to_file
-left join file_spelled sp on sp.file = e.to_file
+left join report.file_spelled sp on sp.file = e.to_file
 group by e.line, e.to_file, sp.spelled, n.display, f.kept
 order by 1, 2;
 
@@ -446,7 +446,7 @@ select cast(e.from_file as varchar) as file, n.display as path, coalesce(f.kept 
        count(distinct case when e.read then e.run end) as read,
        count(distinct case when not e.read then e.run end) as skipped
 from each e
-join file_names n on n.file = e.from_file
+join report.file_names n on n.file = e.from_file
 left join files f on f.file = e.from_file
 group by e.from_file, n.display, f.kept, e.line
 order by 1, 4;

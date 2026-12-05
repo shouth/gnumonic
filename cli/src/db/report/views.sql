@@ -2,11 +2,12 @@
 --
 -- Views that the reports are made of, not what their numbers are: names as
 -- shown, the include map's edges, the parts of the trees of requests. They
--- are over the views of views.sql; gnumonic schema does not tell of them.
+-- are over the views of views.sql, in the schema report; gnumonic schema
+-- does not tell of them.
 
 -- Files as reports show them: relative to the project's directory when below
 -- it; and whether they are of the project.
-create view file_names as
+create view report.file_names as
 select f.file,
        case when starts_with(f.path, c.project_root || '/')
             then substr(f.path, character_length(c.project_root) + 2)
@@ -17,17 +18,17 @@ cross join scope_settings c;
 
 -- Runs as reports name them: the source as shown, with what tells compiles of
 -- the same source apart; a run without a source by its compiler and pid.
-create view run_names as
+create view report.run_names as
 select r.run,
        coalesce(n.display, '<' || coalesce(c.frontend, '?') || ' pid ' || cast(r.pid as varchar) || '>')
          || coalesce(' [' || r.variant || ']', '') as name
 from runs r
-left join file_names n on n.file = r.source
+left join report.file_names n on n.file = r.source
 left join compilers c on c.compiler = r.compiler;
 
 -- The includes the project's files have, over the report's runs, numbered:
 -- what the include map draws.
-create view include_edges as
+create view report.include_edges as
 with e as (
   select distinct d.from_file, d.to_file
   from include_directives d
@@ -40,7 +41,7 @@ from e;
 
 -- Files from outside of the project as #include <...> names them most in the
 -- report's runs (<vector>): shorter than their paths.
-create view file_spelled as
+create view report.file_spelled as
 with spellings as (
   select d.to_file as file, d.spelled, count(*) as n
   from include_directives d join scope_runs s on s.run = d.run
@@ -51,12 +52,12 @@ select t.file, '<' || t.spelled || '>' as spelled
 from (
   select file, spelled, row_number() over (partition by file order by n desc, spelled) as k from spellings
 ) t
-join file_names n on n.file = t.file
+join report.file_names n on n.file = t.file
 where t.k = 1 and not n.project;
 
 -- Of each node of request_nodes, the bodies of the functions processed for
 -- it (in the front end, of runs that tell requests) and their optimization.
-create view node_bodies as
+create view report.node_bodies as
 select f.run, f.request_node as node, sum(w.parse_ns) as front_ns, sum(w.passes_ns) as back_ns
 from run_functions f join run_function_places w on w.run = f.run and w.row = f.row
 where f.request_node is not null
@@ -65,7 +66,7 @@ group by f.run, f.request_node;
 -- The nodes of request_nodes on an instance's way, with the way above each
 -- (parent_path, null below a place): the trees by place, as they are merged
 -- over runs.
-create view request_ways as
+create view report.request_ways as
 select q.run, q.node, q.path_id, case when pp.on_instance then p.path_id end as parent_path,
        qp.place_file, qp.place_line, q.kind, q.instance
 from request_nodes q

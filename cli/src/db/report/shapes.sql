@@ -38,7 +38,7 @@ whole as (
 )
 select 'front' as phase, case when n.project then 'project headers' else 'headers from outside' end as part,
        sum(r.self_ns) as ns, count(distinct r.run) as units
-from read r join file_names n on n.file = r.file
+from read r join report.file_names n on n.file = r.file
 group by 1, 2
 union all
 select phase, 'garbage collection', sum(gc_ns), count(distinct case when gc_ns > 0 then run end) from phases group by phase
@@ -70,9 +70,9 @@ by_file as (
 select cast(c.file as varchar) as file, coalesce(sp.spelled, n.display, '?') as name, coalesce(n.project, false) as project,
        coalesce(f.path, '?') = '?' as nowhere, c.ns, c.est_ns, c.samples, c.units
 from by_file c
-left join file_names n on n.file = c.file
+left join report.file_names n on n.file = c.file
 left join files f on f.file = c.file
-left join file_spelled sp on sp.file = c.file
+left join report.file_spelled sp on sp.file = c.file
 order by 1;
 
 -- name: whole_passes
@@ -97,7 +97,7 @@ order by 1;
 -- of a file below the one whose directive read it, with what it includes.
 select i.node, i.parent, cast(i.file as varchar) as file, n.display as name, n.project, i.incl_ns
 from include_nodes i
-join file_names n on n.file = i.file
+join report.file_names n on n.file = i.file
 where i.run = $run
 order by i.node;
 
@@ -108,11 +108,11 @@ order by i.node;
 with picked as (select run from scope_runs where $run is null or run = $run)
 select e.edge, cast(e.from_file as varchar) as from_file, cast(e.to_file as varchar) as to_file,
        n.project as to_project
-from include_edges e join file_names n on n.file = e.to_file
+from report.include_edges e join report.file_names n on n.file = e.to_file
 where e.edge in (
   select e.edge from include_directives d
   join picked s on s.run = d.run
-  join include_edges e on e.from_file = d.from_file and e.to_file = d.to_file
+  join report.include_edges e on e.from_file = d.from_file and e.to_file = d.to_file
 )
 order by e.edge;
 
@@ -123,7 +123,7 @@ with picked as (select run from scope_runs where $run is null or run = $run)
 select d.run, e.edge, bool_or(d.read) as read
 from include_directives d
 join picked s on s.run = d.run
-join include_edges e on e.from_file = d.from_file and e.to_file = d.to_file
+join report.include_edges e on e.from_file = d.from_file and e.to_file = d.to_file
 group by d.run, e.edge
 order by 1, 2;
 
@@ -137,9 +137,9 @@ order by 1, 2;
 -- Of one run ($run), or of all the report's ('').
 with picked as (select run from scope_runs where $run is null or run = $run),
 map as (
-  select e.from_file as file from include_edges e join include_directives d on d.from_file = e.from_file and d.to_file = e.to_file join picked s on s.run = d.run
+  select e.from_file as file from report.include_edges e join include_directives d on d.from_file = e.from_file and d.to_file = e.to_file join picked s on s.run = d.run
   union
-  select e.to_file from include_edges e join include_directives d on d.from_file = e.from_file and d.to_file = e.to_file join picked s on s.run = d.run
+  select e.to_file from report.include_edges e join include_directives d on d.from_file = e.from_file and d.to_file = e.to_file join picked s on s.run = d.run
 ),
 own as (
   select run, file, sum(front_ns) as front_ns, sum(back_ns) as back_ns from (
@@ -176,11 +176,11 @@ select cast(m.file as varchar) as file, n.display as name,
        coalesce(u.back_ns, b.back_ns, 0) as back,
        coalesce(u.back_ns, i.back_ns, 0) as back_own
 from map m
-join file_names n on n.file = m.file
+join report.file_names n on n.file = m.file
 left join runs_of u on u.file = m.file
 left join itself i on i.file = m.file
 left join below b on b.file = m.file
-left join file_spelled sp on sp.file = m.file
+left join report.file_spelled sp on sp.file = m.file
 order by 1;
 
 -- name: file_groups
@@ -194,7 +194,7 @@ select cast(f.file as varchar) as file, n.display as path,
             else f.found_in end as found_in,
        f.found_system
 from files f
-join file_names n on n.file = f.file
+join report.file_names n on n.file = f.file
 cross join scope_settings c
 order by 1;
 
@@ -233,8 +233,8 @@ order by 1;
 select cast(h.file as varchar) as file, n.display as path, sp.spelled, h.preprocess_ns + h.parse_ns as front_ns,
        h.est_ns, h.samples as est_samples, h.passes_ns, h.runs as units
 from header_cost h
-join file_names n on n.file = h.file
-left join file_spelled sp on sp.file = h.file
+join report.file_names n on n.file = h.file
+left join report.file_spelled sp on sp.file = h.file
 order by 1;
 
 -- name: request_lines
@@ -254,7 +254,7 @@ with lines as (
 select cast(l.file as varchar) as file, n.display as path, l.line, t.text, d.name as function,
        l.front_ns, l.back_ns, l.est_ns, l.samples, l.units
 from lines l
-join file_names n on n.file = l.file
+join report.file_names n on n.file = l.file
 left join source_lines t on t.file = l.file and t.line = l.line
 left join functions d on d.function = l.function
 order by 1, 3;
@@ -311,7 +311,7 @@ ways as (
          sum(n.outside_samples) as samples, sum(coalesce(b.back_ns, 0)) as back_ns, count(distinct n.run) as units
   from nodes n
   left join request_nodes p on p.run = n.run and p.node = n.parent
-  left join node_bodies b on b.run = n.run and b.node = n.node
+  left join report.node_bodies b on b.run = n.run and b.node = n.node
   group by n.path_id
 )
 select cast(w.path_id as varchar) as path, cast(w.parent as varchar) as parent, cast(w.instance as varchar) as instance,
@@ -344,7 +344,7 @@ ways as (
          sum(n.outside_samples) as samples, sum(coalesce(b.back_ns, 0)) as back_ns, count(distinct n.run) as units
   from nodes n
   left join request_nodes p on p.run = n.run and p.node = n.parent
-  left join node_bodies b on b.run = n.run and b.node = n.node
+  left join report.node_bodies b on b.run = n.run and b.node = n.node
   group by n.path_id
 )
 select cast(w.path_id as varchar) as path, cast(w.parent as varchar) as parent, cast(w.instance as varchar) as instance,
@@ -370,7 +370,7 @@ ways as (
          sum(n.outside_samples) as samples, sum(coalesce(b.back_ns, 0)) as back_ns, count(distinct n.run) as units
   from nodes n
   left join request_nodes p on p.run = n.run and p.node = n.parent
-  left join node_bodies b on b.run = n.run and b.node = n.node
+  left join report.node_bodies b on b.run = n.run and b.node = n.node
   group by n.path_id
 )
 select cast(w.path_id as varchar) as path, cast(w.parent as varchar) as parent, cast(w.instance as varchar) as instance,

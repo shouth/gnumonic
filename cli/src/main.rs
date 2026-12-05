@@ -214,10 +214,7 @@ fn main() -> ExitCode {
             configure_checks,
             of,
         }) => serve_command(&of, port, configure_checks),
-        Some(Cmd::Schema) => {
-            print!("{}", gnumonic::db::query::describe());
-            Ok(())
-        }
+        Some(Cmd::Schema) => gnumonic::db::query::describe().map(|text| print!("{text}")),
         Some(Cmd::Report {
             of,
             top,

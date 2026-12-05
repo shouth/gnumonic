@@ -56,15 +56,7 @@ impl Db {
     /// The database of the session at `session`, of what `scope` is of.
     pub fn open(session: &Path, scope: &Scope, configure_checks: bool) -> Result<Db> {
         let dir = super::ensure(session)?;
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .build()
-            .context("cannot start the query engine")?;
-        let config = SessionConfig::new().with_information_schema(true);
-        let db = Db {
-            ctx: SessionContext::new_with_config(config),
-            runtime,
-            flames: Default::default(),
-        };
+        let db = Db::new()?;
         for table in super::tables::ALL {
             let path = dir.join(format!("{}.parquet", table.name));
             let path = path
@@ -78,11 +70,47 @@ impl Db {
             .with_context(|| format!("cannot read {path}"))?;
         }
         db.register_scope(scope, configure_checks)?;
+        db.make_views()?;
+        Ok(db)
+    }
+
+    /// Of no session: the tables empty, the scope everything; for what the
+    /// views are, as planned.
+    pub fn empty() -> Result<Db> {
+        use datafusion::datasource::MemTable;
+        let db = Db::new()?;
+        for table in super::tables::ALL {
+            let empty = MemTable::try_new((table.schema)(), vec![vec![]])?;
+            db.ctx
+                .register_table(table.name, std::sync::Arc::new(empty))?;
+        }
+        db.register_scope(&Scope::new(Path::new("/"), &[], &[])?, false)?;
+        db.make_views()?;
+        Ok(db)
+    }
+
+    fn new() -> Result<Db> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .build()
+            .context("cannot start the query engine")?;
+        // information_schema tells the tables, views and their columns.
+        let config = SessionConfig::new().with_information_schema(true);
+        Ok(Db {
+            ctx: SessionContext::new_with_config(config),
+            runtime,
+            flames: Default::default(),
+        })
+    }
+
+    fn make_views(&self) -> Result<()> {
+        // The reports' parts are views of a schema of their own: told apart
+        // from what one asks of (information_schema has them as `report`).
+        self.block(async { self.ctx.sql("create schema report").await?.collect().await })?;
         for (name, sql) in views(VIEWS).into_iter().chain(views(PARTS)) {
-            db.block(async { db.ctx.sql(&sql).await?.collect().await })
+            self.block(async { self.ctx.sql(&sql).await?.collect().await })
                 .with_context(|| format!("in the view {name}"))?;
         }
-        Ok(db)
+        Ok(())
     }
 
     /// What is written in files, left out: queries then tell no line's text.
@@ -251,9 +279,16 @@ impl Db {
         let root = match root {
             Some(root) => root,
             None => {
+                // Where the build ran; of no build (Db::empty), the root.
                 let cwd = self.sql("select cwd from build")?;
-                let column = datafusion::arrow::compute::cast(cwd[0].column(0), &DataType::Utf8)?;
-                PathBuf::from(column.as_string::<i32>().value(0))
+                match cwd.iter().find(|b| b.num_rows() > 0) {
+                    Some(b) => {
+                        let column =
+                            datafusion::arrow::compute::cast(b.column(0), &DataType::Utf8)?;
+                        PathBuf::from(column.as_string::<i32>().value(0))
+                    }
+                    None => PathBuf::from("/"),
+                }
             }
         };
         let settings = RecordBatch::try_new(
@@ -478,8 +513,9 @@ pub fn run(session: &Path, scope: &Scope, sql: &str, format: Format) -> Result<(
 }
 
 /// `gnumonic schema`: the tables and views, with what they and their columns are.
-pub fn describe() -> String {
+pub fn describe() -> Result<String> {
     use std::fmt::Write;
+    let db = Db::empty()?;
     let mut out = String::new();
     // The rules at the top of tables.rs.
     for line in include_str!("tables.rs").lines().skip(2) {
@@ -546,12 +582,18 @@ pub fn describe() -> String {
     first.push('\n');
     for (name, sql) in views(VIEWS) {
         let _ = writeln!(first, "{name}: {}", view_doc(&sql));
+        let schema = db.schema_of(&format!("select * from {name}"))?;
+        for f in schema.fields() {
+            let null = if f.is_nullable() { ", null" } else { "" };
+            let _ = writeln!(first, "  {} ({}{null})", f.name(), type_name(f.data_type()));
+        }
+        first.push('\n');
     }
     let _ = writeln!(
         first,
-        "\nSCOPE\n\nscope_paths (path, exclude) and scope_settings (project_root, everything, has_paths, configure_checks): what `gnumonic query PATH... --exclude PATH` is of.\n"
+        "\nSCOPE\n\nscope_paths (path, exclude) and scope_settings (project_root, everything, has_paths, configure_checks): what `gnumonic query PATH... --exclude PATH` is of.\n\nIn SQL, information_schema.tables and information_schema.columns tell the same views and tables with their columns; the views the reports are made of are in the schema report.\n"
     );
-    first + &out
+    Ok(first + &out)
 }
 
 fn type_name(t: &datafusion::arrow::datatypes::DataType) -> String {

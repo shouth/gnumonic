@@ -39,13 +39,13 @@ pub fn run(args: Args) -> Result<()> {
     db.materialize(&[
         "scope_runs",
         "project_files",
-        "file_names",
-        "file_spelled",
+        "report.file_names",
+        "report.file_spelled",
         "request_places",
         "run_function_places",
         "caused",
-        "node_bodies",
-        "request_ways",
+        "report.node_bodies",
+        "report.request_ways",
         "functions",
         "source_lines",
     ])?;

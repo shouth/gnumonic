@@ -51,7 +51,7 @@ pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<D
         db,
         &format!(
             "select n.name, c.wall_ns, c.share_ns, c.preprocess_ns + c.parse_ns as front_ns, \
-             c.peak_rss_bytes, c.errors from run_cost c join run_names n on n.run = c.run \
+             c.peak_rss_bytes, c.errors from run_cost c join report.run_names n on n.run = c.run \
              order by c.wall_ns desc, c.run limit {top}"
         ),
     )?;
@@ -126,7 +126,7 @@ pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<D
         db,
         &format!(
             "select c.name, c.own_ns, c.runs, n.display as file from function_cost c \
-             left join file_names n on n.file = c.file order by c.own_ns desc, c.name limit {top}"
+             left join report.file_names n on n.file = c.file order by c.own_ns desc, c.name limit {top}"
         ),
     )?;
     let functions = (0..f.len())
@@ -142,7 +142,7 @@ pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<D
         db,
         &format!(
             "select t.name, t.self_est_ns, t.incl_est_ns, t.samples, t.passes_ns, t.runs, t.instances, \
-             n.display as file from template_cost t left join file_names n on n.file = t.file \
+             n.display as file from template_cost t left join report.file_names n on n.file = t.file \
              where t.samples >= 30 order by t.self_est_ns + t.passes_ns desc, t.name limit {top}"
         ),
     )?;
@@ -163,7 +163,7 @@ pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<D
         db,
         &format!(
             "select n.display as path, h.preprocess_ns + h.parse_ns as front_ns, h.est_ns, h.samples, \
-             h.passes_ns, h.runs, h.bytes from header_cost h join file_names n on n.file = h.file \
+             h.passes_ns, h.runs, h.bytes from header_cost h join report.file_names n on n.file = h.file \
              order by h.own_ns desc, path limit {top}"
         ),
     )?;
@@ -185,7 +185,7 @@ pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<D
     let d = Rows::of(db, "select * from data_health")?;
     let changed = Rows::of(
         db,
-        "select n.display from changed_files c join file_names n on n.file = c.file order by n.display",
+        "select n.display from changed_files c join report.file_names n on n.file = c.file order by n.display",
     )?;
     let m = Rows::of(
         db,
