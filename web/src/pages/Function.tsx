@@ -11,6 +11,7 @@ import { layout, node, withParents, withRest, type FlameNode } from "../data/fla
 import { abbreviate, dur, functionParts, pathParts, pct, plural } from "../format";
 import { query, setQuery } from "../route";
 import { Tree, useBuiltTree } from "./CompileTree";
+import { sourceHref } from "./Source";
 import { phaseTime } from "../data/tree";
 import { useAnswer, useNamed } from "./hooks";
 import { functionPasses } from "./passes";
@@ -62,9 +63,9 @@ export function FunctionPage({ fn, compile }: { fn: string; compile: number }) {
         sub={
           <>
             {f.path ? (
-              <span className="mono">
+              <a className="mono name-link" href={f.file ? sourceHref(f.file, "", f.line ?? undefined) : undefined}>
                 <Name parts={pathParts(f.line !== null ? `${f.path}:${f.line}` : f.path)} />
-              </span>
+              </a>
             ) : (
               <span className="muted">unknown</span>
             )}

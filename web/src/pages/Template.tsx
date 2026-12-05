@@ -11,6 +11,7 @@ import { node, withParents, type FlameNode } from "../data/flame";
 import { dur, estimate, functionParts, partlyEstimated, pathParts, pct, plural } from "../format";
 import { query, setQuery } from "../route";
 import { instanceName, Tree, useBuiltTree } from "./CompileTree";
+import { sourceHref } from "./Source";
 import { phaseTime } from "../data/tree";
 import { useNamed } from "./hooks";
 
@@ -45,7 +46,15 @@ export function TemplatePage({ template, compile }: { template: string; compile:
         kind={KIND[t.kind] ?? "template"}
         title={<CppName parts={functionParts(t.name)} />}
         mono
-        sub={t.path ? <span className="mono"><Name parts={pathParts(t.line ? `${t.path}:${t.line}` : t.path)} /></span> : <span className="muted">unknown</span>}
+        sub={
+          t.path ? (
+            <a className="mono name-link" href={t.file ? sourceHref(t.file, "", t.line ?? undefined) : undefined}>
+              <Name parts={pathParts(t.line ? `${t.path}:${t.line}` : t.path)} />
+            </a>
+          ) : (
+            <span className="muted">unknown</span>
+          )
+        }
       />
       <Instances t={t} />
       <Origins template={template} />
