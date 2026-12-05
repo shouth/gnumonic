@@ -302,7 +302,8 @@ impl Lists {
             .take(ask.limit)
             .map(|&r| r as u32)
             .collect();
-        let max: HashMap<&str, f64> = data
+        // By name: the same answer, the same bytes.
+        let max: std::collections::BTreeMap<&str, f64> = data
             .numbers
             .iter()
             .map(|(k, v)| (*k, v.iter().copied().fold(0.0, f64::max)))

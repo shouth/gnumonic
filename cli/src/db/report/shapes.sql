@@ -48,7 +48,8 @@ union all
 select 'front', 'not divided', sum(r.undivided_ns), count(distinct case when r.undivided_ns > 0 then r.run end)
 from runs r join picked s on s.run = r.run
 union all
-select 'back', 'passes on whole units', sum(ns), count(distinct run) from whole where ns > 0;
+select 'back', 'passes on whole units', sum(ns), count(distinct run) from whole where ns > 0
+order by 1, 2;
 
 -- name: caused_files
 -- What each file of the source is the cause of in a phase ($phase: 'parse'
@@ -71,7 +72,8 @@ select cast(c.file as varchar) as file, coalesce(sp.spelled, n.display, '?') as 
 from by_file c
 left join file_names n on n.file = c.file
 left join files f on f.file = c.file
-left join file_spelled sp on sp.file = c.file;
+left join file_spelled sp on sp.file = c.file
+order by 1;
 
 -- name: whole_passes
 -- The passes' time on whole units, not on one function: of a pass, its own
@@ -87,7 +89,8 @@ from run_passes p
 join picked s on s.run = p.run
 left join on_functions f on f.run = p.run and f.pass = p.pass
 group by p.pass
-having sum(p.self_ns - coalesce(f.ns, 0)) > 0;
+having sum(p.self_ns - coalesce(f.ns, 0)) > 0
+order by 1;
 
 -- name: include_tree
 -- What a run ($run) read by #include, in the order it read them: each read
@@ -121,7 +124,8 @@ select d.run, e.edge, bool_or(d.read) as read
 from include_directives d
 join picked s on s.run = d.run
 join include_edges e on e.from_file = d.from_file and e.to_file = d.to_file
-group by d.run, e.edge;
+group by d.run, e.edge
+order by 1, 2;
 
 -- name: include_files
 -- The files of the include map: their names, a file from outside as the
@@ -176,7 +180,8 @@ join file_names n on n.file = m.file
 left join runs_of u on u.file = m.file
 left join itself i on i.file = m.file
 left join below b on b.file = m.file
-left join file_spelled sp on sp.file = m.file;
+left join file_spelled sp on sp.file = m.file
+order by 1;
 
 -- name: file_groups
 -- Where the preprocessor found each file (files.found_in), as reports show
@@ -190,7 +195,8 @@ select cast(f.file as varchar) as file, n.display as path,
        f.found_system
 from files f
 join file_names n on n.file = f.file
-cross join scope_settings c;
+cross join scope_settings c
+order by 1;
 
 -- name: functions
 -- Functions by their time: the front end's in their bodies and optimizing
@@ -207,7 +213,8 @@ select cast(c.function as varchar) as function, c.name, cast(c.file as varchar) 
        coalesce(k.insns, 0) as insns, coalesce(k.code_units, 0) as code_units,
        coalesce(k.inlined_insns, 0) as inlined_insns, coalesce(k.inlined_copies, 0) as inlined_copies,
        coalesce(k.inlined_units, 0) as inlined_units
-from function_cost c left join code k on k.function = c.function;
+from function_cost c left join code k on k.function = c.function
+order by 1;
 
 -- name: templates
 -- Templates by the front end's time in their instances (estimated from
@@ -215,7 +222,8 @@ from function_cost c left join code k on k.function = c.function;
 -- functions; est_ns and samples are with what they request.
 select cast(t.template as varchar) as template, t.name, cast(t.file as varchar) as file,
        t.self_est_ns as own_est_ns, t.incl_est_ns as est_ns, t.samples, t.passes_ns, t.runs as units, t.instances
-from template_cost t;
+from template_cost t
+order by 1;
 
 -- name: headers
 -- Headers by what is of them alone, over the runs: the front end's (reading
@@ -226,7 +234,8 @@ select cast(h.file as varchar) as file, n.display as path, sp.spelled, h.preproc
        h.est_ns, h.samples as est_samples, h.passes_ns, h.runs as units
 from header_cost h
 join file_names n on n.file = h.file
-left join file_spelled sp on sp.file = h.file;
+left join file_spelled sp on sp.file = h.file
+order by 1;
 
 -- name: request_lines
 -- The lines that request instances of templates first, by what that brings
@@ -247,7 +256,8 @@ select cast(l.file as varchar) as file, n.display as path, l.line, t.text, d.nam
 from lines l
 join file_names n on n.file = l.file
 left join source_lines t on t.file = l.file and t.line = l.line
-left join functions d on d.function = l.function;
+left join functions d on d.function = l.function
+order by 1, 3;
 
 -- name: passes
 -- Each pass of the pipeline that ran, over the runs: alone, with the passes
@@ -268,7 +278,8 @@ from pass_cost c
 join named n on n.pass = c.pass
 join named p on p.pass = c.parent
 join within w on w.pass = c.pass
-where c.runs > 0 and (c.count > 0 or c.incl_ns > 0);
+where c.runs > 0 and (c.count > 0 or c.incl_ns > 0)
+order by 1;
 
 -- name: function_requests
 -- What a function ($function) requests over the runs: the instances its
@@ -306,7 +317,8 @@ ways as (
 select cast(w.path_id as varchar) as path, cast(w.parent as varchar) as parent, cast(w.instance as varchar) as instance,
        i.kind, i.name, i.arguments, cast(i.template as varchar) as template,
        w.front_ns, w.est_ns, w.samples, w.back_ns, w.units
-from ways w left join instances i on i.instance = w.instance;
+from ways w left join instances i on i.instance = w.instance
+order by 1;
 
 -- name: template_requests
 -- What a template's ($template) instances request over the runs: below its
@@ -338,7 +350,8 @@ ways as (
 select cast(w.path_id as varchar) as path, cast(w.parent as varchar) as parent, cast(w.instance as varchar) as instance,
        i.kind, i.name, i.arguments, cast(i.template as varchar) as template,
        w.front_ns, w.est_ns, w.samples, w.back_ns, w.units
-from ways w left join instances i on i.instance = w.instance;
+from ways w left join instances i on i.instance = w.instance
+order by 1;
 
 -- name: line_requests
 -- What a line ($file, $line) requests over the runs, by the way to it; as
@@ -363,4 +376,5 @@ ways as (
 select cast(w.path_id as varchar) as path, cast(w.parent as varchar) as parent, cast(w.instance as varchar) as instance,
        i.kind, i.name, i.arguments, cast(i.template as varchar) as template,
        w.front_ns, w.est_ns, w.samples, w.back_ns, w.units
-from ways w left join instances i on i.instance = w.instance;
+from ways w left join instances i on i.instance = w.instance
+order by 1;

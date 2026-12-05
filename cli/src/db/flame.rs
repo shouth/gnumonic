@@ -395,7 +395,8 @@ select case h.phase when 'parse' then 'front' else 'back' end as phase, cast(h.f
 from here h
 left join functions d on d.function = h.function
 left join functions_here u on u.phase = h.phase and u.file = h.file and u.function = coalesce(h.function, 0)
-left join source_lines l on l.file = h.file and l.line = h.line";
+left join source_lines l on l.file = h.file and l.line = h.line
+order by 1, 2, 3, 4, 8";
 
 /// What lines (LIST of 'file:line') request in a phase, by the way to it,
 /// as caused_at has it of one.
@@ -428,14 +429,16 @@ select cast(w.place_file as varchar) as file, w.place_line as line, cast(w.path_
        coalesce(o.samples, 0) as samples, w.units
 from ways w
 left join own o on o.file = w.place_file and o.line = w.place_line and o.path = w.path_id
-left join instances i on i.instance = w.instance";
+left join instances i on i.instance = w.instance
+order by 1, 2, 3";
 
 /// The passes' time on functions (LIST of ids).
 const FUNCTION_PASSES: &str = "
 select cast(f.function as varchar) as function, cast(f.pass as varchar) as pass, sum(f.ns) as ns
 from function_passes f join picked s on s.run = f.run
 where f.function in (LIST)
-group by f.function, f.pass";
+group by f.function, f.pass
+order by 1, 2";
 
 /// A line of a run (or all) in a phase: run, phase, file, line.
 type LineKey = (String, &'static str, String, i64);
@@ -948,6 +951,12 @@ fn place(
     }
 }
 
+/// The largest first; of the same size, by id, so that the order is the
+/// same each time.
+fn by_size(nodes: &mut [Node]) {
+    nodes.sort_by(|a, b| b.ns.cmp(&a.ns).then_with(|| a.id.cmp(&b.id)));
+}
+
 fn units(d: &RunData, n: i64) -> Option<i64> {
     d.run.is_empty().then_some(n)
 }
@@ -1252,7 +1261,7 @@ fn in_file(d: &RunData, phase: &'static str, file: &str, at: &str) -> Vec<Node> 
         n.children = Some(kids);
         out.push(n);
     }
-    out.sort_by_key(|n| std::cmp::Reverse(n.ns));
+    by_size(&mut out);
     listed_of(at, &mut out);
     out
 }
@@ -1363,7 +1372,7 @@ fn chains(key: &str, label: &str, kind: &'static str, rows: &[ChainRow]) -> Node
             })
             .filter(|k| k.ns > 0)
             .collect();
-        kids.sort_by_key(|k| std::cmp::Reverse(k.ns));
+        by_size(&mut kids);
         let front = acc.front + kids.iter().filter_map(|k| k.front_ns).sum::<i64>();
         let back = acc.back + kids.iter().filter_map(|k| k.back_ns).sum::<i64>();
         let est = acc.est + kids.iter().map(|k| k.est_ns).sum::<i64>();
@@ -1544,7 +1553,7 @@ fn pass_blocks(d: &RunData, own: &[(String, i64)], at: &str) -> Vec<Node> {
                 own,
             ));
         }
-        kids.sort_by_key(|n| std::cmp::Reverse(n.ns));
+        by_size(&mut kids);
         let ns = own
             + kids
                 .iter()
@@ -1564,7 +1573,7 @@ fn pass_blocks(d: &RunData, own: &[(String, i64)], at: &str) -> Vec<Node> {
         .flatten()
         .map(|p| block(&of, &mine, &nested, p, at))
         .collect();
-    out.sort_by_key(|n| std::cmp::Reverse(n.ns));
+    by_size(&mut out);
     out
 }
 
@@ -1801,7 +1810,11 @@ async fn load(ctx: &SessionContext, run: &str) -> Result<RunData> {
                 });
             }
         }
-        rows.sort_by_key(|n| std::cmp::Reverse(n.ns));
+        rows.sort_by(|a, b| {
+            (b.ns.cmp(&a.ns))
+                .then_with(|| a.name.cmp(&b.name))
+                .then_with(|| a.file.cmp(&b.file))
+        });
         d.files.insert(phase, rows);
     }
     for b in &join(lines).await? {
@@ -1920,7 +1933,7 @@ pub fn json(nodes: &[Node]) -> Result<Vec<u8>> {
     #[derive(Serialize)]
     struct Answer<'a> {
         nodes: &'a [Node],
-        what: HashMap<&'static str, &'static str>,
+        what: std::collections::BTreeMap<&'static str, &'static str>,
     }
     Ok(serde_json::to_vec(&Answer {
         nodes,

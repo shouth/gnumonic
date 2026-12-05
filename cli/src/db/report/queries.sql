@@ -65,7 +65,8 @@ where r.run = $run;
 -- (a name that comes again under one parent with its occurrence).
 select cast(pass as varchar) as pass, cast(parent as varchar) as parent,
        name || case when occurrence > 1 then ' #' || cast(occurrence as varchar) else '' end as name
-from pass_nodes;
+from pass_nodes
+order by 1;
 
 -- name: function_passes
 -- The passes' time on a function ($function) in one run ($run), or in all ('').
@@ -73,7 +74,8 @@ with picked as (select run from scope_runs where $run is null or run = $run)
 select cast(f.pass as varchar) as pass, sum(f.ns) as ns
 from function_passes f join picked s on s.run = f.run
 where f.function = $function
-group by f.pass;
+group by f.pass
+order by 1;
 
 -- name: header
 -- A header ($file): what is of it alone over the runs (see headers), the
@@ -106,7 +108,8 @@ with own as (
 )
 select cast(o.run as varchar) as run, n.name, sum(o.front_ns) as front_ns, sum(o.back_ns) as back_ns
 from own o join run_names n on n.run = o.run
-group by o.run, n.name;
+group by o.run, n.name
+order by 1;
 
 -- name: function
 -- A function ($function): where it is defined, its template, and over the
@@ -141,7 +144,8 @@ select cast(c.run as varchar) as run, n.name, sum(c.parse_ns) as front_ns, sum(c
 from run_function_cost c
 join run_names n on n.run = c.run
 where c.function = $function
-group by c.run, n.name;
+group by c.run, n.name
+order by 1;
 
 -- name: function_origins
 -- Where in each run what needs a function ($function) first starts, as GCC's
@@ -157,7 +161,8 @@ left join file_names n on n.file = q.place_file
 left join source_lines t on t.file = q.place_file and t.line = q.place_line
 left join functions d on d.function = q.place_function
 where f.function = $function
-group by q.place_file, n.display, q.place_line, t.text, d.name, f.run, rn.name;
+group by q.place_file, n.display, q.place_line, t.text, d.name, f.run, rn.name
+order by 1, 3, 5, 6;
 
 -- name: function_inlined
 -- What inlining left over the runs of other functions in a function
@@ -168,7 +173,8 @@ from inlinings i
 join scope_runs s on s.run = i.run
 join functions d on d.function = case when $way = 'into' then i.from_function else i.into_function end
 where case when $way = 'into' then i.into_function else i.from_function end = $function
-group by 1, d.name;
+group by 1, d.name
+order by 1;
 
 -- name: template
 -- A template ($template): what it is (by its instances: 'function',
@@ -210,7 +216,8 @@ select cast(n.instance as varchar) as instance, i.kind, i.name, i.arguments, cas
 from nodes n
 join instances i on i.instance = n.instance
 left join optimized o on o.instance = n.instance
-group by n.instance, i.kind, i.name, i.arguments, o.function;
+group by n.instance, i.kind, i.name, i.arguments, o.function
+order by 1, 5;
 
 -- name: template_origins
 -- Where in each run what needs a template's ($template) instances that are
@@ -228,7 +235,8 @@ left join file_names n on n.file = q.place_file
 left join source_lines t on t.file = q.place_file and t.line = q.place_line
 left join functions pf on pf.function = q.place_function
 where d.template = $template
-group by q.place_file, n.display, q.place_line, t.text, pf.name, f.function, d.name, f.run, rn.name;
+group by q.place_file, n.display, q.place_line, t.text, pf.name, f.function, d.name, f.run, rn.name
+order by 1, 3, 6, 8;
 
 -- name: template_code
 -- What a template's ($template) instances that are functions were compiled
@@ -241,7 +249,8 @@ join scope_runs s on s.run = f.run
 join functions d on d.function = f.function
 where d.template = $template
 group by f.function, d.name
-having sum(f.insns) + sum(f.inlined_insns) > 0;
+having sum(f.insns) + sum(f.inlined_insns) > 0
+order by 1;
 
 -- name: template_inlined
 -- What inlining left in a template's ($template) instances, by the template
@@ -254,7 +263,8 @@ join functions d on d.function = i.into_function
 join functions g on g.function = i.from_function
 join templates t on t.template = g.template
 where d.template = $template
-group by t.template, t.name, t.is_template;
+group by t.template, t.name, t.is_template
+order by 1;
 
 -- name: request_line
 -- A line ($file, $line) that requests instances: as request_lines has it.
@@ -285,7 +295,8 @@ join scope_runs s on s.run = r.run
 join pass_closure c on c.pass = r.pass
 join run_names n on n.run = r.run
 where c.ancestor = $pass
-group by r.run, n.name;
+group by r.run, n.name
+order by 1;
 
 -- name: pass_functions
 -- The functions a pass ($pass) and those nested in it spent time on, in one
@@ -309,7 +320,8 @@ where r.k <= 200
 union all
 select cast(null as varchar), cast(count(*) as varchar) || ' other functions', sum(ns)
 from ranked where k > 200
-having count(*) > 0;
+having count(*) > 0
+order by 1 nulls last;
 
 -- name: pass_nested
 -- The passes nested in a pass ($pass), itself too: each one's own time, in
@@ -320,7 +332,8 @@ from run_passes r
 join picked s on s.run = r.run
 join pass_closure c on c.pass = r.pass
 where c.ancestor = $pass
-group by r.pass;
+group by r.pass
+order by 1;
 
 -- name: source
 -- A file ($file) as the source page shows it: its path, whether the session
@@ -393,7 +406,8 @@ from here h where h.part = 'declarations'
 union all
 select 'reading', cast(null as int), cast(null as int), cast(null as varchar), cast(null as varchar),
        sum(i.self_ns), cast(0 as bigint), cast(0 as bigint), cast(0 as bigint), cast(0 as bigint)
-from include_nodes i join picked k on k.run = i.run where i.file = $file;
+from include_nodes i join picked k on k.run = i.run where i.file = $file
+order by 1, 2 nulls first;
 
 -- name: source_includes
 -- A file's ($file) #include lines, in one run ($run) or all (''): the file
@@ -415,7 +429,8 @@ from each e
 left join file_names n on n.file = e.to_file
 left join files f on f.file = e.to_file
 left join file_spelled sp on sp.file = e.to_file
-group by e.line, e.to_file, sp.spelled, n.display, f.kept;
+group by e.line, e.to_file, sp.spelled, n.display, f.kept
+order by 1, 2;
 
 -- name: source_includers
 -- The #include lines of other files that name a file ($file), in one run
@@ -434,4 +449,5 @@ select cast(e.from_file as varchar) as file, n.display as path, coalesce(f.kept 
 from each e
 join file_names n on n.file = e.from_file
 left join files f on f.file = e.from_file
-group by e.from_file, n.display, f.kept, e.line;
+group by e.from_file, n.display, f.kept, e.line
+order by 1, 4;

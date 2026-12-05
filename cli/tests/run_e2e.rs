@@ -201,6 +201,19 @@ fn check_html(dir: &Path) {
     for key in ["build", "list/functions", "list/units", "tree/compile"] {
         assert!(page.contains(&format!("data-q=\"{key}")), "{key}");
     }
+    // Made again of the same data, the same bytes: rows of the same size are
+    // in an order of their own.
+    let again = run(gnumonic(&dir.join("cache")).current_dir(dir).args([
+        "report",
+        "--html",
+        "--session",
+        "session",
+    ]));
+    assert!(again.status.success());
+    assert!(
+        fs::read_to_string(dir.join("session/report.html")).unwrap() == page,
+        "the report differs when made again"
+    );
 }
 
 /// Compilers started by absolute path, through a symlink with another name,
