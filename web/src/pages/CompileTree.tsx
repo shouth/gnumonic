@@ -39,18 +39,18 @@ const frontAndBack = (n: FlameNode) => n.ref === "frontend" || n.ref === "backen
  * A tree the server builds, below a node, with what the chart shows of it: undefined till it comes, null for none. The
  * tree is kept: going back to it, it has what was asked for below its rows too.
  */
-export function useBuiltTree(name: TreeName, run: string, below: string): FlameNode | null | undefined {
-  return useAnswer(`built ${name} ${run} ${below}`, () =>
-    tree(name, { run, below, least: SHOWN }).then((a) => {
-      const r = treeOf(a, run, name);
+export function useBuiltTree(name: TreeName, unit: string, below: string): FlameNode | null | undefined {
+  return useAnswer(`built ${name} ${unit} ${below}`, () =>
+    tree(name, { unit, below, least: SHOWN }).then((a) => {
+      const r = treeOf(a, unit, name);
       return r && layout(r);
     }),
   );
 }
 
-/** The compile time of all units (run ''), or of one run, as a flame chart and bars. */
-export function CompileTree({ run = "", facts }: { run?: string; facts: ReactNode }) {
-  const root = useBuiltTree("compile", run, "");
+/** The compile time of all units (unit ''), or of one unit, as a flame chart and bars. */
+export function CompileTree({ unit = "", facts }: { unit?: string; facts: ReactNode }) {
+  const root = useBuiltTree("compile", unit, "");
   if (root === undefined) return <div className="splash loading muted">Loading…</div>;
   if (root === null) return null;
   return <Tree root={root} facts={facts} fill={false} />;
@@ -69,13 +69,13 @@ export function Tree({ root, facts, initiallyOpen = frontAndBack, fill = true }:
 }
 
 /**
- * What the code of a file is the cause of, over the report's runs: the front end's time for it but reading it, and
+ * What the code of a file is the cause of, over the report's units: the front end's time for it but reading it, and
  * optimizing the functions whose bodies the front end has there.
  */
 export function FileTree({ file, label, facts }: { file: string; label: string; facts: (root: FlameNode) => ReactNode }) {
   // The file's node in a phase, as the phase's: what is below it comes with it.
   const phase = (p: "front" | "back", name: string, ref: string, title: string) =>
-    tree("compile", { run: "", below: `${p}/file:${file}`, least: SHOWN }).then((a): FlameNode | null => {
+    tree("compile", { unit: "", below: `${p}/file:${file}`, least: SHOWN }).then((a): FlameNode | null => {
       const n = treeOf(a, "");
       if (!n) return null;
       Object.assign(n, { label: name, kind: "phase", ref, title, link: undefined, name: undefined, unitCount: undefined });

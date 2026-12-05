@@ -9,8 +9,8 @@ import { CompileTree } from "./CompileTree";
 import { useNamed } from "./hooks";
 import { Includes, Timers } from "./shared";
 
-/** Of all the report's runs. */
-import { Timeline, type TimelineRun } from "../components/Timeline";
+/** Of all the report's units. */
+import { Timeline, type TimelineUnit } from "../components/Timeline";
 import { Fact, Section } from "../components/ui";
 import { node, withParents, type FlameNode } from "../data/flame";
 import { bytes, dur, pct, plural } from "../format";
@@ -29,30 +29,30 @@ export interface BuildRow {
   max_parallelism: number;
   max_concurrent_rss_bytes: number;
   average_parallelism: number;
-  runs: number;
-  failed_runs: number;
+  units: number;
+  failed_units: number;
   compile_ns: number;
   cpu_ns: number;
   gc_ns: number;
   front_ns: number;
   optimization_ns: number;
   precompiled: number;
-  other_runs: number;
+  other_units: number;
   other_ns: number;
-  check_runs: number;
+  check_units: number;
   check_ns: number;
   unreadable_records: number;
   untimed_bodies: number;
   untimed_ns: number;
-  pass_mismatch_runs: number;
+  pass_mismatch_units: number;
   overhead_ns: number;
-  timevar_runs: number;
+  timevar_units: number;
   unread_timevars: number;
   changed_files: number;
 }
 
-interface RunRow {
-  run: string;
+interface UnitRow {
+  unit: string;
   name: string;
   source: string | null;
   source_name: string | null;
@@ -67,24 +67,24 @@ interface RunRow {
 }
 
 export function Overview({ b }: { b: BuildRow }) {
-  const runs = useNamed<RunRow>("runs");
-  const scoped = b.other_runs > 0;
+  const units = useNamed<UnitRow>("units");
+  const scoped = b.other_units > 0;
   return (
     <div className="page">
       <Section title="Build" aside={<span className="head-value" title="Wall time of the build command">{dur(b.wall_ns)}</span>}>
-        {runs ? (
-          <Runs
-            runs={runs}
+        {units ? (
+          <Units
+            units={units}
             wall={b.wall_ns}
             facts={
               <>
                 <Fact
-                  value={scoped ? `${b.runs} of ${b.runs + b.other_runs}` : b.runs}
-                  label="runs"
-                  title={scoped ? "Compiler runs in this report, of all in the build" : "Compiler runs"}
+                  value={scoped ? `${b.units} of ${b.units + b.other_units}` : b.units}
+                  label="units"
+                  title={scoped ? "Units in this report, of all in the build" : "Units"}
                 />
-                <Fact value={b.average_parallelism.toFixed(1)} label="avg parallel" title="Compiler runs at once on average, while any was running" />
-                <Fact value={b.max_parallelism} label="max parallel" title="The most compiler runs at once" />
+                <Fact value={b.average_parallelism.toFixed(1)} label="avg parallel" title="Units at once on average, while any was running" />
+                <Fact value={b.max_parallelism} label="max parallel" title="The most units at once" />
                 <Fact value={b.cpus} label="CPUs" />
                 <Fact value={pct(b.busy_ns, b.wall_ns)} label="busy" title="The part of the build's wall time while a compiler was running" />
                 <Fact value={bytes(b.max_concurrent_rss_bytes)} label="peak memory" title="The largest sum of the peak resident set sizes of compilers running at once" />
@@ -96,28 +96,28 @@ export function Overview({ b }: { b: BuildRow }) {
         )}
       </Section>
 
-      <Section title="Compile time" aside={<span className="head-value" title="Wall time of all compiler runs, summed">{dur(b.compile_ns)}</span>}>
-        <CompileTree facts={<Fact value={dur(b.cpu_ns)} label="CPU" title="User and system time of the compiler runs" />} />
+      <Section title="Compile time" aside={<span className="head-value" title="Wall time of all units, summed">{dur(b.compile_ns)}</span>}>
+        <CompileTree facts={<Fact value={dur(b.cpu_ns)} label="CPU" title="User and system time of the units" />} />
       </Section>
 
-      <Includes run="" title="Includes of the project" />
+      <Includes unit="" title="Includes of the project" />
 
-      <Timers run="" total={b.compile_ns} />
+      <Timers unit="" total={b.compile_ns} />
 
       <Notes b={b} />
     </div>
   );
 }
 
-/** The runs on the build's timeline, and their wall times as bars: a source compiled several times as one row. */
-function Runs({ runs, wall, facts }: { runs: RunRow[]; wall: number; facts: React.ReactNode }) {
+/** The units on the build's timeline, and their wall times as bars: a source compiled several times as one row. */
+function Units({ units, wall, facts }: { units: UnitRow[]; wall: number; facts: React.ReactNode }) {
   // Those of the report first: their numbers select them.
-  const ordered = useMemo(() => [...runs.filter((r) => r.in_report), ...runs.filter((r) => !r.in_report)], [runs]);
-  const timeline: TimelineRun[] = useMemo(
-    () => ordered.map((r) => ({ name: r.name, start: r.start_ns, end: r.end_ns, inReport: r.in_report, errors: r.errors, link: r.in_report ? `#/units/${r.run}` : undefined })),
+  const ordered = useMemo(() => [...units.filter((r) => r.in_report), ...units.filter((r) => !r.in_report)], [units]);
+  const timeline: TimelineUnit[] = useMemo(
+    () => ordered.map((r) => ({ name: r.name, start: r.start_ns, end: r.end_ns, inReport: r.in_report, errors: r.errors, link: r.in_report ? `#/units/${r.unit}` : undefined })),
     [ordered],
   );
-  const root = useMemo(() => runsTree(ordered.filter((r) => r.in_report), wall), [ordered, wall]);
+  const root = useMemo(() => unitsTree(ordered.filter((r) => r.in_report), wall), [ordered, wall]);
   const byIndex = useMemo(() => {
     const leaves = new Map<number, FlameNode>();
     const walk = (n: FlameNode) => (n.kind === "unit" ? leaves.set(n.ref as number, n) : n.children.forEach(walk));
@@ -129,7 +129,7 @@ function Runs({ runs, wall, facts }: { runs: RunRow[]; wall: number; facts: Reac
   return (
     <div className="time-tree">
       <Timeline
-        runs={timeline}
+        units={timeline}
         wall={wall}
         selected={tree.selected === root ? null : unitsIn(tree.selected)}
         onSelect={(u) => tree.select(byIndex.get(u) ?? root, "chart")}
@@ -141,11 +141,11 @@ function Runs({ runs, wall, facts }: { runs: RunRow[]; wall: number; facts: Reac
   );
 }
 
-/** The report's runs, a source compiled several times as one row, by the options that tell its runs apart. */
-function runsTree(runs: RunRow[], wall: number): FlameNode {
-  const run = (r: RunRow, i: number) => {
+/** The report's units, a source compiled several times as one row, by the options that tell its units apart. */
+function unitsTree(units: UnitRow[], wall: number): FlameNode {
+  const unit = (r: UnitRow, i: number) => {
     const n = node(r.name, "unit", r.end_ns - r.start_ns, i);
-    n.link = `#/units/${r.run}`;
+    n.link = `#/units/${r.unit}`;
     n.parts = [
       { value: r.front_ns, tone: "front" },
       { value: r.back_ns, tone: "back" },
@@ -162,30 +162,30 @@ function runsTree(runs: RunRow[], wall: number): FlameNode {
     return n;
   };
   const bySource = new Map<string, number[]>();
-  runs.forEach((r, i) => {
-    const key = r.source ?? `run ${r.run}`;
+  units.forEach((r, i) => {
+    const key = r.source ?? `unit ${r.unit}`;
     bySource.set(key, [...(bySource.get(key) ?? []), i]);
   });
   const rows: FlameNode[] = [];
   for (const all of bySource.values()) {
     if (all.length < 2) {
-      rows.push(run(runs[all[0]], all[0]));
+      rows.push(unit(units[all[0]], all[0]));
       continue;
     }
     const sets = new Map<string, number[]>();
-    for (const i of all) sets.set(runs[i].options, [...(sets.get(runs[i].options) ?? []), i]);
+    for (const i of all) sets.set(units[i].options, [...(sets.get(units[i].options) ?? []), i]);
     const options = [...sets.keys()].map((o) => o.split(" "));
     const named = options.some((of) => of.some((o) => !options.every((x) => x.includes(o))));
     const children =
       sets.size === 1
-        ? all.map((i) => run(runs[i], i))
+        ? all.map((i) => unit(units[i], i))
         : [...sets.values()].map((list, k) => {
             const own = options[k].filter((o) => !options.every((x) => x.includes(o)));
             const label = own.join(" ") || (named ? "without these options" : "another compiler or order of options");
-            return together(`${label} · ${plural(list.length, "run")}`, "group", list.map((i) => run(runs[i], i)), "Runs with the same compiler and options, named by the options not all runs of the source have; the sum of their wall times");
+            return together(`${label} · ${plural(list.length, "unit")}`, "group", list.map((i) => unit(units[i], i)), "Units with the same compiler and options, named by the options not all units of the source have; the sum of their wall times");
           });
     const same = sets.size === 1 ? " with the same options" : "";
-    rows.push(together(`${runs[all[0]].source_name} · ${plural(all.length, "run")}${same}`, "source", children, "A source compiled several times; the sum of the wall times of its runs"));
+    rows.push(together(`${units[all[0]].source_name} · ${plural(all.length, "unit")}${same}`, "source", children, "A source compiled several times; the sum of the wall times of its units"));
   }
   rows.sort(byValue);
   return withParents(node("build", "root", wall, undefined, rows));
@@ -195,18 +195,18 @@ function runsTree(runs: RunRow[], wall: number): FlameNode {
 function Notes({ b }: { b: BuildRow }) {
   const out: string[] = [];
   const warn: string[] = [];
-  if (b.failed_runs > 0) warn.push(`${plural(b.failed_runs, "compiler run")} ended with errors: GCC stopped, so what it measured stops there too.`);
-  if (b.unreadable_records > 0) warn.push(`${plural(b.unreadable_records, "record")} could not be read (a compiler crashed or was killed?): those runs are not in this report.`);
+  if (b.failed_units > 0) warn.push(`${plural(b.failed_units, "unit")} ended with errors: GCC stopped, so what it measured stops there too.`);
+  if (b.unreadable_records > 0) warn.push(`${plural(b.unreadable_records, "record")} could not be read (a compiler crashed or was killed?): those units are not in this report.`);
   if (b.max_parallelism > b.cpus) warn.push(`Up to ${b.max_parallelism} compilers ran at once on ${b.cpus} CPUs: their times include waiting for a CPU.`);
   if (b.untimed_bodies > 0)
     warn.push(`${plural(b.untimed_bodies, "function body")} could not be timed (their start or end was not seen)${b.untimed_ns > 0 ? `; ${dur(b.untimed_ns)} of time is in no body` : ""}.`);
-  if (b.pass_mismatch_runs > 0) warn.push(`In ${plural(b.pass_mismatch_runs, "unit")} gnumonic's marks of passes did not match GCC's: some pass times may be off.`);
+  if (b.pass_mismatch_units > 0) warn.push(`In ${plural(b.pass_mismatch_units, "unit")} gnumonic's marks of passes did not match GCC's: some pass times may be off.`);
   if (b.overhead_ns * 10 > b.compile_ns)
-    warn.push(`gnumonic's callbacks took ${dur(b.overhead_ns)} (${pct(b.overhead_ns, b.compile_ns)}) of the compiler runs, more than usual: that is apart from the times told, but measuring slows GCC down more than its callbacks take, and that is in them.`);
+    warn.push(`gnumonic's callbacks took ${dur(b.overhead_ns)} (${pct(b.overhead_ns, b.compile_ns)}) of the units, more than usual: that is apart from the times told, but measuring slows GCC down more than its callbacks take, and that is in them.`);
   if (b.changed_files > 0) warn.push(`${plural(b.changed_files, "file")} of the project changed while the build read them: they are not kept, and what is written on their lines is not shown.`);
   if (b.precompiled > 0) out.push(`With ${plural(b.precompiled, "precompiled header")} from elsewhere that units of this report use.`);
-  if (b.other_runs > 0) out.push(`Not in this report: ${plural(b.other_runs, "compiler run")}, ${dur(b.other_ns)}. What runs at once is told of all of them.`);
-  if (b.check_runs > 0) out.push(`Configure checks: ${plural(b.check_runs, "run")}, ${dur(b.check_ns)} (not included; gnumonic serve --configure-checks includes them).`);
+  if (b.other_units > 0) out.push(`Not in this report: ${plural(b.other_units, "unit")}, ${dur(b.other_ns)}. What units at once is told of all of them.`);
+  if (b.check_units > 0) out.push(`Configure checks: ${plural(b.check_units, "unit")}, ${dur(b.check_ns)} (not included; gnumonic serve --configure-checks includes them).`);
   if (b.ccache) out.push("ccache is in use: units served from its cache were not compiled and are not included.");
   if (b.unread_timevars > 0) out.push(`GCC's timers of ${plural(b.unread_timevars, "unit")} could not be read: an unknown format.`);
   if (out.length + warn.length === 0) return null;

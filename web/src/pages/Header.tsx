@@ -66,7 +66,7 @@ export function HeaderPage({ file, compile }: { file: string; compile: number })
         <FileTree
           file={file}
           label={h.spelled ?? h.path}
-          facts={(root) => <Fact value={pct(root.value, compile)} label="of compile" title="Of the wall time of all compiler runs" />}
+          facts={(root) => <Fact value={pct(root.value, compile)} label="of compile" title="Of the wall time of all units" />}
         />
       </Section>
     </div>

@@ -226,7 +226,7 @@ fn build_section(out: &mut String, summary: &Data) {
     let all_runs = b.compiler_runs + summary.others.runs;
     let _ = writeln!(
         out,
-        "Build {exit} in {}: {}{} compiler run{}{}{} on {} CPU{}",
+        "Build {exit} in {}: {}{} unit{}{}{} on {} CPU{}",
         duration(b.wall_ns),
         match summary.scope {
             Some(_) => format!("{} of ", b.compiler_runs),
@@ -256,7 +256,7 @@ fn build_section(out: &mut String, summary: &Data) {
     if b.compiler_runs == 0 {
         let _ = writeln!(
             out,
-            "  no compiler runs{}",
+            "  no units{}",
             if summary.checks.runs > 0 {
                 " but configure checks"
             } else {
@@ -618,7 +618,7 @@ fn notes(out: &mut String, summary: &Data) {
     if summary.others.runs > 0 {
         let _ = writeln!(
             out,
-            "\nNot in this report: {} compiler run{}, {}",
+            "\nNot in this report: {} unit{}, {}",
             summary.others.runs,
             plural(summary.others.runs),
             duration(summary.others.wall_ns)
@@ -642,7 +642,7 @@ fn notes(out: &mut String, summary: &Data) {
     if summary.build.compiler_runs == 0 && checks.runs == 0 {
         let _ = writeln!(
             out,
-            "\nNo compiler runs were recorded: the build may have had nothing to compile, may use \
+            "\nNo units were recorded: the build may have had nothing to compile, may use \
              a GCC that gnumonic did not find (--compiler PATH), or may not pass the environment \
              on to the compiler."
         );
@@ -674,7 +674,7 @@ fn notes(out: &mut String, summary: &Data) {
     if b.failed_runs > 0 {
         let _ = writeln!(
             out,
-            "\n{} compiler run{} ended with errors: GCC stopped, so what it measured stops there too",
+            "\n{} unit{} ended with errors: GCC stopped, so what it measured stops there too",
             b.failed_runs,
             plural(b.failed_runs)
         );
@@ -710,7 +710,7 @@ fn notes(out: &mut String, summary: &Data) {
     if h.own_ns * 10 > b.compiler_wall_ns {
         let _ = writeln!(
             out,
-            "\ngnumonic's callbacks took {} of the compiler runs ({}), more than usual: that is apart from \
+            "\ngnumonic's callbacks took {} of compiling the units ({}), more than usual: that is apart from \
              the times told, but measuring slows GCC down more than its callbacks take, and that is in them",
             duration(h.own_ns),
             percent(h.own_ns, b.compiler_wall_ns)

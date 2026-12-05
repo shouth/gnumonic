@@ -62,8 +62,8 @@ pub fn ingest(session: &Path, info: &SessionInfo, out: &Path) -> Result<Ingested
     let pchs: Vec<&Pch> = runs.iter().map(|(_, h)| &h.pch).collect();
     for (run, used) in pch::uses(&pchs).into_iter().enumerate() {
         for pch_run in used.into_iter().filter(|&u| u != run) {
-            pch_uses.run.push(run as i32);
-            pch_uses.pch_run.push(pch_run as i32);
+            pch_uses.unit.push(run as i32);
+            pch_uses.pch_unit.push(pch_run as i32);
         }
     }
     writer.write(PchUses::NAME, pch_uses.batch())?;
@@ -163,8 +163,10 @@ pub fn ingest(session: &Path, info: &SessionInfo, out: &Path) -> Result<Ingested
         Default::default(),
     );
     let r = &mut dims.runs;
-    let units: Vec<usize> = (0..r.run.len()).filter(|&i| r.kind[i] == "unit").collect();
-    // Runs without a source are each one of their own.
+    let units: Vec<usize> = (0..r.unit.len())
+        .filter(|&i| r.kind[i] == "build")
+        .collect();
+    // Units without a source are each one of their own.
     let ids: Vec<String> = units
         .iter()
         .map(|&i| r.source[i].map_or_else(|| format!("run {i}"), |s| s.to_string()))
@@ -174,14 +176,14 @@ pub fn ingest(session: &Path, info: &SessionInfo, out: &Path) -> Result<Ingested
         .map(|&i| (r.cwd[i].as_str(), r.argv[i].as_slice()))
         .collect();
     let variants = crate::summary::variants(&ids, &of, &project);
-    r.options = (0..r.run.len())
+    r.options = (0..r.unit.len())
         .map(|i| crate::summary::options_of(&r.cwd[i], &r.argv[i], &project))
         .collect();
-    r.variant = vec![None; r.run.len()];
+    r.variant = vec![None; r.unit.len()];
     for (&i, v) in units.iter().zip(variants) {
         r.variant[i] = v;
     }
-    writer.write(Runs::NAME, dims.runs.batch())?;
+    writer.write(Units::NAME, dims.runs.batch())?;
 
     let mut unmeasured = UnmeasuredCompilers::default();
     for c in &info.unmeasured_compilers {
@@ -206,7 +208,7 @@ pub fn ingest(session: &Path, info: &SessionInfo, out: &Path) -> Result<Ingested
         busy_ns: vec![ns(sweep.busy_ns)],
         max_parallelism: vec![sweep.max_parallelism as i32],
         max_concurrent_rss_bytes: vec![ns(sweep.max_concurrent_rss)],
-        runs_wall_ns: vec![ns(sweep.total_ns)],
+        units_wall_ns: vec![ns(sweep.total_ns)],
         started_at: vec![info.started_at as i64],
         exit_code: vec![exit_code],
         exit_signal: vec![exit_signal],
@@ -313,7 +315,7 @@ struct Dims {
     compilers: Compilers,
     compiler_ids: HashSet<i64>,
     /// Written at the end, with what tells compiles of a source apart.
-    runs: Runs,
+    runs: Units,
     passes: PassDims,
 }
 
@@ -374,21 +376,21 @@ impl PassDims {
 struct Rows {
     check: bool,
     source: Option<String>,
-    runs: Runs,
-    phases: RunPhases,
+    runs: Units,
+    phases: UnitPhases,
     hooks: PluginHooks,
     gc: GcEvents,
-    health: RunHealth,
+    health: UnitHealth,
     timevars: Timevars,
     include_nodes: IncludeNodes,
     include_closure: IncludeClosure,
     directives: IncludeDirectives,
     reach: IncludeReach,
-    functions: RunFunctions,
+    functions: UnitFunctions,
     function_passes: FunctionPasses,
     inlinings: Inlinings,
-    passes: RunPasses,
-    instances: RunInstances,
+    passes: UnitPasses,
+    instances: UnitInstances,
     requests: RequestNodes,
     request_closure: RequestClosure,
     // Of the dimensions.
@@ -413,20 +415,20 @@ impl Rows {
 
     fn write(self, w: &mut Writer, dims: &mut Dims) -> Result<()> {
         dims.runs.append(self.runs);
-        w.write(RunPhases::NAME, self.phases.batch())?;
+        w.write(UnitPhases::NAME, self.phases.batch())?;
         w.write(PluginHooks::NAME, self.hooks.batch())?;
         w.write(GcEvents::NAME, self.gc.batch())?;
-        w.write(RunHealth::NAME, self.health.batch())?;
+        w.write(UnitHealth::NAME, self.health.batch())?;
         w.write(Timevars::NAME, self.timevars.batch())?;
         w.write(IncludeNodes::NAME, self.include_nodes.batch())?;
         w.write(IncludeClosure::NAME, self.include_closure.batch())?;
         w.write(IncludeDirectives::NAME, self.directives.batch())?;
         w.write(IncludeReach::NAME, self.reach.batch())?;
-        w.write(RunFunctions::NAME, self.functions.batch())?;
+        w.write(UnitFunctions::NAME, self.functions.batch())?;
         w.write(FunctionPasses::NAME, self.function_passes.batch())?;
         w.write(Inlinings::NAME, self.inlinings.batch())?;
-        w.write(RunPasses::NAME, self.passes.batch())?;
-        w.write(RunInstances::NAME, self.instances.batch())?;
+        w.write(UnitPasses::NAME, self.passes.batch())?;
+        w.write(UnitInstances::NAME, self.instances.batch())?;
         w.write(RequestNodes::NAME, self.requests.batch())?;
         w.write(RequestClosure::NAME, self.request_closure.batch())?;
 
@@ -517,9 +519,9 @@ fn rows(run: i32, r: &Invocation, build_start: u64, share_ns: i64) -> Rows {
     let req = r.requests.as_ref();
     let scale = crate::requests::scale(r);
     let w = &mut rows.runs;
-    w.run.push(run);
+    w.unit.push(run);
     w.kind
-        .push(if rows.check { "check" } else { "unit" }.to_owned());
+        .push(if rows.check { "check" } else { "build" }.to_owned());
     w.source.push(source_id);
     w.pch_makes.push(pch_makes);
     w.cwd.push(cwd.to_owned());
@@ -562,7 +564,7 @@ fn rows(run: i32, r: &Invocation, build_start: u64, share_ns: i64) -> Rows {
     let own = r.own_by_phase();
     for (i, (phase, time)) in r.phases().into_iter().enumerate() {
         let p = &mut rows.phases;
-        p.run.push(run);
+        p.unit.push(run);
         p.phase.push(phase.name().to_owned());
         p.phase_order.push(i as i32);
         p.start_ns.push(at(bounds[i], build_start));
@@ -572,19 +574,19 @@ fn rows(run: i32, r: &Invocation, build_start: u64, share_ns: i64) -> Rows {
         debug_assert_eq!(phase, Phase::ALL[i]);
     }
     for (what, count, time) in &r.own.hooks {
-        rows.hooks.run.push(run);
+        rows.hooks.unit.push(run);
         rows.hooks.what.push(what.clone());
         rows.hooks.count.push(ns(*count));
         rows.hooks.ns.push(ns(*time));
     }
     for &(start, time) in &r.gc.events {
-        rows.gc.run.push(run);
+        rows.gc.unit.push(run);
         rows.gc.start_ns.push(at(start, build_start));
         rows.gc.ns.push(ns(time));
     }
     let d = &r.diagnostics;
     let h = &mut rows.health;
-    h.run.push(run);
+    h.unit.push(run);
     h.markers_without_pass.push(ns(d.markers_without_pass));
     h.stale_pass_frames.push(ns(d.stale_pass_frames));
     h.bodies_unmatched.push(ns(d.bodies_unmatched));
@@ -647,7 +649,7 @@ impl Bodies {
 /// A copy GCC made of a function (.isra, .constprop), which has no body and
 /// no request of its own, came the way its function did: of the function's
 /// rows, the first with a request, else the first with a body.
-fn copies(r: &Invocation, defined: &[(i64, Option<i64>)], t: &mut RunFunctions) {
+fn copies(r: &Invocation, defined: &[(i64, Option<i64>)], t: &mut UnitFunctions) {
     let requests = &r.functions.requests;
     let request = |i: usize| usize::try_from(requests.get(i).copied().unwrap_or(-1)).ok();
     let mut main: HashMap<i64, usize> = HashMap::new();
@@ -676,7 +678,7 @@ fn copies(r: &Invocation, defined: &[(i64, Option<i64>)], t: &mut RunFunctions) 
 fn timevar_rows(run: i32, list: &[Timevar], parent: Option<i32>, out: &mut Timevars) {
     for t in list {
         let node = out.node.len() as i32;
-        out.run.push(run);
+        out.unit.push(run);
         out.node.push(node);
         out.parent.push(parent);
         out.name.push(t.name.clone());
@@ -734,7 +736,7 @@ fn includes(run: i32, r: &Invocation, rows: &mut Rows) {
     let t = &mut rows.include_nodes;
     for (i, &(file, _, incl)) in inc.nodes.iter().enumerate() {
         let f = inc.files.get(file);
-        t.run.push(run);
+        t.unit.push(run);
         t.node.push(i as i32);
         t.parent.push(parents[i].map(|p| p as i32));
         t.file
@@ -750,7 +752,7 @@ fn includes(run: i32, r: &Invocation, rows: &mut Rows) {
     }
     let c = &mut rows.include_closure;
     walk.closure(&parents, |a, n, d| {
-        c.run.push(run);
+        c.unit.push(run);
         c.ancestor.push(a as i32);
         c.node.push(n as i32);
         c.distance.push(d);
@@ -763,7 +765,7 @@ fn includes(run: i32, r: &Invocation, rows: &mut Rows) {
         let from = rows.file(e.from.display().to_string(), None);
         let to = e.to.map(|t| rows.file(t.display().to_string(), None));
         let d = &mut rows.directives;
-        d.run.push(run);
+        d.unit.push(run);
         d.from_file.push(from);
         d.line.push(e.line as i32);
         d.directive.push(e.directive);
@@ -800,7 +802,7 @@ fn includes(run: i32, r: &Invocation, rows: &mut Rows) {
         let mut below: Vec<i64> = seen.iter().copied().collect();
         below.sort_unstable();
         for b in below {
-            rows.reach.run.push(run);
+            rows.reach.unit.push(run);
             rows.reach.file.push(file);
             rows.reach.below.push(b);
         }
@@ -845,7 +847,7 @@ fn passes(run: i32, r: &Invocation, rows: &mut Rows) -> Vec<i64> {
         });
         ids.push(id);
         let t = &mut rows.passes;
-        t.run.push(run);
+        t.unit.push(run);
         t.pass.push(id);
         t.static_number.push(p.instance);
         t.count.push(ns(p.count));
@@ -916,7 +918,7 @@ fn functions(
             .map(|(_, t)| t)
             .sum();
         let t = &mut rows.functions;
-        t.run.push(run);
+        t.unit.push(run);
         t.row.push(row as i32);
         t.function.push(id);
         t.asm_name.push(f.asm_name.map(str::to_owned));
@@ -947,7 +949,7 @@ fn functions(
         );
         for &(pass, time) in f.pass_times {
             let p = &mut rows.function_passes;
-            p.run.push(run);
+            p.unit.push(run);
             p.row.push(row as i32);
             p.function.push(id);
             p.pass.push(pass_ids.get(pass).copied().unwrap_or_default());
@@ -960,7 +962,7 @@ fn functions(
                 continue;
             };
             let t = &mut rows.inlinings;
-            t.run.push(run);
+            t.unit.push(run);
             t.into_row.push(row as i32);
             t.from_row.push(from as i32);
             t.into_function.push(ids[row]);
@@ -1173,7 +1175,7 @@ fn requests(run: i32, r: &Invocation, scale: f64, bodies: &Bodies, rows: &mut Ro
     made.sort_unstable();
     made.dedup();
     for id in made {
-        rows.instances.run.push(run);
+        rows.instances.unit.push(run);
         rows.instances.instance.push(id);
     }
     let template_of: HashMap<i64, i64> = rows
@@ -1230,7 +1232,7 @@ fn requests(run: i32, r: &Invocation, scale: f64, bodies: &Bodies, rows: &mut Ro
             _ => i as i32,
         };
         let t = &mut rows.requests;
-        t.run.push(run);
+        t.unit.push(run);
         t.node.push(i as i32);
         t.parent.push(parent.map(|p| p as i32));
         t.kind.push(kind.to_owned());
@@ -1257,7 +1259,7 @@ fn requests(run: i32, r: &Invocation, scale: f64, bodies: &Bodies, rows: &mut Ro
     }
     let c = &mut rows.request_closure;
     walk.closure(&parents, |a, n, d| {
-        c.run.push(run);
+        c.unit.push(run);
         c.ancestor.push(a as i32);
         c.node.push(n as i32);
         c.distance.push(d);

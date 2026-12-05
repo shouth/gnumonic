@@ -171,7 +171,7 @@ pub fn render(session: &Session, cwd: &Path, path: Option<&Path>, depth: usize) 
     let n = session.others.len();
     let _ = writeln!(
         text,
-        "{n} compiler run{}, {} in total; the build took {}\n",
+        "{n} unit{}, {} in total; the build took {}\n",
         plural(n),
         duration(total),
         duration(wall_ns)

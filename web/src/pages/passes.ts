@@ -13,17 +13,17 @@ export interface PassRow {
 }
 
 /** The passes of `own` (pass, its own time) in GCC's pipeline, the largest first. */
-export async function passBlocks(own: { pass: string; ns: number }[], run = ""): Promise<FlameNode[]> {
-  return (await blocksOf(own, run)).top;
+export async function passBlocks(own: { pass: string; ns: number }[], unit = ""): Promise<FlameNode[]> {
+  return (await blocksOf(own, unit)).top;
 }
 
 /** The block of a pass, with the passes nested in it, of `own`; null where it has no time. */
-export async function passSubtree(own: { pass: string; ns: number }[], pass: string, run = ""): Promise<FlameNode | null> {
-  const b = (await blocksOf(own, run)).blocks.get(pass);
+export async function passSubtree(own: { pass: string; ns: number }[], pass: string, unit = ""): Promise<FlameNode | null> {
+  const b = (await blocksOf(own, unit)).blocks.get(pass);
   return b && b.value > 0 ? b : null;
 }
 
-async function blocksOf(own: { pass: string; ns: number }[], run: string): Promise<{ top: FlameNode[]; blocks: Map<string, FlameNode> }> {
+async function blocksOf(own: { pass: string; ns: number }[], unit: string): Promise<{ top: FlameNode[]; blocks: Map<string, FlameNode> }> {
   const pipeline = await named<PassRow>("pass_tree");
   const of = new Map(pipeline.map((p) => [p.pass, p]));
   const self = new Map(own.filter((p) => p.ns > 0).map((p) => [p.pass, p.ns]));
@@ -35,7 +35,7 @@ async function blocksOf(own: { pass: string; ns: number }[], run: string): Promi
       const p = of.get(pass);
       b = node(p?.name ?? "?", "pass", 0);
       b.gloss = p ? PASS_GLOSS[p.name] : undefined;
-      b.link = run ? `#/passes/${pass}/units/${run}` : `#/passes/${pass}`;
+      b.link = unit ? `#/passes/${pass}/units/${unit}` : `#/passes/${pass}`;
       blocks.set(pass, b);
       const parent = p?.parent ?? null;
       (parent !== null && of.has(parent) ? get(parent).children : top).push(b);
@@ -60,7 +60,7 @@ async function blocksOf(own: { pass: string; ns: number }[], run: string): Promi
   return { top: top.sort((x, y) => y.value - x.value), blocks };
 }
 
-/** The passes' time on a function, in a run or all (''). */
-export async function functionPasses(run: string, fn: string): Promise<FlameNode[]> {
-  return passBlocks(await named<{ pass: string; ns: number }>("function_passes", { run, function: fn }), run);
+/** The passes' time on a function, in a unit or all (''). */
+export async function functionPasses(unit: string, fn: string): Promise<FlameNode[]> {
+  return passBlocks(await named<{ pass: string; ns: number }>("function_passes", { unit, function: fn }), unit);
 }

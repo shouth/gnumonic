@@ -256,7 +256,7 @@ impl Db {
 
         // The project's directory, which paths are shown relative to.
         let sources = self.sql(
-            "select f.path from runs r join files f on f.file = r.source where r.kind = 'unit'",
+            "select f.path from units r join files f on f.file = r.source where r.kind = 'build'",
         )?;
         let sources: Vec<PathBuf> = sources
             .iter()
@@ -311,8 +311,8 @@ impl Db {
 }
 
 /// The parameters of a query as their columns are typed: ids (file,
-/// function, template, pass) are 64-bit, a line and a run 32-bit; a run of ''
-/// is none (all of the report's), as `$run is null` asks.
+/// function, template, pass) are 64-bit, a line and a unit 32-bit; a unit of ''
+/// is none (all of the report's), as `$unit is null` asks.
 pub fn param_values(params: &[(&str, &str)]) -> Result<datafusion::common::ParamValues> {
     use datafusion::scalar::ScalarValue;
     let value = |name: &str, v: &str| -> Result<ScalarValue> {
@@ -322,8 +322,8 @@ pub fn param_values(params: &[(&str, &str)]) -> Result<datafusion::common::Param
                 ScalarValue::Int64(Some(v.parse().map_err(|_| bad())?))
             }
             "line" => ScalarValue::Int32(Some(v.parse().map_err(|_| bad())?)),
-            "run" if v.is_empty() => ScalarValue::Int32(None),
-            "run" => ScalarValue::Int32(Some(v.parse().map_err(|_| bad())?)),
+            "unit" if v.is_empty() => ScalarValue::Int32(None),
+            "unit" => ScalarValue::Int32(Some(v.parse().map_err(|_| bad())?)),
             _ => ScalarValue::Utf8(Some(v.to_owned())),
         })
     };
@@ -616,14 +616,18 @@ mod tests {
 
     #[test]
     fn parameters_are_typed_as_their_columns() {
-        let ParamValues::Map(values) =
-            param_values(&[("file", "-12"), ("line", "3"), ("run", ""), ("way", "into")]).unwrap()
-        else {
+        let ParamValues::Map(values) = param_values(&[
+            ("file", "-12"),
+            ("line", "3"),
+            ("unit", ""),
+            ("way", "into"),
+        ])
+        .unwrap() else {
             panic!("not by name");
         };
         assert_eq!(values["file"].value(), &ScalarValue::Int64(Some(-12)));
         assert_eq!(values["line"].value(), &ScalarValue::Int32(Some(3)));
-        assert_eq!(values["run"].value(), &ScalarValue::Int32(None));
+        assert_eq!(values["unit"].value(), &ScalarValue::Int32(None));
         assert_eq!(
             values["way"].value(),
             &ScalarValue::Utf8(Some("into".into()))

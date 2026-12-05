@@ -5,12 +5,12 @@
 // (sources first, then the project's headers by how deep they are
 // included, headers from outside last) and in rows that cross few lines;
 // each include with the units it is in and those in which it read the file,
-// for the page to follow paths unit by unit. Of all the report's runs or of
+// for the page to follow paths unit by unit. Of all the report's units or of
 // one; or only the paths through one file (`around`).
 //
 // gnumonic serve answers it as /api/map/includes, JSON: the units of an
-// include are a set of run numbers, as base64 of 32-bit words (little
-// endian), bit r of word r / 32 for run r.
+// include are a set of unit numbers, as base64 of 32-bit words (little
+// endian), bit r of word r / 32 for unit r.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -64,18 +64,18 @@ struct Map {
     words: usize,
 }
 
-/// The maps, of each run asked (or all, ''), kept.
+/// The maps, of each unit asked (or all, ''), kept.
 #[derive(Default)]
 pub struct Includes {
     maps: Mutex<HashMap<String, Arc<Map>>>,
 }
 
 impl Includes {
-    /// The map of a run (or all, ''), or of the paths through a file
+    /// The map of a unit (or all, ''), or of the paths through a file
     /// (`around`) in it, as JSON; with no files where there are none.
     pub fn answer(&self, db: &Db, run: &str, around: Option<&str>) -> Result<Vec<u8>> {
         if !run.is_empty() && run.parse::<i64>().is_err() {
-            bail!("no run {run}");
+            bail!("no unit {run}");
         }
         let kept = self.maps.lock().unwrap().get(run).cloned();
         let map = match kept {
@@ -141,9 +141,9 @@ fn flags(b: &datafusion::arrow::array::RecordBatch, name: &str) -> Result<Vec<bo
 }
 
 fn load(db: &Db, run: &str) -> Result<Map> {
-    let params = [("run".to_owned(), run.to_owned())];
+    let params = [("unit".to_owned(), run.to_owned())];
     let edge_rows = db.shaped("include_edges", &params)?;
-    let run_rows = db.shaped("include_edge_runs", &params)?;
+    let run_rows = db.shaped("include_edge_units", &params)?;
     let file_rows = db.shaped("include_files", &params)?;
 
     struct Info {
@@ -237,7 +237,7 @@ fn load(db: &Db, run: &str) -> Result<Map> {
     }
     let mut in_runs = Vec::new();
     for b in &run_rows.batches {
-        let (r, edge, read) = (ints(b, "run")?, ints(b, "edge")?, flags(b, "read")?);
+        let (r, edge, read) = (ints(b, "unit")?, ints(b, "edge")?, flags(b, "read")?);
         in_runs.extend((0..b.num_rows()).map(|i| (r[i], edge[i], read[i])));
     }
     let units = in_runs.iter().map(|r| r.0 + 1).max().unwrap_or(0).max(0) as usize;

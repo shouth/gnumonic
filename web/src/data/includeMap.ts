@@ -29,7 +29,7 @@ export interface MapNode {
   /** Its place in its column, from the top. */
   row: number;
   /**
-   * Time: of a source, its units' compiler runs; of a header, the front end's for it and what is below it, and optimizing the
+   * Time: of a source, compiling its units; of a header, the front end's for it and what is below it, and optimizing the
    * functions defined in those; not the instances of templates their lines request.
    */
   value: number;

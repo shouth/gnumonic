@@ -14,20 +14,20 @@ import { includeMap } from "../db/api";
 import { bytes, dur, pct } from "../format";
 import { useAnswer, useNamed } from "./hooks";
 
-/** The include map of a run, or all (''), or of the paths through a file: undefined till it comes, null for none. */
-function useIncludeMap(run: string, around?: string): ReturnType<typeof includeMapOf> | undefined {
-  return useAnswer(`map ${run} ${around ?? ""}`, () => includeMap(run, around).then(includeMapOf));
+/** The include map of a unit, or all (''), or of the paths through a file: undefined till it comes, null for none. */
+function useIncludeMap(unit: string, around?: string): ReturnType<typeof includeMapOf> | undefined {
+  return useAnswer(`map ${unit} ${around ?? ""}`, () => includeMap(unit, around).then(includeMapOf));
 }
 
-/** The includes of the project's files, as a map: of all the report's runs (run ''), or of one, its source where one is. */
-export function Includes({ run, title, source }: { run: string; title: string; source?: string }) {
-  const map = useIncludeMap(run);
+/** The includes of the project's files, as a map: of all the report's units (unit ''), or of one, its source where one is. */
+export function Includes({ unit, title, source }: { unit: string; title: string; source?: string }) {
+  const map = useIncludeMap(unit);
   if (map === null) return null;
   const focus = map && source !== undefined ? map.ids.indexOf(source) : -1;
   return (
     <Section title={title}>
       {map ? (
-        <IncludeMap key={run} m={map.files} graph={map.map} focus={focus >= 0 ? focus : undefined} single={run !== ""} />
+        <IncludeMap key={unit} m={map.files} graph={map.map} focus={focus >= 0 ? focus : undefined} single={unit !== ""} />
       ) : (
         <div className="splash loading muted">Loading…</div>
       )}
@@ -35,7 +35,7 @@ export function Includes({ run, title, source }: { run: string; title: string; s
   );
 }
 
-/** The includes that lead to a file and that it leads to, of all the report's runs; null where it has none. */
+/** The includes that lead to a file and that it leads to, of all the report's units; null where it has none. */
 export function IncludesAround({ file }: { file: string }) {
   const around = useIncludeMap("", file);
   if (around === null) return null;
@@ -49,7 +49,7 @@ export function IncludesAround({ file }: { file: string }) {
 
 /** A unit's part of something, with its parts in the front end and optimization. */
 export interface UnitShare {
-  run: string;
+  unit: string;
   name: string;
   front_ns: number;
   back_ns: number;
@@ -66,7 +66,7 @@ export function UnitShares({ rows, label, facts }: { rows: UnitShare[]; label: s
           { value: r.front_ns, tone: "front" },
           { value: r.back_ns, tone: "back" },
         ];
-        n.link = `#/units/${r.run}`;
+        n.link = `#/units/${r.unit}`;
         return n;
       });
     return withParents(node(label, "root", children.reduce((a, c) => a + c.value, 0), undefined, children));
@@ -75,9 +75,9 @@ export function UnitShares({ rows, label, facts }: { rows: UnitShare[]; label: s
   return <BarTree tree={tree} linkOf={(n: FlameNode) => n.link} facts={facts} />;
 }
 
-/** GCC's timers (-ftime-report), of all the report's runs (run '') or of one. */
-export function Timers({ run, total }: { run: string; total: number }) {
-  const timevars = useNamed<{ name: string; wall_ns: number; ggc_bytes: number }>("timevars", { run });
+/** GCC's timers (-ftime-report), of all the report's units (unit '') or of one. */
+export function Timers({ unit, total }: { unit: string; total: number }) {
+  const timevars = useNamed<{ name: string; wall_ns: number; ggc_bytes: number }>("timevars", { unit });
   if (!timevars || timevars.length === 0) return null;
   return (
     <FoldedSection title="GCC's own timers">

@@ -5,7 +5,7 @@
 // Rules that every table keeps:
 // - Times are nanoseconds. `*_ns` is measured; `*_est_ns` is estimated from
 //   the front end's samples (scaled to the unit's measured front end) and
-//   comes with how many samples it is of. Times of a run are from the start
+//   comes with how many samples it is of. Times of a unit are from the start
 //   of the build.
 // - Fact tables have times that add up: a row's time is its own, not with
 //   what is below it. Where a table has both, `self_*` is without what is
@@ -14,9 +14,10 @@
 //   table of each node and those above it; what is told by the tree alone
 //   (`root_node`, `path_id`, `fold_node`) is the tree's encoding, not
 //   measured.
-// - `run` is a compiler process (runs.run). Ids of what is the same over the
+// - `unit` is a translation unit compiled once: a process of a compiler
+//   proper (units.unit). Ids of what is the same over the
 //   build (file, function, template, instance, pass, compiler) are 64-bit hashes of
-//   what tells it apart; a node is numbered within its run.
+//   what tells it apart; a node is numbered within its unit.
 // - Paths are absolute and normalized, as the compilers saw them.
 
 use super::table::{TableDoc, table};
@@ -39,14 +40,14 @@ table! {
         exit_signal: Option<i32>,
         /// Processors of the machine.
         cpus: i32,
-        /// Of all compiler runs (also those a report leaves out): the time while
+        /// Of all units (also those a report leaves out): the time while
         /// any ran, the most that ran at once, the largest sum of the peak memory
-        /// of runs running at once (an upper bound: peaks need not coincide), and
+        /// of units running at once (an upper bound: peaks need not coincide), and
         /// their wall times summed.
         busy_ns: i64,
         max_parallelism: i32,
         max_concurrent_rss_bytes: i64,
-        runs_wall_ns: i64,
+        units_wall_ns: i64,
         /// Whether ccache was in the build.
         ccache: bool,
         /// How GCC's timevars were collected (auto, on, off).
@@ -82,19 +83,21 @@ table! {
 }
 
 table! {
-    /// Records of compiler runs that could not be read (cut off by a crash, say).
+    /// Records of units that could not be read (cut off by a crash, say).
     UnreadableRecords "unreadable_records" {
         path: String,
     }
 }
 
 table! {
-    /// Compiler processes: every run of a compiler proper (cc1, cc1plus, lto1...).
-    Runs "runs" {
+    /// Translation units, each compiled once: every process of a compiler
+    /// proper (cc1, cc1plus, lto1...), also of a precompiled header or a
+    /// configure check.
+    Units "units" {
         /// Numbered by when they started.
-        run: i32,
-        /// "unit", or "check": a build system's run to find out about the compiler
-        /// and the system (CMake's try_compile), not of the project.
+        unit: i32,
+        /// "build", or "check": what a build system compiles to find out about
+        /// the compiler and the system (CMake's try_compile), not of the project.
         kind: String,
         /// The source compiled (files.file); null for none.
         source: Option<i64>,
@@ -126,7 +129,7 @@ table! {
         /// without, the front end is not told by files and places.
         requests: bool,
         /// Its share of the build's wall time: each instant divided among the
-        /// compiler runs running then.
+        /// units compiling then.
         share_ns: i64,
         /// GCC's timevars: "read", "none" (not collected) or "unread" (a format
         /// gnumonic does not know).
@@ -150,20 +153,20 @@ table! {
 }
 
 table! {
-    /// The runs whose precompiled headers each run uses (with -include).
+    /// The units whose precompiled headers each unit uses (with -include).
     PchUses "pch_uses" {
-        run: i32,
-        /// The run that makes it.
-        pch_run: i32,
+        unit: i32,
+        /// The unit that makes it.
+        pch_unit: i32,
     }
 }
 
 table! {
-    /// Each run's time by phase of compiling, which add up to its wall time.
+    /// Each unit's time by phase of compiling, which add up to its wall time.
     /// Phases: setup, frontend (preprocessing, parsing, template instantiation),
     /// lowering, ipa, late_ipa, optimize_codegen, output, finish.
-    RunPhases "run_phases" {
-        run: i32,
+    UnitPhases "unit_phases" {
+        unit: i32,
         phase: String,
         /// The order of the phase, from 0.
         phase_order: i32,
@@ -177,9 +180,9 @@ table! {
 }
 
 table! {
-    /// gnumonic's own time in a run, by what for.
+    /// gnumonic's own time in a unit, by what for.
     PluginHooks "plugin_hooks" {
-        run: i32,
+        unit: i32,
         what: String,
         count: i64,
         ns: i64,
@@ -189,16 +192,16 @@ table! {
 table! {
     /// Garbage collections of GCC's heap. Their time is in no pass's or body's time.
     GcEvents "gc_events" {
-        run: i32,
+        unit: i32,
         start_ns: i64,
         ns: i64,
     }
 }
 
 table! {
-    /// What makes a run's measurements less than whole.
-    RunHealth "run_health" {
-        run: i32,
+    /// What makes a unit's measurements less than whole.
+    UnitHealth "unit_health" {
+        unit: i32,
         markers_without_pass: i64,
         stale_pass_frames: i64,
         /// Function bodies whose end was seen without a start.
@@ -216,9 +219,9 @@ table! {
 
 table! {
     /// GCC's timevars (-ftime-report), normalized over GCC versions: a tree per
-    /// run. GCC leaves out those under about 5 ms.
+    /// unit. GCC leaves out those under about 5 ms.
     Timevars "timevars" {
-        run: i32,
+        unit: i32,
         node: i32,
         parent: Option<i32>,
         name: String,
@@ -236,7 +239,7 @@ table! {
         path: String,
         /// Its size as read; null when not known.
         bytes: Option<i64>,
-        /// Where the preprocessor found it, in most runs that read it: the
+        /// Where the preprocessor found it, in most units that read it: the
         /// deepest directory it searched (-I, -isystem, the compiler's own)
         /// that has it; null beside the sources (in none), as units' sources
         /// mostly are. Of the build's own headers and those of libraries it
@@ -262,11 +265,11 @@ table! {
 }
 
 table! {
-    /// The files each run read by #include, as a tree: a node per time a file
+    /// The files each unit read by #include, as a tree: a node per time a file
     /// was read, below the file whose directive read it; at the top, those the
-    /// main file (the run's source) reads.
+    /// main file (the unit's source) reads.
     IncludeNodes "include_nodes" {
-        run: i32,
+        unit: i32,
         node: i32,
         parent: Option<i32>,
         file: i64,
@@ -287,7 +290,7 @@ table! {
 table! {
     /// Of include_nodes: each node with each node above it and itself.
     IncludeClosure "include_closure" {
-        run: i32,
+        unit: i32,
         ancestor: i32,
         node: i32,
         distance: i32,
@@ -295,10 +298,10 @@ table! {
 }
 
 table! {
-    /// Every #include directive of a run, also those that read nothing (the file
+    /// Every #include directive of a unit, also those that read nothing (the file
     /// had been read under an include guard or #pragma once).
     IncludeDirectives "include_directives" {
-        run: i32,
+        unit: i32,
         /// The file it is in.
         from_file: i64,
         line: i32,
@@ -317,12 +320,12 @@ table! {
 }
 
 table! {
-    /// What is below each file a run read: the files reached from it along the
-    /// run's #include directives, also those that read nothing, and the file
+    /// What is below each file a unit read: the files reached from it along the
+    /// unit's #include directives, also those that read nothing, and the file
     /// itself. Different files reach the same ones: sums over `below` of
     /// different files overlap.
     IncludeReach "include_reach" {
-        run: i32,
+        unit: i32,
         file: i64,
         below: i64,
     }
@@ -367,10 +370,10 @@ table! {
 }
 
 table! {
-    /// The functions each run parsed or optimized.
-    RunFunctions "run_functions" {
-        run: i32,
-        /// The function's number in the run.
+    /// The functions each unit parsed or optimized.
+    UnitFunctions "unit_functions" {
+        unit: i32,
+        /// The function's number in the unit.
         row: i32,
         /// functions.function
         function: i64,
@@ -378,7 +381,7 @@ table! {
         asm_name: Option<String>,
         /// Of a clone (".isra.0", ".constprop.1"), what tells it from the function.
         clone_suffix: Option<String>,
-        /// Where this run has it defined: the file, and the lines its body
+        /// Where this unit has it defined: the file, and the lines its body
         /// spans. Functions of the same structure defined in different files
         /// (a struct of the same name in two headers) are one function, whose
         /// functions.file is where it was first seen.
@@ -419,7 +422,7 @@ table! {
 table! {
     /// The time of each optimization pass on each function.
     FunctionPasses "function_passes" {
-        run: i32,
+        unit: i32,
         row: i32,
         /// functions.function
         function: i64,
@@ -432,7 +435,7 @@ table! {
     /// What inlining left of functions in others: of the instructions of `into`,
     /// those of `from`, the outermost function inlined that an instruction is of.
     Inlinings "inlinings" {
-        run: i32,
+        unit: i32,
         into_row: i32,
         from_row: i32,
         into_function: i64,
@@ -443,7 +446,7 @@ table! {
 }
 
 table! {
-    /// GCC's pass pipeline as one tree for all runs: a node per pass instance,
+    /// GCC's pass pipeline as one tree for all units: a node per pass instance,
     /// told by its pass list, the passes it is nested in and its name, with an
     /// occurrence number where a name comes again under one parent. At the top
     /// are the pass lists.
@@ -470,9 +473,9 @@ table! {
 }
 
 table! {
-    /// The passes each run ran.
-    RunPasses "run_passes" {
-        run: i32,
+    /// The passes each unit ran.
+    UnitPasses "unit_passes" {
+        unit: i32,
         pass: i64,
         /// GCC's static_pass_number.
         static_number: i64,
@@ -504,20 +507,20 @@ table! {
 }
 
 table! {
-    /// The instances that each run made, exactly (of matching, none).
-    RunInstances "run_instances" {
-        run: i32,
+    /// The instances that each unit made, exactly (of matching, none).
+    UnitInstances "unit_instances" {
+        unit: i32,
         instance: i64,
     }
 }
 
 table! {
-    /// How templates came to be processed in each run, as GCC tells in errors
+    /// How templates came to be processed in each unit, as GCC tells in errors
     /// ("required from here"): trees of requests, each of what the one above
     /// needed, from places in the source. GCC tells only the first to need an
     /// instance. With the front end's samples taken at each.
     RequestNodes "request_nodes" {
-        run: i32,
+        unit: i32,
         node: i32,
         parent: Option<i32>,
         /// What the node is: "function", "class", "match" (of a template's
@@ -536,7 +539,7 @@ table! {
         cpu_ns: i64,
         est_ns: i64,
         /// The part of those taken while no function body was being processed, and
-        /// the time estimated from them: of the run's front_rest_ns, so that it
+        /// the time estimated from them: of the unit's front_rest_ns, so that it
         /// adds up with the measured bodies.
         outside_samples: i64,
         outside_cpu_ns: i64,
@@ -544,7 +547,7 @@ table! {
         depth: i32,
         pre: i32,
         post: i32,
-        /// What is on the way from the top: the same in runs that took the same way.
+        /// What is on the way from the top: the same in units that took the same way.
         path_id: i64,
         /// The node at the top of its tree.
         root_node: i32,
@@ -557,7 +560,7 @@ table! {
 table! {
     /// Of request_nodes: each node with each node above it and itself.
     RequestClosure "request_closure" {
-        run: i32,
+        unit: i32,
         ancestor: i32,
         node: i32,
         distance: i32,
@@ -579,12 +582,12 @@ pub const ALL: &[TableDoc] = &[
     Compilers::DOC,
     UnmeasuredCompilers::DOC,
     UnreadableRecords::DOC,
-    Runs::DOC,
+    Units::DOC,
     PchUses::DOC,
-    RunPhases::DOC,
+    UnitPhases::DOC,
     PluginHooks::DOC,
     GcEvents::DOC,
-    RunHealth::DOC,
+    UnitHealth::DOC,
     Timevars::DOC,
     Files::DOC,
     SourceLines::DOC,
@@ -594,14 +597,14 @@ pub const ALL: &[TableDoc] = &[
     IncludeReach::DOC,
     Functions::DOC,
     Templates::DOC,
-    RunFunctions::DOC,
+    UnitFunctions::DOC,
     FunctionPasses::DOC,
     Inlinings::DOC,
     PassNodes::DOC,
     PassClosure::DOC,
-    RunPasses::DOC,
+    UnitPasses::DOC,
     Instances::DOC,
-    RunInstances::DOC,
+    UnitInstances::DOC,
     RequestNodes::DOC,
     RequestClosure::DOC,
 ];

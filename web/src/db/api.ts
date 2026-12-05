@@ -173,25 +173,25 @@ export interface TreeAnswer {
   what: Record<string, string>;
 }
 
-/** Of one run or all (''): below a node ('' the root), to a depth, without items smaller than a part of it. */
+/** Of one unit or all (''): below a node ('' the root), to a depth, without items smaller than a part of it. */
 export interface TreeAsk {
-  run: string;
+  unit: string;
   below: string;
   depth?: number;
   least?: number;
 }
 
-/** The trees the server builds: of compile time, and the chains of requests (of all runs: no run). */
+/** The trees the server builds: of compile time, and the chains of requests (of all units: no unit). */
 export type TreeName = "compile" | "requests";
 
 /** A tree the server builds; a report in one file has the whole build's tree of compile time, from the root. */
 export async function tree(name: TreeName, ask: TreeAsk): Promise<TreeAnswer> {
   if (!served()) {
     const key = `tree/${name}`;
-    if (ask.run !== "" || ask.below !== "") throw new NotBaked(key);
+    if (ask.unit !== "" || ask.below !== "") throw new NotBaked(key);
     return bakedJson<TreeAnswer>(key);
   }
-  const q = new URLSearchParams(name === "compile" ? { run: ask.run, below: ask.below } : { below: ask.below });
+  const q = new URLSearchParams(name === "compile" ? { unit: ask.unit, below: ask.below } : { below: ask.below });
   if (ask.depth !== undefined) q.set("depth", String(ask.depth));
   if (ask.least !== undefined) q.set("least", String(ask.least));
   return json<TreeAnswer>(await fetch(`api/tree/${name}?${q}`));
@@ -212,18 +212,18 @@ export interface MapAnswer {
     back: number;
     back_own: number;
   }[];
-  /** `from` and `to` are of `files`; the units, base64 of 32-bit words (little endian), bit r for run r. */
+  /** `from` and `to` are of `files`; the units, base64 of 32-bit words (little endian), bit r for unit r. */
   edges: { id: number; from: number; to: number; units: string; read: string }[];
 }
 
-/** The include map of a run, or all (''); or of the paths through a file (`around`). A report in one file has the whole build's. */
-export async function includeMap(run: string, around?: string): Promise<MapAnswer> {
+/** The include map of a unit, or all (''); or of the paths through a file (`around`). A report in one file has the whole build's. */
+export async function includeMap(unit: string, around?: string): Promise<MapAnswer> {
   if (!served()) {
     const key = "map/includes";
-    if (run !== "" || around !== undefined) throw new NotBaked(key);
+    if (unit !== "" || around !== undefined) throw new NotBaked(key);
     return bakedJson<MapAnswer>(key);
   }
-  const q = new URLSearchParams({ run });
+  const q = new URLSearchParams({ unit });
   if (around !== undefined) q.set("around", around);
   return json<MapAnswer>(await fetch(`api/map/includes?${q}`));
 }

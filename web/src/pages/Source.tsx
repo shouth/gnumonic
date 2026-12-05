@@ -13,9 +13,9 @@ import { dur, functionParts, partlyEstimated, pathParts, plural } from "../forma
 import { query, setQuery } from "../route";
 import { useNamed } from "./hooks";
 
-/** Where a file's source is shown, in a run or all (''), at a line. */
-export function sourceHref(file: string, run = "", line?: number): string {
-  return (run ? `#/sources/${file}/units/${run}` : `#/sources/${file}`) + (line ? `?line=${line}` : "");
+/** Where a file's source is shown, in a unit or all (''), at a line. */
+export function sourceHref(file: string, unit = "", line?: number): string {
+  return (unit ? `#/sources/${file}/units/${unit}` : `#/sources/${file}`) + (line ? `?line=${line}` : "");
 }
 
 interface FileRow {
@@ -79,13 +79,13 @@ const REQUESTED = "What this line requests first: the front end's time for the i
 
 const requestTime = (r: PartRow) => partlyEstimated(r.front_ns + r.back_ns, r.est_ns, r.samples);
 
-export function SourcePage({ file, run }: { file: string; run: string }) {
+export function SourcePage({ file, unit }: { file: string; unit: string }) {
   const rows = useNamed<FileRow>("source", { file });
   const text = useNamed<{ line: number; text: string }>("source_text", { file });
-  const units = useNamed<{ run: string; name: string }>("source_units", { file });
-  const parts = useNamed<PartRow>("source_parts", { file, run });
-  const includes = useNamed<IncludeRow>("source_includes", { file, run });
-  const includers = useNamed<IncluderRow>("source_includers", { file, run });
+  const units = useNamed<{ unit: string; name: string }>("source_units", { file });
+  const parts = useNamed<PartRow>("source_parts", { file, unit });
+  const includes = useNamed<IncludeRow>("source_includes", { file, unit });
+  const includers = useNamed<IncluderRow>("source_includers", { file, unit });
   const [line, setLine] = useState<number | null>(() => Number(query().get("line")) || null);
   // Counted up when a line is chosen from elsewhere (the list, a link), for the code to go to it.
   const [reveal, setReveal] = useState(0);
@@ -149,7 +149,7 @@ export function SourcePage({ file, run }: { file: string; run: string }) {
     for (const [l, incs] of data.includes) {
       const read = incs.reduce((a, i) => a + i.read, 0);
       const skipped = incs.reduce((a, i) => a + i.skipped, 0);
-      const words = run
+      const words = unit
         ? read > 0
           ? "read here"
           : "read nothing here: read before"
@@ -173,7 +173,7 @@ export function SourcePage({ file, run }: { file: string; run: string }) {
     const links = new Map<number, { href: string; title: string }>();
     for (const [l, incs] of data.includes) {
       const to = incs.find((i) => i.kept && i.file);
-      if (to) links.set(l, { href: sourceHref(to.file!, run), title: `Open the source of ${to.name}` });
+      if (to) links.set(l, { href: sourceHref(to.file!, unit), title: `Open the source of ${to.name}` });
     }
     const rows: ListedLine[] = [
       ...shown.map((b) => ({ line: b.start, kind: "body" as const, label: b.names[0] ?? "?", front: b.front, back: b.back, estimated: false, time: dur(b.front + b.back) })),
@@ -181,30 +181,30 @@ export function SourcePage({ file, run }: { file: string; run: string }) {
       ...[...data.includes].map(([l, incs]) => {
         const read = incs.reduce((a, i) => a + i.read, 0);
         const skipped = incs.reduce((a, i) => a + i.skipped, 0);
-        const words = run ? (read > 0 ? "read" : "read nothing") : [read > 0 && `read in ${plural(read, "unit")}`, skipped > 0 && `nothing in ${plural(skipped, "unit")}`].filter(Boolean).join(", ");
+        const words = unit ? (read > 0 ? "read" : "read nothing") : [read > 0 && `read in ${plural(read, "unit")}`, skipped > 0 && `nothing in ${plural(skipped, "unit")}`].filter(Boolean).join(", ");
         return { line: l, kind: "include" as const, label: incs.map((i) => i.name).join(", "), gloss: words, front: 0, back: 0, estimated: false, time: "" };
       }),
     ];
     return { notes, bodies, marked, links, rows };
-  }, [data, run]);
+  }, [data, unit]);
 
   if (rows === null || units === null) return <div className="splash loading muted">Loading…</div>;
   const f = rows[0];
-  if (!f || (run && !units.some((u) => u.run === run))) return <NotFound />;
-  const unitName = units.find((u) => u.run === run)?.name;
-  const times = f.header ? `#/headers/${file}` : units.length === 1 ? `#/units/${units[0].run}` : `#/units?q=${encodeURIComponent(f.path)}`;
+  if (!f || (unit && !units.some((u) => u.unit === unit))) return <NotFound />;
+  const unitName = units.find((u) => u.unit === unit)?.name;
+  const times = f.header ? `#/headers/${file}` : units.length === 1 ? `#/units/${units[0].unit}` : `#/units?q=${encodeURIComponent(f.path)}`;
   const own = () => {
-    if (f.header && !run && f.own_ns !== null) return partlyEstimated(f.own_ns, f.est_ns ?? 0, f.est_samples ?? 0);
+    if (f.header && !unit && f.own_ns !== null) return partlyEstimated(f.own_ns, f.est_ns ?? 0, f.est_samples ?? 0);
     if (!data) return "";
     return dur(data.reading + data.declarations + [...data.bodies.values()].reduce((a, b) => a + b.front + b.back, 0));
   };
   const chosen = view && line !== null ? (view.bodies.filter((b) => b.start <= line && line <= b.end).sort((a, b) => a.end - a.start - (b.end - b.start))[0] ?? null) : null;
   const unitChoice = units.length > 1 && f.kept === "kept" && (
     <label className="source-units">
-      <select value={run} aria-label="The units it is of" onChange={(e) => (location.hash = sourceHref(file, e.target.value, line ?? undefined))}>
+      <select value={unit} aria-label="The units it is of" onChange={(e) => (location.hash = sourceHref(file, e.target.value, line ?? undefined))}>
         <option value="">all {units.length} units, summed</option>
         {units.map((u) => (
-          <option key={u.run} value={u.run}>
+          <option key={u.unit} value={u.unit}>
             {u.name}
           </option>
         ))}
@@ -218,15 +218,15 @@ export function SourcePage({ file, run }: { file: string; run: string }) {
         title={f.path}
         mono
         sub={
-          run ? (
+          unit ? (
             <>
-              as <a className="mono" href={`#/units/${run}`}>{unitName}</a> read it
+              as <a className="mono" href={`#/units/${unit}`}>{unitName}</a> read it
             </>
           ) : (
             <>read by {plural(units.length, "unit")}</>
           )
         }
-        views={<FileViews times={run && !f.header ? `#/units/${run}` : times} source={sourceHref(file, run)} shown="source" />}
+        views={<FileViews times={unit && !f.header ? `#/units/${unit}` : times} source={sourceHref(file, unit)} shown="source" />}
       />
       {f.kept !== "kept" ? (
         <p className="muted">{KEPT[f.kept ?? ""] ?? "The session did not keep what is in it."}</p>
@@ -257,7 +257,7 @@ export function SourcePage({ file, run }: { file: string; run: string }) {
                 file={file}
                 line={line}
                 data={data}
-                run={run}
+                unit={unit}
                 unitName={unitName}
                 body={chosen}
                 onClose={() => {
@@ -271,7 +271,7 @@ export function SourcePage({ file, run }: { file: string; run: string }) {
               {listed && <LineList rows={view.rows} line={line} onPick={pick} />}
             </div>
           </Section>
-          {includers && <IncludedFrom run={run} includers={includers} />}
+          {includers && <IncludedFrom unit={unit} includers={includers} />}
         </>
       )}
     </div>
@@ -309,11 +309,11 @@ interface Data {
 }
 
 /** The selected line: what it is told of, and the pages of what it is about. While no line is, the file's times. */
-function LineBar({ file, line, data, run, unitName, body, onClose }: { file: string; line: number | null; data: Data; run: string; unitName?: string; body: BodyRange | null; onClose: () => void }) {
+function LineBar({ file, line, data, unit, unitName, body, onClose }: { file: string; line: number | null; data: Data; unit: string; unitName?: string; body: BodyRange | null; onClose: () => void }) {
   const sum = (f: (b: Body) => number) => [...data.bodies.values()].reduce((a, b) => a + f(b), 0);
   if (line === null) {
     return (
-      <SelectionBar name={run ? unitName ?? "" : "all units"} mono={!!run}>
+      <SelectionBar name={unit ? unitName ?? "" : "all units"} mono={!!unit}>
         {data.reading > 0 && <Fact value={dur(data.reading)} label="reading" title="Preprocessing (and lexing) the file itself, without what it includes" />}
         <Fact value={partlyEstimated(data.declarations, data.declarationsEst, data.declarationsSamples)} label="declarations" title="Parsing what the file declares and defines, outside of function bodies" />
         <Fact value={dur(sum((b) => b.front))} label="bodies" title="The front end in the bodies of the functions defined here (those that are not instances of templates)" />
@@ -343,7 +343,7 @@ function LineBar({ file, line, data, run, unitName, body, onClose }: { file: str
     ...incs.flatMap((inc, i) =>
       inc.file
         ? [
-            <a key={"i" + i} className="source-detail-link" href={inc.kept ? sourceHref(inc.file, run) : `#/headers/${inc.file}`} title={`Open ${inc.name}`}>
+            <a key={"i" + i} className="source-detail-link" href={inc.kept ? sourceHref(inc.file, unit) : `#/headers/${inc.file}`} title={`Open ${inc.name}`}>
               <Icon name="include" />
               <span className="source-link-name mono">{inc.name.split("/").pop()}</span>
             </a>,
@@ -374,7 +374,7 @@ function LineBar({ file, line, data, run, unitName, body, onClose }: { file: str
         </>
       )}
       {incs.length > 0 &&
-        (run ? (
+        (unit ? (
           <Fact value={read > 0 ? "read" : "already read"} label={read > 0 ? "the file here" : ""} title="Where nothing is read, the file was read before, and an include guard or #pragma once kept it from being read again" />
         ) : (
           <>
@@ -394,20 +394,20 @@ function LineBar({ file, line, data, run, unitName, body, onClose }: { file: str
 }
 
 /** Below the code: the lines of other files that include it, each leading to its source there. */
-function IncludedFrom({ run, includers }: { run: string; includers: IncluderRow[] }) {
+function IncludedFrom({ unit, includers }: { unit: string; includers: IncluderRow[] }) {
   if (includers.length === 0) return null;
   return (
     <Section title="Included from" aside={<span className="head-value" title="The #include lines of other files that name it">{plural(includers.length, "line")}</span>}>
       <Table<IncluderRow>
         rows={includers}
         rowKey={(x) => `${x.file}:${x.line}`}
-        href={(x) => (x.kept ? sourceHref(x.file, run, x.line) : undefined)}
+        href={(x) => (x.kept ? sourceHref(x.file, unit, x.line) : undefined)}
         noun="lines"
         sort="read"
         limit={8}
         columns={[
           { id: "name", label: "Line", value: (x) => `${x.path}:${x.line}`, render: (x) => <span className="mono" title={`${x.path}:${x.line}`}><Name parts={pathParts(`${x.path}:${x.line}`)} /></span> },
-          run
+          unit
             ? { id: "read", label: "Here", num: true, width: "140px", value: (x) => x.read, render: (x) => (x.read ? "read it" : "already read") }
             : { id: "read", label: "Read it here", num: true, width: "120px", title: "Units whose compilers read it at this line; in the others it names it, the file was read before", value: (x) => x.read, render: (x) => `${x.read} of ${x.read + x.skipped}` },
         ]}

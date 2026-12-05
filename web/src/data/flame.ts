@@ -39,7 +39,7 @@ export interface FlameNode {
   listOf?: string;
   /** Its children are in an order of their own, like the phases; else they are shown by time. */
   inOrder?: boolean;
-  /** The parts its bar is drawn in, from the left (a run's phases), adding up to its value. */
+  /** The parts its bar is drawn in, from the left (a unit's phases), adding up to its value. */
   parts?: PhasePart[];
   /** The value overlaps that of others outside this tree: the bar is hatched. */
   overlaps?: boolean;
@@ -52,7 +52,7 @@ export interface FlameNode {
   parent?: FlameNode;
 }
 
-/** A part of a run's wall time: the front end, optimization and code generation, or the other phases. */
+/** A part of a unit's wall time: the front end, optimization and code generation, or the other phases. */
 export interface PhasePart {
   value: number;
   tone: "front" | "back" | "other";

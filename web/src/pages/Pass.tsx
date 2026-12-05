@@ -15,20 +15,21 @@ import { passSubtree, type PassRow } from "./passes";
 import { UnitShares } from "./shared";
 
 interface UnitRow {
-  run: string;
+  unit: string;
   name: string;
   front_ns: number;
   back_ns: number;
-  runs: number;
+  /** Times it ran there. */
+  count: number;
 }
 
-export function PassPage({ pass, run, compile }: { pass: string; run: string; compile: number }) {
+export function PassPage({ pass, unit, compile }: { pass: string; unit: string; compile: number }) {
   const pipeline = useNamed<PassRow>("pass_tree");
   const units = useNamed<UnitRow>("pass_units", { pass });
-  const fns = useNamed<{ function: string | null; name: string; ns: number }>("pass_functions", { pass, run });
-  const nested = useNamed<{ pass: string; ns: number }>("pass_nested", { pass, run });
-  const sub = useAnswer(nested ? `pass tree ${pass} ${run}` : null, () =>
-    passSubtree(nested!, pass, run).then((b) => {
+  const fns = useNamed<{ function: string | null; name: string; ns: number }>("pass_functions", { pass, unit });
+  const nested = useNamed<{ pass: string; ns: number }>("pass_nested", { pass, unit });
+  const sub = useAnswer(nested ? `pass tree ${pass} ${unit}` : null, () =>
+    passSubtree(nested!, pass, unit).then((b) => {
       if (!b) return null;
       b.kind = "root";
       b.parent = undefined;
@@ -36,8 +37,8 @@ export function PassPage({ pass, run, compile }: { pass: string; run: string; co
     }),
   );
   const of = useMemo(() => new Map((pipeline ?? []).map((p) => [p.pass, p])), [pipeline]);
-  const unit = run ? units?.find((u) => u.run === run) : undefined;
-  const total = units ? (run ? unit?.front_ns ?? 0 : units.reduce((a, u) => a + u.front_ns, 0)) : 0;
+  const row = unit ? units?.find((u) => u.unit === unit) : undefined;
+  const total = units ? (unit ? row?.front_ns ?? 0 : units.reduce((a, u) => a + u.front_ns, 0)) : 0;
   const functions = useMemo(() => {
     if (!fns) return null;
     // The largest by name; the rest, one row with no function.
@@ -55,10 +56,10 @@ export function PassPage({ pass, run, compile }: { pass: string; run: string; co
   }, [fns, total, of, pass]);
   if (!pipeline || !units) return <div className="splash loading muted">Loading…</div>;
   const p = of.get(pass);
-  if (!p || (run && !unit)) return <NotFound />;
+  if (!p || (unit && !row)) return <NotFound />;
   const ancestors: PassRow[] = [];
   for (let at = p.parent; at !== null && of.has(at); at = of.get(at)!.parent) ancestors.unshift(of.get(at)!);
-  const href = (x: string) => (run ? `#/passes/${x}/units/${run}` : `#/passes/${x}`);
+  const href = (x: string) => (unit ? `#/passes/${x}/units/${unit}` : `#/passes/${x}`);
   const share = <Fact value={pct(total, compile)} label="of compile" title="With the passes nested in it; without garbage collection" />;
   return (
     <div className="page">
@@ -79,14 +80,14 @@ export function PassPage({ pass, run, compile }: { pass: string; run: string; co
                     </a>
                   </span>
                 ))}
-                {unit ? ", " : ". "}
+                {row ? ", " : ". "}
               </>
             )}
-            {unit && (
+            {row && (
               <>
                 {ancestors.length > 0 ? "in " : "In "}
-                <a className="mono" href={`#/units/${run}`}>
-                  {unit.name}
+                <a className="mono" href={`#/units/${unit}`}>
+                  {row.name}
                 </a>
                 . <a href={`#/passes/${pass}`}>All units</a>
               </>
@@ -94,22 +95,22 @@ export function PassPage({ pass, run, compile }: { pass: string; run: string; co
           </>
         }
       />
-      {!run && (
+      {!unit && (
         <Section title="Time by unit" aside={<span className="head-value" title="Self time of the pass and of the passes nested in it">{dur(total)}</span>}>
           <UnitShares
-            rows={units.map((u) => ({ ...u, run: u.run }))}
+            rows={units.map((u) => ({ ...u, unit: u.unit }))}
             label="all units"
             facts={
               <>
                 <Fact value={units.filter((u) => u.front_ns > 0).length} label="units" title="Units running it" />
                 {share}
-                <Fact value={units.reduce((a, u) => a + u.runs, 0)} label="runs" title="Times it ran, over all units" />
+                <Fact value={units.reduce((a, u) => a + u.count, 0)} label="times" title="Times it ran, over all units" />
               </>
             }
           />
         </Section>
       )}
-      <Section title="Functions" aside={run ? <span className="head-value" title="Self time of the pass and of the passes nested in it">{dur(total)}</span> : undefined}>
+      <Section title="Functions" aside={unit ? <span className="head-value" title="Self time of the pass and of the passes nested in it">{dur(total)}</span> : undefined}>
         {functions ? <Functions root={functions} facts={share} /> : <div className="splash loading muted">Loading…</div>}
       </Section>
       {sub && sub.children.some((c) => c.label !== "itself") && (

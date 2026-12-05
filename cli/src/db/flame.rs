@@ -3,7 +3,7 @@
 // The compile time as a tree, as the flame chart and the bars show it: the
 // phases; in the front end and optimization, the files the time is caused
 // in, the functions in them and their lines, and the way from a line to
-// what it requests; the passes; and what a run read by #include.
+// what it requests; the passes; and what a unit read by #include.
 //
 // A tree is asked for below one of its nodes (`below`, by its id), to a
 // depth, and without what is smaller than a part of that node (`least`):
@@ -11,10 +11,11 @@
 // is what is asked below it. What each kind of node is (`what`) is told with
 // the nodes.
 //
-// So are the chains of requests (/api/tree/requests): what a function, a template's instances or a line
-// request, and what those request in turn, over all the report's runs; the
-// same instance under the same one together. Its root is in `below`:
-// 'function:<id>', 'template:<id>' or 'line:<file>:<line>'.
+// So are the chains of requests (/api/tree/requests): what a function, a
+// template's instances or a line request, and what those request in turn,
+// over all the report's units; the same instance under the same one together.
+// Its root is in `below`: 'function:<id>', 'template:<id>' or
+// 'line:<file>:<line>'.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -33,7 +34,7 @@ use serde::Serialize;
 pub struct Ask {
     /// Which tree.
     pub of: Of,
-    /// One run, or all the report's ('').
+    /// One unit, or all the report's ('').
     pub run: String,
     /// The node whose part is asked: '' the root.
     pub below: String,
@@ -55,7 +56,7 @@ pub enum Of {
 }
 
 impl Ask {
-    /// Of a URL's query: run, below, depth, least.
+    /// Of a URL's query: unit, below, depth, least.
     pub fn of(tree: Of, params: &[(String, String)]) -> Result<Ask> {
         let mut ask = Ask {
             of: tree,
@@ -63,7 +64,7 @@ impl Ask {
         };
         for (k, v) in params {
             match k.as_str() {
-                "run" => ask.run = v.clone(),
+                "unit" => ask.run = v.clone(),
                 "below" => ask.below = v.clone(),
                 "depth" if v.is_empty() => {}
                 "depth" => ask.depth = Some(v.parse().context("depth")?),
@@ -73,7 +74,7 @@ impl Ask {
             }
         }
         if !ask.run.is_empty() && ask.run.parse::<i64>().is_err() {
-            bail!("no run {}", ask.run);
+            bail!("no unit {}", ask.run);
         }
         Ok(ask)
     }
@@ -96,7 +97,7 @@ pub struct Node {
     pub ns: i64,
     pub est_ns: i64,
     pub samples: i64,
-    /// Of how many runs, of all the report's.
+    /// Of how many units, of all the report's.
     pub units: Option<i64>,
     pub file: Option<String>,
     pub function: Option<String>,
@@ -288,7 +289,7 @@ pub const WHAT: &[(&str, &str)] = &[
     ),
 ];
 
-// ---- What a tree is made of, of one run or of all ----
+// ---- What a tree is made of, of one unit or of all ----
 
 struct FileRow {
     file: Option<String>,
@@ -366,26 +367,27 @@ struct RunData {
     includes: Vec<IncludeRow>,
 }
 
-const PICKED: &str = "with picked as (select run from scope_runs where $run is null or run = $run)";
+const PICKED: &str =
+    "with picked as (select unit from scope_units where $unit is null or unit = $unit)";
 
 const SIZE: &str = "
 select coalesce(sum(r.end_ns - r.start_ns), 0) as total,
-       case when $run is null then 'all units' else min(n.name) end as label
-from runs r join picked s on s.run = r.run join report.run_names n on n.run = r.run";
+       case when $unit is null then 'all units' else min(n.name) end as label
+from units r join picked s on s.unit = r.unit join report.unit_names n on n.unit = r.unit";
 
 /// Of every file, what its functions and lines are the cause of in each
 /// phase, as caused_in_file has it of one.
 const LINES: &str = "
 , here as (
   select c.phase, c.file, c.part, c.function, c.line, sum(c.ns) as ns, sum(c.est_ns) as est_ns,
-         sum(c.samples) as samples, count(distinct c.run) as units
-  from caused c join picked k on k.run = c.run
+         sum(c.samples) as samples, count(distinct c.unit) as units
+  from caused c join picked k on k.unit = c.unit
   where c.file is not null
   group by c.phase, c.file, c.part, c.function, c.line
 ),
 functions_here as (
-  select c.phase, c.file, coalesce(c.function, 0) as function, count(distinct c.run) as units
-  from caused c join picked k on k.run = c.run
+  select c.phase, c.file, coalesce(c.function, 0) as function, count(distinct c.unit) as units
+  from caused c join picked k on k.unit = c.unit
   where c.file is not null and c.part <> 'declarations'
   group by c.phase, c.file, coalesce(c.function, 0)
 )
@@ -402,21 +404,21 @@ order by 1, 2, 3, 4, 8";
 /// as caused_at has it of one.
 const WAYS: &str = "
 , nodes as (
-  select q.run, q.place_file, q.place_line, q.path_id, q.parent_path, q.kind as node_kind, q.instance
-  from report.request_ways q join picked s on s.run = q.run
+  select q.unit, q.place_file, q.place_line, q.path_id, q.parent_path, q.kind as node_kind, q.instance
+  from report.request_ways q join picked s on s.unit = q.unit
   where cast(q.place_file as varchar) || ':' || cast(q.place_line as varchar) in (LIST)
 ),
 own as (
   select c.file, c.line, c.path, sum(c.ns) as ns, sum(c.est_ns) as est_ns, sum(c.samples) as samples
-  from caused c join picked k on k.run = c.run
+  from caused c join picked k on k.unit = c.unit
   where c.phase = $phase and c.path is not null
     and cast(c.file as varchar) || ':' || cast(c.line as varchar) in (LIST)
   group by c.file, c.line, c.path
 ),
 by_run as (
-  select place_file, place_line, path_id, run, min(parent_path) as parent, min(node_kind) as node_kind,
+  select place_file, place_line, path_id, unit, min(parent_path) as parent, min(node_kind) as node_kind,
          min(instance) as instance
-  from nodes group by place_file, place_line, path_id, run
+  from nodes group by place_file, place_line, path_id, unit
 ),
 ways as (
   select place_file, place_line, path_id, min(parent) as parent, min(node_kind) as node_kind,
@@ -435,12 +437,12 @@ order by 1, 2, 3";
 /// The passes' time on functions (LIST of ids).
 const FUNCTION_PASSES: &str = "
 select cast(f.function as varchar) as function, cast(f.pass as varchar) as pass, sum(f.ns) as ns
-from function_passes f join picked s on s.run = f.run
+from function_passes f join picked s on s.unit = f.unit
 where f.function in (LIST)
 group by f.function, f.pass
 order by 1, 2";
 
-/// A line of a run (or all) in a phase: run, phase, file, line.
+/// A line of a unit (or all) in a phase: unit, phase, file, line.
 type LineKey = (String, &'static str, String, i64);
 
 /// Passes and their own time.
@@ -450,9 +452,9 @@ type PassTimes = Vec<(String, i64)>;
 #[derive(Default)]
 pub struct Flames {
     runs: Mutex<HashMap<String, Arc<RunData>>>,
-    /// By run, phase, file and line.
+    /// By unit, phase, file and line.
     ways: Mutex<HashMap<LineKey, Arc<Vec<WayRow>>>>,
-    /// By run and function.
+    /// By unit and function.
     passes: Mutex<HashMap<(String, String), Arc<PassTimes>>>,
     /// The chains of requests, by their root.
     requests: Mutex<HashMap<String, Arc<Node>>>,
@@ -481,7 +483,7 @@ impl Flames {
 
     /// The part of a tree asked: below the node of `ask.below` (found from
     /// `root` down), to its depth, the smaller left out. What comes when a
-    /// node is opened is of the run's data `d`; a tree without is whole.
+    /// node is opened is of the unit's data `d`; a tree without is whole.
     async fn walk(
         &self,
         ctx: &SessionContext,
@@ -676,7 +678,7 @@ impl Flames {
         Ok(Some(tree))
     }
 
-    /// Of a run, or all (''), what its trees are made of, asked once.
+    /// Of a unit, or all (''), what its trees are made of, asked once.
     async fn run_data(&self, ctx: &SessionContext, run: &str) -> Result<Arc<RunData>> {
         if let Some(d) = self.runs.lock().unwrap().get(run) {
             return Ok(Arc::clone(d));
@@ -754,7 +756,7 @@ impl Flames {
                 .collect::<Result<Vec<_>>>()?
                 .join(", ");
             let sql = format!("{PICKED}{}", WAYS.replace("LIST", &list));
-            let batches = sql_of(ctx, &sql, &[("run", &d.run), ("phase", caused(phase))]).await?;
+            let batches = sql_of(ctx, &sql, &[("unit", &d.run), ("phase", caused(phase))]).await?;
             let mut by_line: HashMap<(String, i64), Vec<WayRow>> =
                 wanted.iter().map(|k| (k.clone(), Vec::new())).collect();
             for b in &batches {
@@ -817,7 +819,7 @@ impl Flames {
                 .collect::<Result<Vec<_>>>()?
                 .join(", ");
             let sql = format!("{PICKED}{}", FUNCTION_PASSES.replace("LIST", &list));
-            let batches = sql_of(ctx, &sql, &[("run", &d.run)]).await?;
+            let batches = sql_of(ctx, &sql, &[("unit", &d.run)]).await?;
             let mut by_function: HashMap<String, Vec<(String, i64)>> =
                 wanted.iter().map(|f| (f.clone(), Vec::new())).collect();
             for b in &batches {
@@ -1577,7 +1579,7 @@ fn pass_blocks(d: &RunData, own: &[(String, i64)], at: &str) -> Vec<Node> {
     out
 }
 
-/// What a run read by #include, in the order it read the files; the reads
+/// What a unit read by #include, in the order it read the files; the reads
 /// of a file by the same one together.
 fn includes(d: &RunData, at: &str) -> Vec<Node> {
     struct Read<'a> {
@@ -1717,19 +1719,19 @@ fn caused(phase: &str) -> &'static str {
 }
 
 async fn load(ctx: &SessionContext, run: &str) -> Result<RunData> {
-    let r = || vec![("run", run.to_owned())];
+    let r = || vec![("unit", run.to_owned())];
     let size = spawn(ctx, format!("{PICKED}{SIZE}"), r());
     let phases = spawn(ctx, named_sql("phases")?, r());
     let parts = spawn(ctx, named_sql("compile_parts")?, r());
     let front = spawn(
         ctx,
         named_sql("caused_files")?,
-        vec![("run", run.to_owned()), ("phase", caused("front").into())],
+        vec![("unit", run.to_owned()), ("phase", caused("front").into())],
     );
     let back = spawn(
         ctx,
         named_sql("caused_files")?,
-        vec![("run", run.to_owned()), ("phase", caused("back").into())],
+        vec![("unit", run.to_owned()), ("phase", caused("back").into())],
     );
     let lines = spawn(ctx, format!("{PICKED}{LINES}"), r());
     let whole = spawn(ctx, named_sql("whole_passes")?, r());
@@ -1973,7 +1975,7 @@ mod tests {
         let ask = Ask::of(
             Of::Compile,
             &[
-                p("run", "3"),
+                p("unit", "3"),
                 p("below", "front"),
                 p("depth", "1"),
                 p("least", "0.01"),
@@ -1990,6 +1992,6 @@ mod tests {
                 least: 0.01
             }
         );
-        assert!(Ask::of(Of::Compile, &[p("run", "x")]).is_err());
+        assert!(Ask::of(Of::Compile, &[p("unit", "x")]).is_err());
     }
 }

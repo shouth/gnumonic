@@ -68,7 +68,7 @@ export function LinePage({ file, line, compile }: { file: string; line: number; 
                 <Fact value={`${l.units} of ${l.all_units}`} label="units" title="Units in which it requests any" />
                 <Fact value={dur(l.front_ns)} label="front end" title="Of it, the front end's time: instantiating, in part estimated from samples" />
                 <Fact value={dur(l.back_ns)} label="optimization" title="Of it, optimizing the instances that are functions" />
-                <Fact value={pct(all, compile)} label="of compile" title="Of the wall time of all compiler runs" />
+                <Fact value={pct(all, compile)} label="of compile" title="Of the wall time of all units" />
                 <Fact value={plural(root.children.length, "instance")} label="requested first" title="Instances it requests itself, in any unit" />
               </>
             }

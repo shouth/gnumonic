@@ -19,7 +19,7 @@ import { PassPage } from "./Pass";
 import { SourcePage } from "./Source";
 import { FunctionsPage, HeadersPage, PassesPage, RequestsPage, TemplatesPage, UnitsPage } from "./Lists";
 
-type Page = { page: "overview" | "units" | "headers" | "templates" | "requests" | "functions" | "passes" | "unit" | "header" | "function" | "template" | "line" | "pass" | "source"; line?: number; run?: string; by?: "code"; id?: string };
+type Page = { page: "overview" | "units" | "headers" | "templates" | "requests" | "functions" | "passes" | "unit" | "header" | "function" | "template" | "line" | "pass" | "source"; line?: number; unit?: string; by?: "code"; id?: string };
 
 const PAGES = new Set<Page["page"]>(["units", "headers", "templates", "requests", "functions", "passes"]);
 
@@ -31,8 +31,8 @@ function parse(hash: string): Page {
   if (first === "functions" && second) return { page: "function", id: decodeURIComponent(second) };
   if (first === "templates" && second) return { page: "template", id: decodeURIComponent(second) };
   if (first === "requests" && second && rest[0]) return { page: "line", id: decodeURIComponent(second), line: Number(rest[0]) };
-  if (first === "sources" && second) return { page: "source", id: decodeURIComponent(second), run: rest[0] === "units" ? rest[1] ?? "" : "" };
-  if (first === "passes" && second) return { page: "pass", id: decodeURIComponent(second), run: rest[0] === "units" ? rest[1] ?? "" : "" };
+  if (first === "sources" && second) return { page: "source", id: decodeURIComponent(second), unit: rest[0] === "units" ? rest[1] ?? "" : "" };
+  if (first === "passes" && second) return { page: "pass", id: decodeURIComponent(second), unit: rest[0] === "units" ? rest[1] ?? "" : "" };
   return PAGES.has(first as Page["page"]) ? { page: first as Page["page"] } : { page: "overview" };
 }
 
@@ -117,8 +117,8 @@ export function App() {
                   <dd className="mono">{build.project_root}</dd>
                   <dt>Result</dt>
                   <dd className={ok ? undefined : "err"}>{status} in {dur(build.wall_ns)}</dd>
-                  <dt>Compiler runs</dt>
-                  <dd>{build.runs.toLocaleString("en-US")} on {build.cpus} CPUs</dd>
+                  <dt>Units</dt>
+                  <dd>{build.units.toLocaleString("en-US")} on {build.cpus} CPUs</dd>
                 </dl>
               </span>
             </span>
@@ -128,11 +128,11 @@ export function App() {
       <main>
         <Missing />
         {page.page === "source" ? (
-          <SourcePage key={`${page.id}/${page.run}`} file={page.id!} run={page.run ?? ""} />
+          <SourcePage key={`${page.id}/${page.unit}`} file={page.id!} unit={page.unit ?? ""} />
         ) : page.page === "line" ? (
           <LinePage key={`${page.id}:${page.line}`} file={page.id!} line={page.line!} compile={build.compile_ns} />
         ) : page.page === "pass" ? (
-          <PassPage key={`${page.id}/${page.run}`} pass={page.id!} run={page.run ?? ""} compile={build.compile_ns} />
+          <PassPage key={`${page.id}/${page.unit}`} pass={page.id!} unit={page.unit ?? ""} compile={build.compile_ns} />
         ) : page.page === "template" ? (
           <TemplatePage key={page.id} template={page.id!} compile={build.compile_ns} />
         ) : page.page === "function" ? (
@@ -140,7 +140,7 @@ export function App() {
         ) : page.page === "header" ? (
           <HeaderPage key={page.id} file={page.id!} compile={build.compile_ns} />
         ) : page.page === "unit" ? (
-          <UnitPage key={page.id} run={page.id!} wall={build.wall_ns} />
+          <UnitPage key={page.id} unit={page.id!} wall={build.wall_ns} />
         ) : page.page === "units" ? (
           <UnitsPage wall={build.wall_ns} />
         ) : page.page === "headers" ? (

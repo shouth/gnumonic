@@ -642,7 +642,7 @@ function Legend({ single, pairs }: { single: boolean; pairs: boolean }) {
     <div className="im-legend">
       <span className="im-legend-set">
         <span className="im-legend-group">Files</span>
-        <span title="A unit's source: its compiler run; in the column on the left">
+        <span title="A unit's source: compiling the unit; in the column on the left">
           <i className="im-mark source" /> unit
         </span>
         <span title="A header from outside of the project, named as the project includes it; in the column on the right">
@@ -651,7 +651,7 @@ function Legend({ single, pairs }: { single: boolean; pairs: boolean }) {
       </span>
       <span className="im-legend-set">
         <span className="im-legend-group">Time</span>
-        <span title={"The front end's: of a header, reading it and all it includes, their functions' bodies and what they declare" + all + ", partly estimated from samples; of a unit, its compiler run but the optimization phases"}>
+        <span title={"The front end's: of a header, reading it and all it includes, their functions' bodies and what they declare" + all + ", partly estimated from samples; of a unit, compiling it but the optimization phases"}>
           <i className="im-swatch front" /> front end
         </span>
         <span title={"Optimizing the functions defined in the files, but templates' instances, which are where they are requested first" + all + "; of a unit, its optimization phases"}>
@@ -772,7 +772,7 @@ function Selected(p: {
     <SelectionBar kind={kind} name={named(target, fileLabel(m, target.file))} mono links={pages([target])} onClose={onClose}>
       {target.kind === "source" ? (
         <>
-          <Fact value={dur(target.value)} label="compiling" title="Its compiler run, without garbage collection and gnumonic's own time" />
+          <Fact value={dur(target.value)} label="compiling" title="Compiling its unit, without garbage collection and gnumonic's own time" />
           <Fact value={dur(target.back)} label="optimization" title="Of it, the optimization phases: lowering, interprocedural passes, optimizing and generating code" />
         </>
       ) : (

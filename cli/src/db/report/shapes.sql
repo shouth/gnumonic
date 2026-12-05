@@ -6,10 +6,10 @@
 -- Parameters as in queries.sql.
 
 -- name: phases
--- Of one run ($run), or of all the report's ('').
-with picked as (select run from scope_runs where $run is null or run = $run)
+-- Of one unit ($unit), or of all the report's ('').
+with picked as (select unit from scope_units where $unit is null or unit = $unit)
 select p.phase, min(p.phase_order) as phase_order, sum(p.ns) as ns
-from run_phases p join picked s on s.run = p.run
+from unit_phases p join picked s on s.unit = p.unit
 group by p.phase
 order by phase_order;
 
@@ -18,50 +18,50 @@ order by phase_order;
 -- ('front', 'back'): reading files (preprocessing, of the project's files and
 -- the others), garbage collection, gnumonic's own, what samples do not divide,
 -- and passes on whole units.
--- Of one run ($run), or of all the report's ('').
-with picked as (select run from scope_runs where $run is null or run = $run),
+-- Of one unit ($unit), or of all the report's ('').
+with picked as (select unit from scope_units where $unit is null or unit = $unit),
 read as (
-  select i.run, i.file, i.self_ns
-  from include_nodes i join picked s on s.run = i.run
+  select i.unit, i.file, i.self_ns
+  from include_nodes i join picked s on s.unit = i.unit
 ),
 phases as (
-  select p.run, case when g.stage = 'frontend' then 'front' else 'back' end as phase, p.gc_ns, p.overhead_ns
-  from run_phases p join picked s on s.run = p.run
+  select p.unit, case when g.stage = 'frontend' then 'front' else 'back' end as phase, p.gc_ns, p.overhead_ns
+  from unit_phases p join picked s on s.unit = p.unit
   join phase_stages g on g.phase = p.phase
 ),
 whole as (
-  select p.run, p.self_ns - coalesce(f.ns, 0) as ns
-  from run_passes p
-  join picked s on s.run = p.run
-  left join (select run, pass, sum(ns) as ns from function_passes group by run, pass) f
-    on f.run = p.run and f.pass = p.pass
+  select p.unit, p.self_ns - coalesce(f.ns, 0) as ns
+  from unit_passes p
+  join picked s on s.unit = p.unit
+  left join (select unit, pass, sum(ns) as ns from function_passes group by unit, pass) f
+    on f.unit = p.unit and f.pass = p.pass
 )
 select 'front' as phase, case when n.project then 'project headers' else 'headers from outside' end as part,
-       sum(r.self_ns) as ns, count(distinct r.run) as units
+       sum(r.self_ns) as ns, count(distinct r.unit) as units
 from read r join report.file_names n on n.file = r.file
 group by 1, 2
 union all
-select phase, 'garbage collection', sum(gc_ns), count(distinct case when gc_ns > 0 then run end) from phases group by phase
+select phase, 'garbage collection', sum(gc_ns), count(distinct case when gc_ns > 0 then unit end) from phases group by phase
 union all
-select phase, 'gnumonic', sum(overhead_ns), count(distinct case when overhead_ns > 0 then run end) from phases group by phase
+select phase, 'gnumonic', sum(overhead_ns), count(distinct case when overhead_ns > 0 then unit end) from phases group by phase
 union all
-select 'front', 'not divided', sum(r.undivided_ns), count(distinct case when r.undivided_ns > 0 then r.run end)
-from runs r join picked s on s.run = r.run
+select 'front', 'not divided', sum(r.undivided_ns), count(distinct case when r.undivided_ns > 0 then r.unit end)
+from units r join picked s on s.unit = r.unit
 union all
-select 'back', 'passes on whole units', sum(ns), count(distinct run) from whole where ns > 0
+select 'back', 'passes on whole units', sum(ns), count(distinct unit) from whole where ns > 0
 order by 1, 2;
 
 -- name: caused_files
 -- What each file of the source is the cause of in a phase ($phase: 'parse'
 -- or 'passes'): see the view caused.
--- Of one run ($run), or of all the report's ('').
-with picked as (select run from scope_runs where $run is null or run = $run),
--- By run first: the runs are then counted, not told apart.
+-- Of one unit ($unit), or of all the report's ('').
+with picked as (select unit from scope_units where $unit is null or unit = $unit),
+-- By unit first: the units are then counted, not told apart.
 by_run as (
-  select c.file, c.run, sum(c.ns) as ns, sum(c.est_ns) as est_ns, sum(c.samples) as samples
-  from caused c join picked k on k.run = c.run
+  select c.file, c.unit, sum(c.ns) as ns, sum(c.est_ns) as est_ns, sum(c.samples) as samples
+  from caused c join picked k on k.unit = c.unit
   where c.phase = $phase
-  group by c.file, c.run
+  group by c.file, c.unit
 ),
 by_file as (
   select file, sum(ns) as ns, sum(est_ns) as est_ns, sum(samples) as samples, count(*) as units
@@ -77,76 +77,76 @@ order by 1;
 
 -- name: whole_passes
 -- The passes' time on whole units, not on one function: of a pass, its own
--- time but what it took on functions. Of one run ($run), or of all ('').
-with picked as (select run from scope_runs where $run is null or run = $run),
+-- time but what it took on functions. Of one unit ($unit), or of all ('').
+with picked as (select unit from scope_units where $unit is null or unit = $unit),
 on_functions as (
-  select f.run, f.pass, sum(f.ns) as ns
-  from function_passes f join picked s on s.run = f.run
-  group by f.run, f.pass
+  select f.unit, f.pass, sum(f.ns) as ns
+  from function_passes f join picked s on s.unit = f.unit
+  group by f.unit, f.pass
 )
 select cast(p.pass as varchar) as pass, sum(p.self_ns - coalesce(f.ns, 0)) as ns
-from run_passes p
-join picked s on s.run = p.run
-left join on_functions f on f.run = p.run and f.pass = p.pass
+from unit_passes p
+join picked s on s.unit = p.unit
+left join on_functions f on f.unit = p.unit and f.pass = p.pass
 group by p.pass
 having sum(p.self_ns - coalesce(f.ns, 0)) > 0
 order by 1;
 
 -- name: include_tree
--- What a run ($run) read by #include, in the order it read them: each read
+-- What a unit ($unit) read by #include, in the order it read them: each read
 -- of a file below the one whose directive read it, with what it includes.
 select i.node, i.parent, cast(i.file as varchar) as file, n.display as name, n.project, i.incl_ns
 from include_nodes i
 join report.file_names n on n.file = i.file
-where i.run = $run
+where i.unit = $unit
 order by i.node;
 
 -- name: include_edges
 -- The includes the project's files have (see the view include_edges), and
 -- whether the file included is of the project.
--- Of one run ($run), or of all the report's ('').
-with picked as (select run from scope_runs where $run is null or run = $run)
+-- Of one unit ($unit), or of all the report's ('').
+with picked as (select unit from scope_units where $unit is null or unit = $unit)
 select e.edge, cast(e.from_file as varchar) as from_file, cast(e.to_file as varchar) as to_file,
        n.project as to_project
 from report.include_edges e join report.file_names n on n.file = e.to_file
 where e.edge in (
   select e.edge from include_directives d
-  join picked s on s.run = d.run
+  join picked s on s.unit = d.unit
   join report.include_edges e on e.from_file = d.from_file and e.to_file = d.to_file
 )
 order by e.edge;
 
--- name: include_edge_runs
--- In which runs each include is, and whether there it read the file.
--- Of one run ($run), or of all the report's ('').
-with picked as (select run from scope_runs where $run is null or run = $run)
-select d.run, e.edge, bool_or(d.read) as read
+-- name: include_edge_units
+-- In which units each include is, and whether there it read the file.
+-- Of one unit ($unit), or of all the report's ('').
+with picked as (select unit from scope_units where $unit is null or unit = $unit)
+select d.unit, e.edge, bool_or(d.read) as read
 from include_directives d
-join picked s on s.run = d.run
+join picked s on s.unit = d.unit
 join report.include_edges e on e.from_file = d.from_file and e.to_file = d.to_file
-group by d.run, e.edge
+group by d.unit, e.edge
 order by 1, 2;
 
 -- name: include_files
 -- The files of the include map: their names, a file from outside as the
--- project includes it most (<vector>), and their time. Of a source, its runs'
+-- project includes it most (<vector>), and their time. Of a source, its units'
 -- (without garbage collection and gnumonic's own); of a header, the front
 -- end's for it (but the instances its lines request) and optimizing its
 -- functions, itself (own) and with what is below it (value). back_* are
 -- optimization's part.
--- Of one run ($run), or of all the report's ('').
-with picked as (select run from scope_runs where $run is null or run = $run),
+-- Of one unit ($unit), or of all the report's ('').
+with picked as (select unit from scope_units where $unit is null or unit = $unit),
 map as (
-  select e.from_file as file from report.include_edges e join include_directives d on d.from_file = e.from_file and d.to_file = e.to_file join picked s on s.run = d.run
+  select e.from_file as file from report.include_edges e join include_directives d on d.from_file = e.from_file and d.to_file = e.to_file join picked s on s.unit = d.unit
   union
-  select e.to_file from report.include_edges e join include_directives d on d.from_file = e.from_file and d.to_file = e.to_file join picked s on s.run = d.run
+  select e.to_file from report.include_edges e join include_directives d on d.from_file = e.from_file and d.to_file = e.to_file join picked s on s.unit = d.unit
 ),
 own as (
-  select run, file, sum(front_ns) as front_ns, sum(back_ns) as back_ns from (
-    select i.run, i.file, i.self_ns as front_ns, 0 as back_ns from include_nodes i join picked s on s.run = i.run
+  select unit, file, sum(front_ns) as front_ns, sum(back_ns) as back_ns from (
+    select i.unit, i.file, i.self_ns as front_ns, 0 as back_ns from include_nodes i join picked s on s.unit = i.unit
     union all
-    select t.run, t.file, t.parse_ns, t.passes_ns from file_itself t join picked s on s.run = t.run
-  ) x group by run, file
+    select t.unit, t.file, t.parse_ns, t.passes_ns from file_itself t join picked s on s.unit = t.unit
+  ) x group by unit, file
 ),
 itself as (
   select file, sum(front_ns) as front_ns, sum(back_ns) as back_ns from own group by file
@@ -154,16 +154,16 @@ itself as (
 below as (
   select r.file, sum(o.front_ns) as front_ns, sum(o.back_ns) as back_ns
   from include_reach r
-  join own o on o.run = r.run and o.file = r.below
-  where r.file in (select file from map) and r.run in (select run from picked)
+  join own o on o.unit = r.unit and o.file = r.below
+  where r.file in (select file from map) and r.unit in (select unit from picked)
   group by r.file
 ),
-runs_of as (
+units_of as (
   select r.source as file,
          sum(p.ns - p.gc_ns - p.overhead_ns) as ns,
          sum(case when g.stage = 'optimization' then p.ns - p.gc_ns - p.overhead_ns else 0 end) as back_ns,
-         count(distinct r.run) as units
-  from runs r join picked s on s.run = r.run join run_phases p on p.run = r.run
+         count(distinct r.unit) as units
+  from units r join picked s on s.unit = r.unit join unit_phases p on p.unit = r.unit
   left join phase_stages g on g.phase = p.phase
   where r.source is not null
   group by r.source
@@ -177,7 +177,7 @@ select cast(m.file as varchar) as file, n.display as name,
        coalesce(u.back_ns, i.back_ns, 0) as back_own
 from map m
 join report.file_names n on n.file = m.file
-left join runs_of u on u.file = m.file
+left join units_of u on u.file = m.file
 left join itself i on i.file = m.file
 left join below b on b.file = m.file
 left join report.file_spelled sp on sp.file = m.file
@@ -200,16 +200,16 @@ order by 1;
 
 -- name: functions
 -- Functions by their time: the front end's in their bodies and optimizing
--- them, summed over runs; and the code they were compiled to.
+-- them, summed over units; and the code they were compiled to.
 with code as (
-  select f.function, sum(f.insns) as insns, count(distinct case when f.insns > 0 then f.run end) as code_units,
+  select f.function, sum(f.insns) as insns, count(distinct case when f.insns > 0 then f.unit end) as code_units,
          sum(f.inlined_insns) as inlined_insns, sum(f.inlined_copies) as inlined_copies,
-         count(distinct case when f.inlined_copies > 0 then f.run end) as inlined_units
-  from run_functions f join scope_runs s on s.run = f.run
+         count(distinct case when f.inlined_copies > 0 then f.unit end) as inlined_units
+  from unit_functions f join scope_units s on s.unit = f.unit
   group by f.function
 )
 select cast(c.function as varchar) as function, c.name, cast(c.file as varchar) as file,
-       c.parse_ns as front_ns, c.passes_ns, c.runs as units,
+       c.parse_ns as front_ns, c.passes_ns, c.units as units,
        coalesce(k.insns, 0) as insns, coalesce(k.code_units, 0) as code_units,
        coalesce(k.inlined_insns, 0) as inlined_insns, coalesce(k.inlined_copies, 0) as inlined_copies,
        coalesce(k.inlined_units, 0) as inlined_units
@@ -221,17 +221,17 @@ order by 1;
 -- samples, without the instances they request) and optimizing those that are
 -- functions; est_ns and samples are with what they request.
 select cast(t.template as varchar) as template, t.name, cast(t.file as varchar) as file,
-       t.self_est_ns as own_est_ns, t.incl_est_ns as est_ns, t.samples, t.passes_ns, t.runs as units, t.instances
+       t.self_est_ns as own_est_ns, t.incl_est_ns as est_ns, t.samples, t.passes_ns, t.units as units, t.instances
 from template_cost t
 order by 1;
 
 -- name: headers
--- Headers by what is of them alone, over the runs: the front end's (reading
+-- Headers by what is of them alone, over the units: the front end's (reading
 -- them, their functions' bodies, what they declare; est_ns of it estimated)
 -- and optimizing their functions; one from outside also as the project
 -- includes it (<vector>).
 select cast(h.file as varchar) as file, n.display as path, sp.spelled, h.preprocess_ns + h.parse_ns as front_ns,
-       h.est_ns, h.samples as est_samples, h.passes_ns, h.runs as units
+       h.est_ns, h.samples as est_samples, h.passes_ns, h.units as units
 from header_cost h
 join report.file_names n on n.file = h.file
 left join report.file_spelled sp on sp.file = h.file
@@ -239,13 +239,13 @@ order by 1;
 
 -- name: request_lines
 -- The lines that request instances of templates first, by what that brings
--- in over the runs: the instances and all they request in turn, in the front
+-- in over the units: the instances and all they request in turn, in the front
 -- end (est_ns of it estimated) and optimizing them.
 with lines as (
   select c.file, c.line,
          sum(case when c.phase = 'parse' then c.ns else 0 end) as front_ns,
          sum(case when c.phase = 'passes' then c.ns else 0 end) as back_ns,
-         sum(c.est_ns) as est_ns, sum(c.samples) as samples, count(distinct c.run) as units,
+         sum(c.est_ns) as est_ns, sum(c.samples) as samples, count(distinct c.unit) as units,
          min(c.function) as function
   from caused c
   where c.part = 'request' and c.line is not null
@@ -260,7 +260,7 @@ left join functions d on d.function = l.function
 order by 1, 3;
 
 -- name: passes
--- Each pass of the pipeline that ran, over the runs: alone, with the passes
+-- Each pass of the pipeline that ran, over the units: alone, with the passes
 -- nested in it, and how many times it ran; with the passes it is in, from
 -- the pass list down.
 with named as (
@@ -273,45 +273,45 @@ within as (
   where c.distance > 0
   group by c.pass
 )
-select cast(c.pass as varchar) as pass, n.name, p.name as parent, w.within, c.self_ns, c.incl_ns, c.count as runs
+select cast(c.pass as varchar) as pass, n.name, p.name as parent, w.within, c.self_ns, c.incl_ns, c.count
 from pass_cost c
 join named n on n.pass = c.pass
 join named p on p.pass = c.parent
 join within w on w.pass = c.pass
-where c.runs > 0 and (c.count > 0 or c.incl_ns > 0)
+where c.units > 0 and (c.count > 0 or c.incl_ns > 0)
 order by 1;
 
 -- name: function_requests
--- What a function ($function) requests over the runs: the instances its
+-- What a function ($function) requests over the units: the instances its
 -- lines request first, and, of an instance, those requested while it was;
 -- each way (path) with the one above it (parent, null at the top), its own
 -- time in the front end (est_ns of it estimated) and optimization.
 with mine as (
-  select f.run, f.request_node as node
-  from run_functions f join scope_runs s on s.run = f.run
+  select f.unit, f.request_node as node
+  from unit_functions f join scope_units s on s.unit = f.unit
   where f.function = $function and f.request_node is not null
 ),
 nodes as (
-  select q.run, q.node, q.parent, q.path_id, q.instance, q.outside_est_ns, q.outside_samples,
-         q.parent in (select m.node from mine m where m.run = q.run) as top
-  from request_nodes q join request_closure c on c.run = q.run and c.node = q.node
-  join mine m on m.run = c.run and m.node = c.ancestor
+  select q.unit, q.node, q.parent, q.path_id, q.instance, q.outside_est_ns, q.outside_samples,
+         q.parent in (select m.node from mine m where m.unit = q.unit) as top
+  from request_nodes q join request_closure c on c.unit = q.unit and c.node = q.node
+  join mine m on m.unit = c.unit and m.node = c.ancestor
   where c.distance > 0
   union all
-  select q.run, q.node, q.parent, q.path_id, q.instance, q.outside_est_ns, q.outside_samples,
+  select q.unit, q.node, q.parent, q.path_id, q.instance, q.outside_est_ns, q.outside_samples,
          not pp.on_instance as top
   from request_nodes q
-  join request_places qp on qp.run = q.run and qp.node = q.node
-  join request_places pp on pp.run = q.run and pp.node = q.parent
+  join request_places qp on qp.unit = q.unit and qp.node = q.node
+  join request_places pp on pp.unit = q.unit and pp.node = q.parent
   where qp.place_function = $function and qp.on_instance
 ),
 ways as (
   select n.path_id, min(case when n.top then null else p.path_id end) as parent, min(n.instance) as instance,
          sum(n.outside_est_ns + coalesce(b.front_ns, 0)) as front_ns, sum(n.outside_est_ns) as est_ns,
-         sum(n.outside_samples) as samples, sum(coalesce(b.back_ns, 0)) as back_ns, count(distinct n.run) as units
+         sum(n.outside_samples) as samples, sum(coalesce(b.back_ns, 0)) as back_ns, count(distinct n.unit) as units
   from nodes n
-  left join request_nodes p on p.run = n.run and p.node = n.parent
-  left join report.node_bodies b on b.run = n.run and b.node = n.node
+  left join request_nodes p on p.unit = n.unit and p.node = n.parent
+  left join report.node_bodies b on b.unit = n.unit and b.node = n.node
   group by n.path_id
 )
 select cast(w.path_id as varchar) as path, cast(w.parent as varchar) as parent, cast(w.instance as varchar) as instance,
@@ -321,30 +321,30 @@ from ways w left join instances i on i.instance = w.instance
 order by 1;
 
 -- name: template_requests
--- What a template's ($template) instances request over the runs: below its
--- outermost instances in each run (an instance of it in another of it is
+-- What a template's ($template) instances request over the units: below its
+-- outermost instances in each unit (an instance of it in another of it is
 -- that one's); as function_requests.
 with mine as (
-  select q.run, q.node
+  select q.unit, q.node
   from request_nodes q
-  join scope_runs s on s.run = q.run
+  join scope_units s on s.unit = q.unit
   join instances i on i.instance = q.instance
   where i.template = $template and q.fold_node = q.node
 ),
 nodes as (
-  select q.run, q.node, q.parent, q.path_id, q.instance, q.outside_est_ns, q.outside_samples,
-         q.parent in (select m.node from mine m where m.run = q.run) as top
-  from request_nodes q join request_closure c on c.run = q.run and c.node = q.node
-  join mine m on m.run = c.run and m.node = c.ancestor
+  select q.unit, q.node, q.parent, q.path_id, q.instance, q.outside_est_ns, q.outside_samples,
+         q.parent in (select m.node from mine m where m.unit = q.unit) as top
+  from request_nodes q join request_closure c on c.unit = q.unit and c.node = q.node
+  join mine m on m.unit = c.unit and m.node = c.ancestor
   where c.distance > 0
 ),
 ways as (
   select n.path_id, min(case when n.top then null else p.path_id end) as parent, min(n.instance) as instance,
          sum(n.outside_est_ns + coalesce(b.front_ns, 0)) as front_ns, sum(n.outside_est_ns) as est_ns,
-         sum(n.outside_samples) as samples, sum(coalesce(b.back_ns, 0)) as back_ns, count(distinct n.run) as units
+         sum(n.outside_samples) as samples, sum(coalesce(b.back_ns, 0)) as back_ns, count(distinct n.unit) as units
   from nodes n
-  left join request_nodes p on p.run = n.run and p.node = n.parent
-  left join report.node_bodies b on b.run = n.run and b.node = n.node
+  left join request_nodes p on p.unit = n.unit and p.node = n.parent
+  left join report.node_bodies b on b.unit = n.unit and b.node = n.node
   group by n.path_id
 )
 select cast(w.path_id as varchar) as path, cast(w.parent as varchar) as parent, cast(w.instance as varchar) as instance,
@@ -354,23 +354,23 @@ from ways w left join instances i on i.instance = w.instance
 order by 1;
 
 -- name: line_requests
--- What a line ($file, $line) requests over the runs, by the way to it; as
+-- What a line ($file, $line) requests over the units, by the way to it; as
 -- function_requests.
 with nodes as (
-  select q.run, q.node, q.parent, q.path_id, q.instance, q.outside_est_ns, q.outside_samples,
+  select q.unit, q.node, q.parent, q.path_id, q.instance, q.outside_est_ns, q.outside_samples,
          not pp.on_instance as top
   from request_nodes q
-  join request_places qp on qp.run = q.run and qp.node = q.node
-  join request_places pp on pp.run = q.run and pp.node = q.parent
+  join request_places qp on qp.unit = q.unit and qp.node = q.node
+  join request_places pp on pp.unit = q.unit and pp.node = q.parent
   where qp.place_file = $file and qp.place_line = $line and qp.on_instance
 ),
 ways as (
   select n.path_id, min(case when n.top then null else p.path_id end) as parent, min(n.instance) as instance,
          sum(n.outside_est_ns + coalesce(b.front_ns, 0)) as front_ns, sum(n.outside_est_ns) as est_ns,
-         sum(n.outside_samples) as samples, sum(coalesce(b.back_ns, 0)) as back_ns, count(distinct n.run) as units
+         sum(n.outside_samples) as samples, sum(coalesce(b.back_ns, 0)) as back_ns, count(distinct n.unit) as units
   from nodes n
-  left join request_nodes p on p.run = n.run and p.node = n.parent
-  left join report.node_bodies b on b.run = n.run and b.node = n.node
+  left join request_nodes p on p.unit = n.unit and p.node = n.parent
+  left join report.node_bodies b on b.unit = n.unit and b.node = n.node
   group by n.path_id
 )
 select cast(w.path_id as varchar) as path, cast(w.parent as varchar) as parent, cast(w.instance as varchar) as instance,

@@ -121,8 +121,8 @@ interface OriginRow {
   place_function: string | null;
   function: string;
   name: string;
-  run: string;
-  run_name: string;
+  unit: string;
+  unit_name: string;
   ns: number;
 }
 
@@ -161,12 +161,12 @@ function Origins({ template }: { template: string }) {
         fns.set(key + " " + r.function, f);
         p.children.push(f);
       }
-      const u = node(r.run_name, "unit", r.ns);
-      u.link = `#/units/${r.run}`;
+      const u = node(r.unit_name, "unit", r.ns);
+      u.link = `#/units/${r.unit}`;
       f.children.push(u);
       f.value += r.ns;
       p.value += r.ns;
-      units.get(p)!.add(r.run);
+      units.get(p)!.add(r.unit);
     }
     for (const p of places.values()) {
       p.unitCount = units.get(p)!.size;
@@ -213,7 +213,7 @@ function Requests({ t, compile }: { t: TemplateRow; compile: number }) {
           <>
             <Fact value={dur(root.parts![0].value)} label="front end" title="Of it, the front end's time: instantiating, in part estimated from samples" />
             <Fact value={dur(root.parts![1].value)} label="optimization" title="Of it, optimizing the instances that are functions" />
-            <Fact value={pct(root.value, compile)} label="of compile" title="Of the wall time of all compiler runs" />
+            <Fact value={pct(root.value, compile)} label="of compile" title="Of the wall time of all units" />
           </>
         }
       />

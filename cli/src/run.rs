@@ -240,11 +240,11 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
     let shown = display_relative(&session_dir, &cwd);
     match records::compress(&session_dir) {
         Ok(c) if c.runs == 0 && ccache => note(
-            "no compiler runs were recorded; ccache may have served every unit from its \
+            "no units were recorded; ccache may have served every unit from its \
              cache (CCACHE_DISABLE=1 measures every unit)",
         ),
         Ok(c) if c.runs == 0 => note(
-            "no compiler runs were recorded (nothing to compile, a GCC not found by \
+            "no units were recorded (nothing to compile, a GCC not found by \
              gnumonic, or an environment that does not reach the compiler)",
         ),
         Ok(c) => {
@@ -255,7 +255,7 @@ pub fn run(args: RunArgs) -> Result<std::convert::Infallible> {
                 ));
             }
             let plural = if c.runs == 1 { "" } else { "s" };
-            note(&format!("{} compiler run{plural} recorded", c.runs));
+            note(&format!("{} unit{plural} recorded", c.runs));
             keep_sources(&session_dir, &c.reads);
         }
         Err(err) => note(&format!("{err:#}")),

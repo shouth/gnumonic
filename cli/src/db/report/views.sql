@@ -17,22 +17,22 @@ from files f
 cross join scope_settings c;
 
 -- Runs as reports name them: the source as shown, with what tells compiles of
--- the same source apart; a run without a source by its compiler and pid.
-create view report.run_names as
-select r.run,
+-- the same source apart; a unit without a source by its compiler and pid.
+create view report.unit_names as
+select r.unit,
        coalesce(n.display, '<' || coalesce(c.frontend, '?') || ' pid ' || cast(r.pid as varchar) || '>')
          || coalesce(' [' || r.variant || ']', '') as name
-from runs r
+from units r
 left join report.file_names n on n.file = r.source
 left join compilers c on c.compiler = r.compiler;
 
--- The includes the project's files have, over the report's runs, numbered:
+-- The includes the project's files have, over the report's units, numbered:
 -- what the include map draws.
 create view report.include_edges as
 with e as (
   select distinct d.from_file, d.to_file
   from include_directives d
-  join scope_runs s on s.run = d.run
+  join scope_units s on s.unit = d.unit
   join project_files p on p.file = d.from_file
   where d.to_file is not null and d.from_file <> d.to_file
 )
@@ -40,11 +40,11 @@ select cast(row_number() over (order by from_file, to_file) - 1 as int) as edge,
 from e;
 
 -- Files from outside of the project as #include <...> names them most in the
--- report's runs (<vector>): shorter than their paths.
+-- report's units (<vector>): shorter than their paths.
 create view report.file_spelled as
 with spellings as (
   select d.to_file as file, d.spelled, count(*) as n
-  from include_directives d join scope_runs s on s.run = d.run
+  from include_directives d join scope_units s on s.unit = d.unit
   where d.angle and d.to_file is not null
   group by d.to_file, d.spelled
 )
@@ -56,21 +56,21 @@ join report.file_names n on n.file = t.file
 where t.k = 1 and not n.project;
 
 -- Of each node of request_nodes, the bodies of the functions processed for
--- it (in the front end, of runs that tell requests) and their optimization.
+-- it (in the front end, of units that tell requests) and their optimization.
 create view report.node_bodies as
-select f.run, f.request_node as node, sum(w.parse_ns) as front_ns, sum(w.passes_ns) as back_ns
-from run_functions f join run_function_places w on w.run = f.run and w.row = f.row
+select f.unit, f.request_node as node, sum(w.parse_ns) as front_ns, sum(w.passes_ns) as back_ns
+from unit_functions f join unit_function_places w on w.unit = f.unit and w.row = f.row
 where f.request_node is not null
-group by f.run, f.request_node;
+group by f.unit, f.request_node;
 
 -- The nodes of request_nodes on an instance's way, with the way above each
 -- (parent_path, null below a place): the trees by place, as they are merged
--- over runs.
+-- over units.
 create view report.request_ways as
-select q.run, q.node, q.path_id, case when pp.on_instance then p.path_id end as parent_path,
+select q.unit, q.node, q.path_id, case when pp.on_instance then p.path_id end as parent_path,
        qp.place_file, qp.place_line, q.kind, q.instance
 from request_nodes q
-join request_places qp on qp.run = q.run and qp.node = q.node
-left join request_nodes p on p.run = q.run and p.node = q.parent
-left join request_places pp on pp.run = p.run and pp.node = p.node
+join request_places qp on qp.unit = q.unit and qp.node = q.node
+left join request_nodes p on p.unit = q.unit and p.node = q.parent
+left join request_places pp on pp.unit = p.unit and pp.node = p.node
 where qp.on_instance;

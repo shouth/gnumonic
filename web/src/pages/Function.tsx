@@ -141,7 +141,7 @@ function Times({ f, units, compile, time }: { f: FunctionRow; units: UnitShare[]
     if (!units) return null;
     const unitNode = (u: UnitShare, ns: number, children: FlameNode[] = []) => {
       const n = node(u.name, "unit", ns, undefined, children);
-      n.link = `#/units/${u.run}`;
+      n.link = `#/units/${u.unit}`;
       return n;
     };
     const build = async () => {
@@ -160,7 +160,7 @@ function Times({ f, units, compile, time }: { f: FunctionRow; units: UnitShare[]
           .filter((u) => u.back_ns > 0)
           .map((u) => {
             const n = unitNode(u, u.back_ns);
-            n.load = () => functionPasses(u.run, f.function).then((p) => withRest(node("", "part", u.back_ns, undefined, p), "not attributed to passes").children);
+            n.load = () => functionPasses(u.unit, f.function).then((p) => withRest(node("", "part", u.back_ns, undefined, p), "not attributed to passes").children);
             return n;
           })
           .sort((a, b) => b.value - a.value);
@@ -203,7 +203,7 @@ function Times({ f, units, compile, time }: { f: FunctionRow; units: UnitShare[]
           facts={
             <>
               <PerUnit units={units} all={f.all_units} />
-              {f.passes_ns > 0 && <Fact value={pct(f.passes_ns, compile)} label="optimizing" title="The time optimizing it, of the wall time of all compiler runs" />}
+              {f.passes_ns > 0 && <Fact value={pct(f.passes_ns, compile)} label="optimizing" title="The time optimizing it, of the wall time of all units" />}
               {f.main_ns > 0 && <Fact value={dur(f.main_ns)} label="all_passes" title="Optimizing it and generating its code, after GCC looked at the whole unit (GCC's list all_passes)" />}
             </>
           }
@@ -236,7 +236,7 @@ function Requests({ f, compile }: { f: FunctionRow; compile: number }) {
           <>
             <Fact value={dur(root.parts![0].value)} label="front end" title="Of it, the front end's time: instantiating, in part estimated from samples" />
             <Fact value={dur(root.parts![1].value)} label="optimization" title="Of it, optimizing the instances that are functions" />
-            <Fact value={pct(root.value, compile)} label="of compile" title="Of the wall time of all compiler runs" />
+            <Fact value={pct(root.value, compile)} label="of compile" title="Of the wall time of all units" />
           </>
         }
       />
@@ -250,8 +250,8 @@ interface OriginRow {
   line: number | null;
   text: string | null;
   function: string | null;
-  run: string;
-  run_name: string;
+  unit: string;
+  unit_name: string;
   ns: number;
 }
 
@@ -281,8 +281,8 @@ function Origins({ fn }: { fn: string }) {
         p.summed = true;
         places.set(key, p);
       }
-      const u = node(r.run_name, "unit", r.ns);
-      u.link = `#/units/${r.run}`;
+      const u = node(r.unit_name, "unit", r.ns);
+      u.link = `#/units/${r.unit}`;
       p.children.push(u);
       p.value += r.ns;
     }

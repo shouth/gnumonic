@@ -197,7 +197,7 @@ fn check_html(dir: &Path) {
     }
     // The overview and the lists; no page of one unit.
     assert!(answers > 10, "{answers} answers");
-    assert!(!page.contains("data-q=\"run?run="));
+    assert!(!page.contains("data-q=\"unit?unit="));
     for key in ["build", "list/functions", "list/units", "tree/compile"] {
         assert!(page.contains(&format!("data-q=\"{key}")), "{key}");
     }
@@ -378,7 +378,7 @@ fn check_capture(cxx: &Path) {
 
     // After the build there is no report, and the records are compressed.
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stderr.contains("3 compiler runs recorded"), "{stderr}");
+    assert!(stderr.contains("3 units recorded"), "{stderr}");
     assert!(!stderr.contains("Slowest units"), "{stderr}");
     let files: Vec<PathBuf> = fs::read_dir(dir.join("session/inv"))
         .unwrap()
@@ -416,10 +416,13 @@ fn check_capture(cxx: &Path) {
         );
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
-    assert_eq!(query("select count(*) as n from scope_units"), "n\n3\n");
-    // Each run's share of the build's time adds up to the time any ran,
-    // rounded per run.
-    let shares = query("select (select sum(share_ns) from runs) - busy_ns as d from build");
+    assert_eq!(
+        query("select count(*) as n from scope_source_units"),
+        "n\n3\n"
+    );
+    // Each unit's share of the build's time adds up to the time any ran,
+    // rounded per unit.
+    let shares = query("select (select sum(share_ns) from units) - busy_ns as d from build");
     let d: i64 = shares.lines().nth(1).unwrap().parse().unwrap();
     assert!(d.abs() <= 3, "{shares}");
 
@@ -431,10 +434,10 @@ fn check_capture(cxx: &Path) {
         .map(|f| f.passes_ns)
         .sum();
     assert_eq!(
-        query("select sum(passes_ns) as n from run_functions"),
+        query("select sum(passes_ns) as n from unit_functions"),
         format!("n\n{passes}\n")
     );
-    let functions = query("select name, own_ns, runs from function_cost order by own_ns desc");
+    let functions = query("select name, own_ns, units from function_cost order by own_ns desc");
     assert!(functions.lines().count() > 3, "{functions}");
     // Every function's passes are of a pass of the pipeline, every request of a
     // node of its run.
@@ -446,7 +449,7 @@ fn check_capture(cxx: &Path) {
     );
     assert_eq!(
         query(
-            "select count(*) as n from run_functions f left join request_nodes r on r.run = f.run and r.node = f.request_node where f.request_node is not null and r.node is null"
+            "select count(*) as n from unit_functions f left join request_nodes r on r.unit = f.unit and r.node = f.request_node where f.request_node is not null and r.node is null"
         ),
         "n\n0\n"
     );
@@ -601,23 +604,28 @@ fn check_serve(dir: &Path) {
         "{body}"
     );
     // The tree of compile time, served: the root, its phases.
-    let (head, body) = ask("GET", "/api/tree/compile?run=&below=&depth=1", &address, "");
+    let (head, body) = ask(
+        "GET",
+        "/api/tree/compile?unit=&below=&depth=1",
+        &address,
+        "",
+    );
     let tree: serde_json::Value =
         serde_json::from_slice(&body).unwrap_or_else(|e| panic!("{head}: {e}"));
     let nodes = tree["nodes"].as_array().unwrap();
     assert_eq!(nodes[0]["kind"], "root");
     assert!(nodes.iter().any(|n| n["id"] == "front"), "{tree}");
-    let (head, _) = ask("GET", "/api/tree/compile?run=x", &address, "");
+    let (head, _) = ask("GET", "/api/tree/compile?unit=x", &address, "");
     assert!(head.starts_with("HTTP/1.1 400"), "{head}");
     // The map of includes, laid out; around no such file, empty.
-    let (head, body) = ask("GET", "/api/map/includes?run=", &address, "");
+    let (head, body) = ask("GET", "/api/map/includes?unit=", &address, "");
     let map: serde_json::Value =
         serde_json::from_slice(&body).unwrap_or_else(|e| panic!("{head}: {e}"));
     assert!(
         map["files"][0]["row"].is_u64() && map["edges"][0]["units"].is_string(),
         "{map}"
     );
-    let (_, body) = ask("GET", "/api/map/includes?run=&around=0", &address, "");
+    let (_, body) = ask("GET", "/api/map/includes?unit=&around=0", &address, "");
     assert!(
         body.starts_with(b"{\"columns\":0,\"files\":[]"),
         "{}",
@@ -632,9 +640,9 @@ fn check_serve(dir: &Path) {
     );
     // Every named query plans, with the parameters a page gives it.
     for name in [
-        "runs",
-        "timevars?run=0",
-        "run?run=0",
+        "units",
+        "timevars?unit=0",
+        "unit?unit=0",
         "pass_tree",
         "header?file=0",
         "header_units?file=0",
@@ -649,15 +657,15 @@ fn check_serve(dir: &Path) {
         "template_inlined?template=0",
         "request_line?file=0&line=1",
         "pass_units?pass=0",
-        "pass_functions?pass=0&run=",
-        "pass_nested?pass=0&run=0",
+        "pass_functions?pass=0&unit=",
+        "pass_nested?pass=0&unit=0",
         "source?file=0",
         "source_text?file=0",
         "source_units?file=0",
-        "source_parts?file=0&run=",
-        "source_includes?file=0&run=0",
-        "source_includers?file=0&run=",
-        "function_passes?run=0&function=0",
+        "source_parts?file=0&unit=",
+        "source_includes?file=0&unit=0",
+        "source_includers?file=0&unit=",
+        "function_passes?unit=0&function=0",
     ] {
         let (head, body) = ask("GET", &format!("/api/q/{name}"), &address, "");
         let body = String::from_utf8_lossy(&body);
@@ -678,8 +686,8 @@ fn check_serve(dir: &Path) {
     };
     for below in [
         format!(
-            "compile?run={}&below=front/pre&depth=1",
-            first("units", "run")
+            "compile?unit={}&below=front/pre&depth=1",
+            first("units", "unit")
         ),
         format!(
             "requests?below=function:{}&depth=1",
@@ -714,7 +722,7 @@ fn check_scope(dir: &Path) {
         (out.status.success(), text(&out.stdout), text(&out.stderr))
     };
     let (ok, sources, _) = gnumonic(&["sources"]);
-    assert!(ok && sources.starts_with("3 compiler runs, "), "{sources}");
+    assert!(ok && sources.starts_with("3 units, "), "{sources}");
     for name in ["  a.cc  ", "  b.cc  ", "  c.cc  "] {
         assert!(sources.contains(name), "{sources}");
     }
@@ -723,14 +731,14 @@ fn check_scope(dir: &Path) {
     let (ok, text, err) = gnumonic(&["report", "a.cc", "b.cc", "nothing", "--exclude", "b.cc"]);
     assert!(ok, "{err}");
     assert!(text.starts_with("Report of a.cc, b.cc, nothing without b.cc\n"));
-    assert!(text.contains(": 1 of 3 compiler runs with GCC "), "{text}");
-    assert!(text.contains("Not in this report: 2 compiler runs"));
+    assert!(text.contains(": 1 of 3 units with GCC "), "{text}");
+    assert!(text.contains("Not in this report: 2 units"));
     assert_eq!(err, "gnumonic: no compiled source is in nothing\n");
 
     let (ok, text, _) = gnumonic(&["report", "--exclude", "b.cc", "--brief", "--out", "r.txt"]);
     assert!(ok && text.is_empty());
     let text = fs::read_to_string(dir.join("r.txt")).unwrap();
-    assert!(text.contains(": 2 of 3 compiler runs with GCC "), "{text}");
+    assert!(text.contains(": 2 of 3 units with GCC "), "{text}");
 
     let (ok, path, _) = gnumonic(&["report", "a.cc", "--html", "--out", "a.html"]);
     assert!(ok && path == "a.html\n");
@@ -755,7 +763,7 @@ fn check_scope(dir: &Path) {
 
     let (ok, units, err) = gnumonic(&[
         "query",
-        "select count(*) as n from scope_units",
+        "select count(*) as n from scope_source_units",
         "c.cc",
         "--format",
         "csv",
@@ -1007,10 +1015,10 @@ fn check_cmake(cxx: &Path) {
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
     let text = report(&[]);
-    assert!(text.contains(": 2 compiler runs with GCC "), "{text}");
+    assert!(text.contains(": 2 units with GCC "), "{text}");
     assert!(text.contains("Configure checks: "), "{text}");
     let text = report(&["--configure-checks"]);
-    let all = format!(": {} compiler runs", runs);
+    let all = format!(": {} units", runs);
     assert!(text.contains(&all), "{text}");
     assert!(!text.contains("Configure checks: "), "{text}");
 
@@ -1021,11 +1029,11 @@ fn check_cmake(cxx: &Path) {
             text.contains(", and 1 precompiled header used there\n"),
             "{text}"
         );
-        assert!(text.contains(": 2 of 2 compiler runs with GCC "), "{text}");
+        assert!(text.contains(": 2 of 2 units with GCC "), "{text}");
     }
     let text = report(&["src", "build"]);
     assert!(text.starts_with("Report of src, build\n"), "{text}");
-    assert!(text.contains(": 2 of 2 compiler runs with GCC "), "{text}");
+    assert!(text.contains(": 2 of 2 units with GCC "), "{text}");
 }
 
 /// Through ccache: a cache miss is measured, a hit is not compiled (so not

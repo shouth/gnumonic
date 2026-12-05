@@ -50,7 +50,7 @@ const FRONT_BACK: &[&str] = &["front_ns", "passes_ns"];
 const SPECS: &[Spec] = &[
     Spec {
         name: "units",
-        query: "runs",
+        query: "units",
         only: Some("in_report"),
         some: &[],
         search: &["name"],
@@ -150,7 +150,7 @@ const SPECS: &[Spec] = &[
             ("self", Key::Sum(&["self_ns"])),
             ("name", Key::Text("name")),
             ("incl", Key::Sum(&["incl_ns"])),
-            ("runs", Key::Sum(&["runs"])),
+            ("count", Key::Sum(&["count"])),
         ],
     },
 ];

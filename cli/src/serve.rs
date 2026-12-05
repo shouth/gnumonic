@@ -37,12 +37,12 @@ pub fn run(args: Args) -> Result<()> {
     // What the trees ask of again and again, once and in memory: they ask
     // as rows open, and for the chart as the page opens.
     db.materialize(&[
-        "scope_runs",
+        "scope_units",
         "project_files",
         "report.file_names",
         "report.file_spelled",
         "request_places",
-        "run_function_places",
+        "unit_function_places",
         "caused",
         "report.node_bodies",
         "report.request_ways",
@@ -270,7 +270,7 @@ fn answer(
             };
             let answered = shapes
                 .includes
-                .answer(db, value("run").unwrap_or(""), value("around"));
+                .answer(db, value("unit").unwrap_or(""), value("around"));
             return match answered {
                 Ok(body) => respond_ok(stream, "application/json", &body, request.gzip),
                 Err(e) => respond(

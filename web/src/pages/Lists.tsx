@@ -22,8 +22,8 @@ function ListPage({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-interface RunRow {
-  run: string;
+interface UnitRow {
+  unit: string;
   name: string;
   start_ns: number;
   end_ns: number;
@@ -37,14 +37,14 @@ interface RunRow {
 }
 
 export function UnitsPage({ wall }: { wall: number }) {
-  const time = (u: RunRow) => u.wall_ns;
+  const time = (u: UnitRow) => u.wall_ns;
   return (
     <ListPage title="Units">
-      <Table<RunRow>
+      <Table<UnitRow>
           inUrl
           list="units"
-          rowKey={(u) => u.run}
-          href={(u) => `#/units/${u.run}`}
+          rowKey={(u) => u.unit}
+          href={(u) => `#/units/${u.unit}`}
           noun="units"
           sort="wall"
           search={(u) => u.name}
@@ -60,7 +60,7 @@ export function UnitsPage({ wall }: { wall: number }) {
             },
             {
               id: "wall", label: "Wall", num: true, bar: true,
-              title: "From the start to the end of the compiler run: the front end (blue), optimization and code generation (orange), and the other phases (gray)",
+              title: "From the start to the end of the unit: the front end (blue), optimization and code generation (orange), and the other phases (gray)",
               value: time,
               parts: (u) => [
                 { value: u.front_ns, tone: "front" },
@@ -359,7 +359,8 @@ interface PassRow {
   within: string;
   self_ns: number;
   incl_ns: number;
-  runs: number;
+  /** Times it ran. */
+  count: number;
 }
 
 export function PassesPage() {
@@ -377,7 +378,7 @@ export function PassesPage() {
             { id: "name", label: "Pass", value: (r) => r.name, render: (r) => <span className="mono" title={r.within + " / " + r.name}><Name parts={["", r.name, ` in ${r.parent}`]} /></span> },
             { id: "self", label: "Itself", num: true, bar: true, tone: "pass", title: "The pass alone, summed over units; without garbage collection", value: (r) => r.self_ns, render: (r) => dur(r.self_ns) },
             { id: "incl", label: "With nested", num: true, title: "With the passes nested in it, summed over units; without garbage collection", value: (r) => r.incl_ns, render: (r) => dur(r.incl_ns) },
-            { id: "runs", label: "Runs", num: true, title: "Times it ran, over all units (once per function for most passes)", value: (r) => r.runs },
+            { id: "count", label: "Times", num: true, title: "Times it ran, over all units (once per function for most passes)", value: (r) => r.count },
           ]}
       />
     </ListPage>

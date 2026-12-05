@@ -80,8 +80,8 @@ fn form(s: &str) -> String {
 
 /// What is asked: the overview, and the lists (see bake).
 fn asks() -> Vec<Ask> {
-    let all = [("run", "")];
-    vec![ask("build", &[]), ask("runs", &[]), ask("timevars", &all)]
+    let all = [("unit", "")];
+    vec![ask("build", &[]), ask("units", &[]), ask("timevars", &all)]
 }
 
 /// An answer: its question's place among those asked, its key, and it
@@ -97,12 +97,12 @@ pub fn bake(
 ) -> Result<Vec<(String, Vec<u8>)>> {
     // What the questions ask of again and again, once.
     db.materialize(&[
-        "scope_runs",
+        "scope_units",
         "project_files",
         "report.file_names",
         "report.file_spelled",
         "request_places",
-        "run_function_places",
+        "unit_function_places",
         "caused",
     ])?;
     let asks = asks();
@@ -201,8 +201,8 @@ mod tests {
         };
         assert_eq!(key("build", &[]), "build");
         assert_eq!(
-            key("caused_files", &p(&[("run", ""), ("phase", "front")])),
-            "caused_files?phase=front&run="
+            key("caused_files", &p(&[("unit", ""), ("phase", "front")])),
+            "caused_files?phase=front&unit="
         );
         assert_eq!(key("x", &p(&[("file", "-12")])), "x?file=-12");
     }
