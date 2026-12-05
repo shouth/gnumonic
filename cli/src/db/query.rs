@@ -45,7 +45,7 @@ pub struct Db {
     ctx: SessionContext,
     runtime: tokio::runtime::Runtime,
     /// The trees of compile time, and what they are made of.
-    flames: std::sync::Arc<super::flame::Flames>,
+    flames: super::flame::Flames,
 }
 
 impl Db {
@@ -74,22 +74,6 @@ impl Db {
             .with_context(|| format!("cannot read {path}"))?;
         }
         db.register_scope(scope, configure_checks)?;
-        // The trees built here: flame_tree(run, below, depth, least), and
-        // what their kinds of nodes are.
-        for (name, of) in [
-            ("flame_tree", super::flame::Of::Compile),
-            ("request_tree", super::flame::Of::Requests),
-        ] {
-            db.ctx.register_udtf(
-                name,
-                std::sync::Arc::new(super::flame::FlameTree {
-                    flames: std::sync::Arc::clone(&db.flames),
-                    of,
-                }),
-            );
-        }
-        db.ctx
-            .register_batch("tree_what", super::flame::what_table()?)?;
         for (name, sql) in views(VIEWS) {
             db.block(async { db.ctx.sql(&sql).await?.collect().await })
                 .with_context(|| format!("in the view {name}"))?;
@@ -498,10 +482,6 @@ pub fn describe() -> String {
     let _ = writeln!(
         out,
         "SCOPE\n\nscope_paths (path, exclude) and scope_settings (project_root, everything, has_paths, configure_checks): what `gnumonic query PATH... --exclude PATH` is of.\n"
-    );
-    let _ = writeln!(
-        out,
-        "TREES\n\nflame_tree(run, below, depth, least): the compile time as a tree, as the report's flame chart has it: the phases; in the front end and optimization the files the time is caused in, their functions and lines, and what a line requests; the passes; what a run read by #include. One row a node (id, parent, ord, label, kind, what, ns with what is below it, est_ns and samples of it estimated, units, file, function, line, template, pass, gloss, code, name, in_order, more, count), depth first. run: '' all, or a run. below: a node's id ('' the root). depth: levels below it, null all. least: below the first level, no item (file, function, line, instance, pass, header) smaller than this part of the node, 0 all; what is left out is one node of kind 'omitted' under its parent, with how many it is (count). request_tree(below, depth, least): the chains of requests over all the report's runs, as flame_tree: what a function, a template's instances or a line request first, and all those request in turn, the same instance under the same one together; below starts with its root, 'function:<id>', 'template:<id>' or 'line:<file>:<line>'; front_ns and back_ns of each. tree_what (what, title): what each kind of node is.\n"
     );
     let _ = writeln!(out, "VIEWS\n");
     for (name, sql) in views(VIEWS) {

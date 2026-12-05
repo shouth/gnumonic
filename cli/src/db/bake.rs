@@ -81,11 +81,7 @@ fn form(s: &str) -> String {
 /// What is asked: the overview, and the lists (see bake).
 fn asks() -> Vec<Ask> {
     let all = [("run", "")];
-    vec![
-        ask("build", &[]),
-        ask("runs", &[]),
-        ask("timevars", &all),
-    ]
+    vec![ask("build", &[]), ask("runs", &[]), ask("timevars", &all)]
 }
 
 /// An answer: its question's place among those asked, its key, and it

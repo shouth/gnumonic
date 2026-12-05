@@ -7,33 +7,25 @@
 //
 // A tree is asked for below one of its nodes (`below`, by its id), to a
 // depth, and without what is smaller than a part of that node (`least`):
-// SQL as `flame_tree(run, below, depth, least)`, gnumonic serve as
-// /api/tree/compile. Each node's id says where it is, and is what is asked
-// below it. What each kind of node is (`what`) is told in `tree_what`.
+// gnumonic serve as /api/tree/compile. Each node's id says where it is, and
+// is what is asked below it. What each kind of node is (`what`) is told with
+// the nodes.
 //
-// So are the chains of requests (`request_tree(below, depth, least)`,
-// /api/tree/requests): what a function, a template's instances or a line
+// So are the chains of requests (/api/tree/requests): what a function, a template's instances or a line
 // request, and what those request in turn, over all the report's runs; the
 // same instance under the same one together. Its root is in `below`:
 // 'function:<id>', 'template:<id>' or 'line:<file>:<line>'.
 
 use std::collections::{HashMap, HashSet};
-use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
 use datafusion::arrow::array::{
-    Array, ArrayRef, AsArray, BooleanArray, BooleanBuilder, Int64Array, Int64Builder, RecordBatch,
-    StringArray, StringBuilder, UInt32Builder,
+    Array, ArrayRef, AsArray, BooleanArray, Int64Array, RecordBatch, StringArray,
 };
 use datafusion::arrow::compute::cast;
-use datafusion::arrow::datatypes::{DataType, Field, Int64Type, Schema, SchemaRef};
-use datafusion::catalog::{Session, TableFunctionArgs, TableFunctionImpl, TableProvider};
-use datafusion::datasource::{MemTable, TableType};
-use datafusion::error::DataFusionError;
-use datafusion::execution::context::{SessionContext, SessionState};
-use datafusion::logical_expr::Expr;
-use datafusion::physical_plan::ExecutionPlan;
+use datafusion::arrow::datatypes::{DataType, Int64Type};
+use datafusion::execution::context::SessionContext;
 use datafusion::scalar::ScalarValue;
 use serde::Serialize;
 
@@ -98,7 +90,7 @@ pub struct Node {
     pub ord: u32,
     pub label: String,
     pub kind: &'static str,
-    /// What kind of node it is (see tree_what).
+    /// What kind of node it is (see WHAT).
     pub what: String,
     /// Its time, with what is below it; of which estimated from samples, and
     /// of how many.
@@ -296,20 +288,6 @@ pub const WHAT: &[(&str, &str)] = &[
         "Smaller ones, together: opening the row above shows them",
     ),
 ];
-
-/// The table tree_what: what each kind of node is.
-pub fn what_table() -> Result<RecordBatch> {
-    Ok(RecordBatch::try_new(
-        Arc::new(Schema::new(vec![
-            Field::new("what", DataType::Utf8, false),
-            Field::new("title", DataType::Utf8, false),
-        ])),
-        vec![
-            Arc::new(StringArray::from_iter_values(WHAT.iter().map(|w| w.0))),
-            Arc::new(StringArray::from_iter_values(WHAT.iter().map(|w| w.1))),
-        ],
-    )?)
-}
 
 // ---- What a tree is made of, of one run or of all ----
 
@@ -1947,220 +1925,6 @@ pub fn json(nodes: &[Node]) -> Result<Vec<u8>> {
         nodes,
         what: WHAT.iter().copied().collect(),
     })?)
-}
-
-fn schema() -> SchemaRef {
-    let text = |name: &str| Field::new(name, DataType::Utf8, true);
-    let int = |name: &str| Field::new(name, DataType::Int64, true);
-    let flag = |name: &str| Field::new(name, DataType::Boolean, false);
-    Arc::new(Schema::new(vec![
-        Field::new("id", DataType::Utf8, false),
-        text("parent"),
-        Field::new("ord", DataType::UInt32, false),
-        Field::new("label", DataType::Utf8, false),
-        Field::new("kind", DataType::Utf8, false),
-        Field::new("what", DataType::Utf8, false),
-        Field::new("ns", DataType::Int64, false),
-        Field::new("est_ns", DataType::Int64, false),
-        Field::new("samples", DataType::Int64, false),
-        int("units"),
-        text("file"),
-        text("function"),
-        int("line"),
-        text("template"),
-        text("pass"),
-        text("gloss"),
-        flag("code"),
-        text("name"),
-        flag("in_order"),
-        flag("more"),
-        int("count"),
-        int("front_ns"),
-        int("back_ns"),
-    ]))
-}
-
-fn batch(nodes: &[Node]) -> Result<RecordBatch> {
-    let texts = |f: fn(&Node) -> Option<&str>| {
-        let mut b = StringBuilder::new();
-        for n in nodes {
-            b.append_option(f(n));
-        }
-        Arc::new(b.finish()) as ArrayRef
-    };
-    let ints = |f: fn(&Node) -> Option<i64>| {
-        let mut b = Int64Builder::new();
-        for n in nodes {
-            b.append_option(f(n));
-        }
-        Arc::new(b.finish()) as ArrayRef
-    };
-    let flags = |f: fn(&Node) -> bool| {
-        let mut b = BooleanBuilder::new();
-        for n in nodes {
-            b.append_value(f(n));
-        }
-        Arc::new(b.finish()) as ArrayRef
-    };
-    let mut ord = UInt32Builder::new();
-    for n in nodes {
-        ord.append_value(n.ord);
-    }
-    Ok(RecordBatch::try_new(
-        schema(),
-        vec![
-            texts(|n| Some(&n.id)),
-            texts(|n| n.parent.as_deref()),
-            Arc::new(ord.finish()),
-            texts(|n| Some(&n.label)),
-            texts(|n| Some(n.kind)),
-            texts(|n| Some(&n.what)),
-            ints(|n| Some(n.ns)),
-            ints(|n| Some(n.est_ns)),
-            ints(|n| Some(n.samples)),
-            ints(|n| n.units),
-            texts(|n| n.file.as_deref()),
-            texts(|n| n.function.as_deref()),
-            ints(|n| n.line),
-            texts(|n| n.template.as_deref()),
-            texts(|n| n.pass.as_deref()),
-            texts(|n| n.gloss.as_deref()),
-            flags(|n| n.code),
-            texts(|n| n.name.as_deref()),
-            flags(|n| n.in_order),
-            flags(|n| n.more),
-            ints(|n| n.count),
-            ints(|n| n.front_ns),
-            ints(|n| n.back_ns),
-        ],
-    )?)
-}
-
-// ---- In SQL: flame_tree(run, below, depth, least) ----
-
-pub struct FlameTree {
-    pub flames: Arc<Flames>,
-    pub of: Of,
-}
-
-impl fmt::Debug for FlameTree {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self.of {
-            Of::Compile => "flame_tree",
-            Of::Requests => "request_tree",
-        })
-    }
-}
-
-fn plan_error(e: impl fmt::Display) -> DataFusionError {
-    DataFusionError::Plan(format!("tree: {e}"))
-}
-
-impl TableFunctionImpl for FlameTree {
-    fn call_with_args(
-        &self,
-        args: TableFunctionArgs,
-    ) -> datafusion::error::Result<Arc<dyn TableProvider>> {
-        let all = args.exprs();
-        // The tree of requests is of all runs: no run.
-        let exprs: Vec<Expr> = match self.of {
-            Of::Compile => all.to_vec(),
-            Of::Requests => {
-                std::iter::once(Expr::Literal(ScalarValue::Utf8(Some(String::new())), None))
-                    .chain(all.iter().cloned())
-                    .collect()
-            }
-        };
-        if exprs.len() != 4 {
-            return Err(plan_error(match self.of {
-                Of::Compile => "flame_tree(run, below, depth, least)",
-                Of::Requests => "request_tree(below, depth, least)",
-            }));
-        }
-        let value = |i: usize| -> datafusion::error::Result<ScalarValue> {
-            match &exprs[i] {
-                Expr::Literal(v, _) => Ok(v.clone()),
-                e => Err(plan_error(format!("{e} is not a value"))),
-            }
-        };
-        let text = |v: ScalarValue| -> datafusion::error::Result<String> {
-            if v.is_null() {
-                return Ok(String::new());
-            }
-            match v.cast_to(&DataType::Utf8)? {
-                ScalarValue::Utf8(Some(s)) => Ok(s),
-                _ => Ok(String::new()),
-            }
-        };
-        let number = |v: ScalarValue| -> datafusion::error::Result<Option<f64>> {
-            if v.is_null() {
-                return Ok(None);
-            }
-            match v.cast_to(&DataType::Float64)? {
-                ScalarValue::Float64(x) => Ok(x),
-                _ => Ok(None),
-            }
-        };
-        let ask = Ask {
-            of: self.of,
-            run: text(value(0)?)?,
-            below: text(value(1)?)?,
-            depth: number(value(2)?)?.map(|d| d.max(0.0) as u32),
-            least: number(value(3)?)?.unwrap_or(0.0),
-        };
-        if !ask.run.is_empty() && ask.run.parse::<i64>().is_err() {
-            return Err(plan_error(format!("no run {}", ask.run)));
-        }
-        Ok(Arc::new(TreeTable {
-            flames: Arc::clone(&self.flames),
-            ask,
-        }))
-    }
-}
-
-#[derive(Debug)]
-struct TreeTable {
-    flames: Arc<Flames>,
-    ask: Ask,
-}
-
-impl fmt::Debug for Flames {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Flames")
-    }
-}
-
-#[async_trait::async_trait]
-impl TableProvider for TreeTable {
-    fn schema(&self) -> SchemaRef {
-        schema()
-    }
-
-    fn table_type(&self) -> TableType {
-        TableType::Temporary
-    }
-
-    async fn scan(
-        &self,
-        state: &dyn Session,
-        projection: Option<&[usize]>,
-        filters: &[Expr],
-        limit: Option<usize>,
-    ) -> datafusion::error::Result<Arc<dyn ExecutionPlan>> {
-        let session = state
-            .as_any()
-            .downcast_ref::<SessionState>()
-            .ok_or_else(|| DataFusionError::Internal("flame_tree: no session".into()))?;
-        let ctx = SessionContext::new_with_state(session.clone());
-        let nodes = self
-            .flames
-            .tree(&ctx, &self.ask)
-            .await
-            .map_err(|e| DataFusionError::External(e.into()))?;
-        let batch = batch(&nodes).map_err(|e| DataFusionError::External(e.into()))?;
-        let table = MemTable::try_new(schema(), vec![vec![batch]])?;
-        table.scan(state, projection, filters, limit).await
-    }
 }
 
 #[cfg(test)]

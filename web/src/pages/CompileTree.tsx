@@ -3,8 +3,9 @@
 // The compile time of all units by phase, and in the front end and
 // optimization by where in the source the code is that caused it: files,
 // the functions in them and their lines, and the way from a line to what it
-// requests. The server builds the tree (flame_tree): what the chart shows
-// comes at once, and what is below a smaller node when it is opened.
+// requests. The server builds the tree (cli/src/db/flame.rs): what the
+// chart shows comes at once, and what is below a smaller node when it is
+// opened.
 
 import type { ReactNode } from "react";
 import { tree, type TreeName } from "../db/api";
