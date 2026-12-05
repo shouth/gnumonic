@@ -298,7 +298,9 @@ left join on_way w on w.run = q.run and w.node = q.node;
 -- defined, and the function itself (itself). A function's rows go by one of
 -- them: the first with a request, else the first with a body; a copy GCC made
 -- (.isra, .constprop) by its function's. None of one with no body and no
--- optimization.
+-- optimization. With what is told there: parsing its body (parse_ns, only of
+-- runs that tell requests: in others the front end is not told by places)
+-- and optimizing it (passes_ns).
 create view run_function_places as
 with mains as (
   select f.run, f.function,
@@ -310,9 +312,13 @@ with mains as (
 placed as (
   select f.run, f.row, f.self_body_ns is not null or f.passes_ns > 0 as told,
          a.request_node is not null as requested, a.file as defined_in, a.function,
-         p.place_file, p.place_line, p.place_function, p.on_instance
+         p.place_file, p.place_line, p.place_function, p.on_instance,
+         -- Written so, not as case ... else 0: DataFusion 56 then tells the
+         -- column apart as nullable when planned and not when run.
+         coalesce(case when r.requests then f.self_body_ns end, 0) as parse_ns, f.passes_ns
   from run_functions f
   join scope_runs s on s.run = f.run
+  join runs r on r.run = f.run
   left join mains m on m.run = f.run and m.function = f.function
   join run_functions a on a.run = f.run and a.row = coalesce(m.row, f.row)
   left join request_places p on p.run = a.run and p.node = a.request_node
@@ -323,7 +329,8 @@ select run, row,
        case when not told then null when requested then case when on_instance then place_function end
             else function end as function,
        case when not told then false when requested then not on_instance and place_file is not null
-            else defined_in is not null end as itself
+            else defined_in is not null end as itself,
+       parse_ns, passes_ns
 from placed;
 
 -- Of each file and run: what is of the file itself, as including it brings it
@@ -337,12 +344,8 @@ create view file_itself as
 select t.run, t.file, sum(t.parse_ns) as parse_ns, sum(t.est_ns) as est_ns, sum(t.samples) as samples,
        sum(t.passes_ns) as passes_ns
 from (
-  select f.run, w.file,
-         case when r.requests then coalesce(f.self_body_ns, 0) else 0 end as parse_ns,
-         0 as est_ns, 0 as samples, f.passes_ns
-  from run_functions f
-  join runs r on r.run = f.run
-  join run_function_places w on w.run = f.run and w.row = f.row
+  select w.run, w.file, w.parse_ns, 0 as est_ns, 0 as samples, w.passes_ns
+  from run_function_places w
   where w.itself
   union all
   select q.run, p.place_file as file, q.outside_est_ns as parse_ns, q.outside_est_ns as est_ns,
@@ -426,12 +429,11 @@ where f.kept = 'changed' and f.file in (select file from project_files);
 create view caused as
 select f.run, 'parse' as phase, w.file, w.function, w.line,
        case when w.itself then 'itself' else 'request' end as part,
-       q.path_id as path, f.self_body_ns as ns, cast(0 as bigint) as est_ns, cast(0 as bigint) as samples
+       q.path_id as path, w.parse_ns as ns, cast(0 as bigint) as est_ns, cast(0 as bigint) as samples
 from run_functions f
-join runs r on r.run = f.run
 join run_function_places w on w.run = f.run and w.row = f.row
 left join request_nodes q on q.run = f.run and q.node = f.request_node
-where r.requests and f.self_body_ns > 0 and w.file is not null
+where w.parse_ns > 0 and w.file is not null
 union all
 select q.run, 'parse', p.place_file, p.place_function, p.place_line,
        case when q.kind = 'file' then 'declarations' else 'request' end,
@@ -443,8 +445,8 @@ where q.outside_est_ns > 0
 union all
 select f.run, 'passes', w.file, w.function, w.line,
        case when w.itself then 'itself' else 'request' end,
-       q.path_id as path, f.passes_ns as ns, cast(0 as bigint) as est_ns, cast(0 as bigint) as samples
+       q.path_id as path, w.passes_ns as ns, cast(0 as bigint) as est_ns, cast(0 as bigint) as samples
 from run_functions f
 join run_function_places w on w.run = f.run and w.row = f.row
 left join request_nodes q on q.run = f.run and q.node = f.request_node
-where f.passes_ns > 0 and w.file is not null;
+where w.passes_ns > 0 and w.file is not null;

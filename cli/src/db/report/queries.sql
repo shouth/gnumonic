@@ -383,11 +383,10 @@ firsts as (
 select 'body' as part, f.line, max(f.end_line) as end_line,
        cast(coalesce(min(case when w.itself then f.function end), min(f.function)) as varchar) as function,
        coalesce(min(case when w.itself then d.name end), min(d.name)) as name,
-       sum(case when r.requests then coalesce(f.self_body_ns, 0) else 0 end) as front_ns, sum(f.passes_ns) as back_ns,
+       sum(w.parse_ns) as front_ns, sum(w.passes_ns) as back_ns,
        cast(0 as bigint) as est_ns, cast(0 as bigint) as samples, cast(0 as bigint) as instances
 from run_functions f
 join picked k on k.run = f.run
-join runs r on r.run = f.run
 join functions d on d.function = f.function
 join run_function_places w on w.run = f.run and w.row = f.row
 where f.file = $file and w.file = $file

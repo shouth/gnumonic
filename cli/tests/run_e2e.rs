@@ -456,6 +456,18 @@ fn check_capture(cxx: &Path) {
         schema.contains("function_passes:") && schema.contains("function_cost:"),
         "{schema}"
     );
+    // Every view answers with all of its columns: the engine can plan a view
+    // that it then cannot run whole.
+    let views = schema.split("\nVIEWS\n").nth(1).unwrap();
+    let names: Vec<&str> = views
+        .lines()
+        .filter_map(|l| l.split_once(": ").map(|(n, _)| n))
+        .filter(|n| n.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+        .collect();
+    assert!(names.len() > 20, "{names:?}");
+    for name in names {
+        query(&format!("select * from {name}"));
+    }
 
     check_serve(dir);
 
