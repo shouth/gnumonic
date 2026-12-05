@@ -115,9 +115,6 @@ pub struct Node {
     pub more: bool,
     /// Of a node that stands for several left out ("N others"): how many.
     pub count: Option<i64>,
-    /// Of a chain of requests: of `ns`, parsing's and optimization's.
-    pub parse_ns: Option<i64>,
-    pub passes_ns: Option<i64>,
     /// What is below it, where it is known with it.
     #[serde(skip)]
     children: Option<Vec<Node>>,
@@ -274,13 +271,18 @@ pub const WHAT: &[(&str, &str)] = &[
         "Matching a template's arguments: overload resolution, partial specializations, aliases",
     ),
     ("request", "What a line requests"),
-    (
-        "request_chain",
-        "Parsing it and optimizing it, with all it requests in turn",
-    ),
+    ("request_chain", "An instance, with all it requests in turn"),
     (
         "requests",
         "What it requests first, and all they request in turn",
+    ),
+    (
+        "requests_parsing",
+        "Parsing them: instantiating, in part estimated from samples",
+    ),
+    (
+        "requests_optimization",
+        "Optimizing those that are functions",
     ),
     ("request_rest_parse", "Without what it requests"),
     (
@@ -1311,8 +1313,9 @@ struct ChainRow {
 }
 
 /// The ways of requests as one tree: the same instance under the same one
-/// together, wherever it was requested from; each with parsing it and
-/// optimizing it, and all below it.
+/// together, wherever it was requested from; parsing them and optimizing
+/// them each a tree of its own, of the instances that take that phase's
+/// time, each with all below it.
 fn chains(key: &str, label: &str, kind: &'static str, rows: &[ChainRow]) -> Node {
     struct Acc<'a> {
         row: Option<&'a ChainRow>,
@@ -1386,57 +1389,97 @@ fn chains(key: &str, label: &str, kind: &'static str, rows: &[ChainRow]) -> Node
             at.insert(i, a);
         }
     }
-    fn build(accs: &[Acc], a: usize, id: String) -> Node {
-        let acc = &accs[a];
-        let mut kids: Vec<Node> = acc
+    /// The instances right below `a`, by size.
+    fn below(accs: &[Acc], a: usize, id: &str, parse: bool) -> Vec<Node> {
+        let mut kids: Vec<Node> = accs[a]
             .kids
             .iter()
-            .map(|&k| {
+            .filter_map(|&k| {
                 let r = accs[k].row.expect("a way");
                 let step = match &r.instance {
                     Some(i) => format!("i:{i}"),
                     None => format!("p:{}", r.path),
                 };
-                build(accs, k, format!("{id}/{step}"))
+                build(accs, k, format!("{id}/{step}"), parse)
             })
-            .filter(|k| k.ns > 0)
             .collect();
         by_size(&mut kids);
-        let parse = acc.parse + kids.iter().filter_map(|k| k.parse_ns).sum::<i64>();
-        let passes = acc.passes + kids.iter().filter_map(|k| k.passes_ns).sum::<i64>();
-        let est = acc.est + kids.iter().map(|k| k.est_ns).sum::<i64>();
-        let samples = acc.samples + kids.iter().map(|k| k.samples).sum::<i64>();
-        let mut n = match acc.row {
-            Some(r) => {
-                let kind = r.kind.as_deref().unwrap_or("");
-                let what = match kind {
-                    "function" | "class" | "variable" | "match" => format!("request_{kind}"),
-                    _ => "request_chain".to_owned(),
-                };
-                Node {
-                    template: r.template.clone(),
-                    units: (acc.units > 0).then_some(acc.units),
-                    ..node(
-                        id,
-                        instance_name(r.name.as_deref(), r.arguments.as_deref()),
-                        "request",
-                        what,
-                        parse + passes,
-                    )
-                }
-            }
-            None => node(id, "", "root", "requests", parse + passes),
-        };
-        n.parse_ns = Some(parse);
-        n.passes_ns = Some(passes);
-        n.est_ns = est;
-        n.samples = samples;
-        n.children = Some(kids);
-        n
+        kids
     }
-    let mut root = build(&accs, 0, key.to_owned());
-    root.label = label.to_owned();
-    root.kind = kind;
+    /// An instance and what it requests, of one phase's time: None of none.
+    fn build(accs: &[Acc], a: usize, id: String, parse: bool) -> Option<Node> {
+        let acc = &accs[a];
+        let kids = below(accs, a, &id, parse);
+        let own = if parse { acc.parse } else { acc.passes };
+        let ns = own + kids.iter().map(|k| k.ns).sum::<i64>();
+        if ns <= 0 {
+            return None;
+        }
+        let r = acc.row.expect("a way");
+        let kind = r.kind.as_deref().unwrap_or("");
+        let what = match kind {
+            "function" | "class" | "variable" | "match" => format!("request_{kind}"),
+            _ => "request_chain".to_owned(),
+        };
+        let mut n = Node {
+            template: r.template.clone(),
+            units: (acc.units > 0).then_some(acc.units),
+            ..node(
+                id,
+                instance_name(r.name.as_deref(), r.arguments.as_deref()),
+                "request",
+                what,
+                ns,
+            )
+        };
+        if parse {
+            n = n.estimate(
+                acc.est + kids.iter().map(|k| k.est_ns).sum::<i64>(),
+                acc.samples + kids.iter().map(|k| k.samples).sum::<i64>(),
+            );
+        }
+        n.children = Some(kids);
+        Some(n)
+    }
+    // Each phase on its own: what to do about an instance is not the same
+    // for parsing it as for optimizing it.
+    let phase = |label: &str, parse: bool| {
+        let id = format!("{key}/{}", if parse { "parse" } else { "optimization" });
+        let kids = below(&accs, 0, &id, parse);
+        let ns = kids.iter().map(|k| k.ns).sum::<i64>();
+        let mut n = node(
+            id,
+            label,
+            "phase",
+            if parse {
+                "requests_parsing"
+            } else {
+                "requests_optimization"
+            },
+            ns,
+        )
+        .estimate(
+            kids.iter().map(|k| k.est_ns).sum(),
+            kids.iter().map(|k| k.samples).sum(),
+        );
+        n.children = Some(kids);
+        (ns > 0).then_some(n)
+    };
+    let phases: Vec<Node> = [phase("parsing", true), phase("optimization", false)]
+        .into_iter()
+        .flatten()
+        .collect();
+    let mut root = node(
+        key.to_owned(),
+        label,
+        kind,
+        "requests",
+        phases.iter().map(|p| p.ns).sum(),
+    );
+    root.est_ns = phases.iter().map(|p| p.est_ns).sum();
+    root.samples = phases.iter().map(|p| p.samples).sum();
+    root.in_order = true;
+    root.children = Some(phases);
     root
 }
 

@@ -114,12 +114,6 @@ export function Flame({ root, selected, onSelect, hovered, onHover, version = 0 
               onMouseEnter={() => onHover(n)}
             >
               <rect x={x0} y={n.depth * ROW - shownTop} width={Math.max(w - 1, 0.5)} height={ROW - 1} fill={n.kind === "rest" ? "url(#fl-hatch)" : undefined} />
-              {/* Of parsing and optimization together: optimization's part in its color, on the right. */}
-              {n.parts && n.kind !== "rest" && (() => {
-                const optimization = n.parts.find((q) => q.tone === "optimization")?.value ?? 0;
-                const bw = n.value > 0 ? ((w - 1) * optimization) / n.value : 0;
-                return bw >= 0.5 && <rect x={x0 + w - 1 - bw} y={n.depth * ROW - shownTop} width={bw} height={ROW - 1} style={{ fill: `var(--fl-c${hash(n.label) % 3})` }} />;
-              })()}
               {text && (
                 <text x={x0 + 4} y={n.depth * ROW - shownTop + 14}>
                   {text}
@@ -179,6 +173,8 @@ function inBack(n: FlameNode): boolean {
 
 /** The color of a block, shared with the bars of the table. */
 export function colorClass(n: FlameNode): string {
+  // The top of a tree is the whole of it, of no one phase.
+  if (!n.parent && n.kind !== "phase") return "fl-root";
   switch (n.kind) {
     case "root": return "fl-root";
     case "rest": return "fl-rest";
@@ -191,7 +187,7 @@ export function colorClass(n: FlameNode): string {
     case "group":
     case "fn": return (n.parts ? "fl-h" : "fl-c") + (hash(n.label) % 3);
     case "request":
-    case "place": return (inBack(n) && !n.parts ? "fl-c" : "fl-h") + (hash(n.label) % 3);
+    case "place": return (inBack(n) ? "fl-c" : "fl-h") + (hash(n.label) % 3);
     // A unit's share of what is above it is of that one's color; only on its own is it a unit as a whole.
     case "source":
     case "unit": {

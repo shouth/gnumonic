@@ -209,7 +209,6 @@ where t.template = $template;
 with nodes as (
   select q.unit, q.node, q.instance, q.est_ns, q.samples
   from request_nodes q
-  join scope_units s on s.unit = q.unit
   join instances i on i.instance = q.instance
   where i.template = $template
 ),
@@ -275,7 +274,8 @@ group by t.template, t.name, t.is_template
 order by 1;
 
 -- name: request_line
--- A line ($file, $line) that requests instances: as request_lines has it.
+-- A line ($file, $line) that requests instances: as request_lines has it;
+-- and how many instances it requests itself, in any unit.
 with lines as (
   select c.file, c.line,
          sum(case when c.phase = 'parse' then c.ns else 0 end) as parse_ns,
@@ -285,9 +285,17 @@ with lines as (
   from caused c
   where c.part = 'request' and c.file = $file and c.line = $line
   group by c.file, c.line
+),
+first as (
+  select count(distinct q.instance) as first
+  from request_nodes q
+  join request_places qp on qp.unit = q.unit and qp.node = q.node
+  join request_places pp on pp.unit = q.unit and pp.node = q.parent
+  where qp.place_file = $file and qp.place_line = $line and qp.on_instance and not pp.on_instance
 )
 select cast(l.file as varchar) as file, n.display as path, n.project, l.line, t.text, d.name as function,
-       l.parse_ns, l.passes_ns, l.est_ns, l.samples, l.units, (select count(*) from scope_units) as all_units
+       l.parse_ns, l.passes_ns, l.est_ns, l.samples, l.units, (select count(*) from scope_units) as all_units,
+       (select first from first) as first
 from lines l
 join report.file_names n on n.file = l.file
 left join source_lines t on t.file = l.file and t.line = l.line

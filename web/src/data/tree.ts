@@ -18,7 +18,7 @@ function linkOf(r: TreeRow, unit: string): string | undefined {
 }
 
 function flameNode(r: TreeRow, what: Record<string, string>, unit: string): FlameNode {
-  const n = node(r.label, r.kind as FlameKind, r.ns, r.kind === "phase" ? (r.what === "phase" ? r.label : r.what) : undefined);
+  const n = node(r.label, r.kind as FlameKind, r.ns, r.kind === "phase" ? r.label : undefined);
   n.id = r.id;
   if (r.kind !== "root") n.title = what[r.what];
   n.link = linkOf(r, unit);
@@ -30,12 +30,12 @@ function flameNode(r: TreeRow, what: Record<string, string>, unit: string): Flam
   if (!unit && r.units !== null) n.unitCount = r.units;
   if (r.in_order) n.inOrder = true;
   if (r.count !== null) n.count = r.count;
-  if (r.parse_ns !== null && r.passes_ns !== null)
-    n.parts = [
-      { value: r.parse_ns, tone: "parse" },
-      { value: r.passes_ns, tone: "optimization" },
-    ];
   return n;
+}
+
+/** Of a tree of requests, the time of one phase: 0 where it has none. */
+export function phaseTime(root: FlameNode, phase: "parsing" | "optimization"): number {
+  return root.children.find((c) => c.kind === "phase" && c.ref === phase)?.value ?? 0;
 }
 
 /** The node an answer is below, with what was answered below it; null for none. */

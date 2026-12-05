@@ -21,6 +21,8 @@ interface LineRow {
   samples: number;
   units: number;
   all_units: number;
+  /** Instances it requests itself, in any unit. */
+  first: number;
 }
 
 export function LinePage({ file, line, compile }: { file: string; line: number; compile: number }) {
@@ -62,14 +64,14 @@ export function LinePage({ file, line, compile }: { file: string; line: number; 
           <Tree
             root={root}
             fill={false}
-            initiallyOpen={(n) => n === root}
+            initiallyOpen={(n) => n === root || n.parent === root}
             facts={
               <>
                 <Fact value={`${l.units} of ${l.all_units}`} label="units" title="Units in which it requests any" />
                 <Fact value={dur(l.parse_ns)} label="parsing" title="Of it, parsing: instantiating, in part estimated from samples" />
                 <Fact value={dur(l.passes_ns)} label="optimization" title="Of it, optimizing the instances that are functions" />
                 <Fact value={pct(all, compile)} label="of compile" title="Of the wall time of all units" />
-                <Fact value={plural(root.children.length, "instance")} label="requested first" title="Instances it requests itself, in any unit" />
+                <Fact value={plural(l.first, "instance")} label="requested first" title="Instances it requests itself, in any unit" />
               </>
             }
           />

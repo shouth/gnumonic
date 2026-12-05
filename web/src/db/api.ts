@@ -163,9 +163,6 @@ export interface TreeRow {
   more: boolean;
   /** Of a node that stands for several left out ("N others"): how many. */
   count: number | null;
-  /** Of a chain of requests: of `ns`, parsing's and optimization's. */
-  parse_ns: number | null;
-  passes_ns: number | null;
 }
 
 export interface TreeAnswer {

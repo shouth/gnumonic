@@ -11,6 +11,7 @@ import { layout, node, withParents, withRest, type FlameNode } from "../data/fla
 import { abbreviate, dur, functionParts, pathParts, pct, plural } from "../format";
 import { query, setQuery } from "../route";
 import { Tree, useBuiltTree } from "./CompileTree";
+import { phaseTime } from "../data/tree";
 import { useAnswer, useNamed } from "./hooks";
 import { functionPasses } from "./passes";
 import type { UnitShare } from "./shared";
@@ -234,11 +235,11 @@ function Requests({ f, compile }: { f: FunctionRow; compile: number }) {
       <Tree
         root={root}
         fill={false}
-        initiallyOpen={(n) => n === root}
+        initiallyOpen={(n) => n === root || n.parent === root}
         facts={
           <>
-            <Fact value={dur(root.parts![0].value)} label="parsing" title="Of it, parsing: instantiating, in part estimated from samples" />
-            <Fact value={dur(root.parts![1].value)} label="optimization" title="Of it, optimizing the instances that are functions" />
+            <Fact value={dur(phaseTime(root, "parsing"))} label="parsing" title="Of it, parsing: instantiating, in part estimated from samples" />
+            <Fact value={dur(phaseTime(root, "optimization"))} label="optimization" title="Of it, optimizing the instances that are functions" />
             <Fact value={pct(root.value, compile)} label="of compile" title="Of the wall time of all units" />
           </>
         }
