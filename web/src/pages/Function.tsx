@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// One function: its body in the front end and its optimization, what it
+// One function: parsing its body and its optimization, what it
 // requests, where it is requested from, and the code it was compiled to.
 
 import { useMemo, useState, type ReactNode } from "react";
@@ -149,8 +149,8 @@ function Times({ f, units, compile, time }: { f: FunctionRow; units: UnitShare[]
       its.title = byUnit ? "Parsing its body (or instantiating it), by unit" : "Parsing its body (or instantiating it)";
       its.unitCount = f.body_units;
       if (byUnit) its.children = units.filter((u) => u.front_ns > 0).map((u) => unitNode(u, u.front_ns)).sort((a, b) => b.value - a.value);
-      const front = node("front end", "phase", f.body_ns, "frontend", [its]);
-      front.title = "The front end's time in the bodies";
+      const front = node("parsing", "phase", f.body_ns, "frontend", [its]);
+      front.title = "Parsing the bodies";
       front.unitCount = f.body_units;
       const back = node("optimization", "phase", f.passes_ns, "backend");
       back.title = "The time of the optimization passes";
@@ -179,10 +179,10 @@ function Times({ f, units, compile, time }: { f: FunctionRow; units: UnitShare[]
   if (time === 0) return null;
   return (
     <Section
-      title="Front end and optimization"
+      title="Parsing and optimization"
       aside={
         <>
-          <span className="head-value" title="The front end's time in its body, and the time of the optimization passes, summed over units; without what it requests">
+          <span className="head-value" title="Parsing its body, and the time of the optimization passes, summed over units; without what it requests">
             {dur(time)}
           </span>
           <nav className="modes" aria-label="Show the time by">
@@ -223,7 +223,7 @@ function Requests({ f, compile }: { f: FunctionRow; compile: number }) {
     <Section
       title="What it requests"
       aside={
-        <span className="head-value" title="The instances of templates it requests first, and all they request in turn: the front end's time for them (in part estimated from samples) and optimizing those that are functions, summed over units; not its own time">
+        <span className="head-value" title="The instances of templates it requests first, and all they request in turn: the time parsing them (in part estimated from samples) and optimizing those that are functions, summed over units; not its own time">
           {dur(root.value)}
         </span>
       }
@@ -234,7 +234,7 @@ function Requests({ f, compile }: { f: FunctionRow; compile: number }) {
         initiallyOpen={(n) => n === root}
         facts={
           <>
-            <Fact value={dur(root.parts![0].value)} label="front end" title="Of it, the front end's time: instantiating, in part estimated from samples" />
+            <Fact value={dur(root.parts![0].value)} label="parsing" title="Of it, parsing: instantiating, in part estimated from samples" />
             <Fact value={dur(root.parts![1].value)} label="optimization" title="Of it, optimizing the instances that are functions" />
             <Fact value={pct(root.value, compile)} label="of compile" title="Of the wall time of all units" />
           </>

@@ -32,6 +32,8 @@ interface UnitRow {
   peak_rss_bytes: number;
   errors: boolean;
   in_report: boolean;
+  /** Reading files, parsing (the rest of GCC's frontend phase), the optimization phases. */
+  preprocess_ns: number;
   front_ns: number;
   back_ns: number;
 }
@@ -60,12 +62,13 @@ export function UnitsPage({ wall }: { wall: number }) {
             },
             {
               id: "wall", label: "Wall", num: true, bar: true,
-              title: "From the start to the end of the unit: the front end (blue), optimization and code generation (orange), and the other phases (gray)",
+              title: "From the start to the end of the unit: preprocessing (teal), parsing (blue), optimization (orange), and the other phases (gray)",
               value: time,
               parts: (u) => [
+                { value: u.preprocess_ns, tone: "pre" },
                 { value: u.front_ns, tone: "front" },
                 { value: u.back_ns, tone: "back" },
-                { value: Math.max(0, time(u) - u.front_ns - u.back_ns), tone: "other" },
+                { value: Math.max(0, time(u) - u.preprocess_ns - u.front_ns - u.back_ns), tone: "other" },
               ],
               render: (u) => dur(time(u)),
             },
@@ -132,7 +135,7 @@ function FunctionsByTime({ modes }: { modes: ReactNode }) {
         { id: "name", label: "Function", value: (f) => f.name, render: fnName },
         {
           id: "itself", label: "Time", num: true, bar: true,
-          title: "The front end's time in its body (blue) and its optimization (orange), summed over units; measured, and rows do not overlap",
+          title: "Parsing its body (blue) and its optimization (orange), summed over units; measured, and rows do not overlap",
           parts: (f) => [
             { value: f.front_ns, tone: "front" },
             { value: f.passes_ns, tone: "back" },
@@ -228,7 +231,7 @@ function Templates({ time }: { time: (t: TemplateRow) => number }) {
         { id: "name", label: "Template", value: (t) => t.name, render: (t) => <span className="mono"><CppName parts={functionParts(abbreviate(t.name))} full={t.name} /></span> },
         {
           id: "own", label: "Time", num: true, bar: true,
-          title: "The front end's time processing its instances, without the instances they request (blue, estimated from samples), and optimizing those that are functions (orange), summed over units; rows do not overlap",
+          title: "Parsing its instances, without the instances they request (blue, estimated from samples), and optimizing those that are functions (orange), summed over units; rows do not overlap",
           value: time,
           parts: (t) => [{ value: t.own_est_ns, tone: "front", hatched: true }, { value: t.passes_ns, tone: "back" }],
           // Of so many of its samples as its time is of the whole.
@@ -278,7 +281,7 @@ function Headers() {
         { id: "name", label: "Header", value: (h) => h.path, render: (h) => <span className="mono" title={h.path}><Name parts={pathParts(h.spelled ?? h.path)} /></span> },
         {
           id: "own", label: "Time", num: true, bar: true,
-          title: "The front end's time for the header, without the files it includes (reading it, its functions' bodies and what it declares; blue), and optimizing the functions defined in it (orange); not the instances of templates its lines request, which are where they are requested first; summed over units; rows do not overlap",
+          title: "Preprocessing and parsing the header, without the files it includes (reading it, its functions' bodies and what it declares; blue), and optimizing the functions defined in it (orange); not the instances of templates its lines request, which are where they are requested first; summed over units; rows do not overlap",
           value: time,
           parts: (h) => [{ value: h.front_ns, tone: "front" }, { value: h.passes_ns, tone: "back" }],
           render: (h) => partlyEstimated(time(h), h.est_ns, h.est_samples),
@@ -341,7 +344,7 @@ function Requests() {
         },
         {
           id: "brings", label: "Requested", num: true, bar: true,
-          title: "The instances of templates this line requests first, and all they request in turn: the front end's time for them (blue, in part estimated from samples) and optimizing those that are functions (orange), summed over units; not the line's own parsing; rows do not overlap",
+          title: "The instances of templates this line requests first, and all they request in turn: the time parsing them (blue, in part estimated from samples) and optimizing those that are functions (orange), summed over units; not the line's own parsing; rows do not overlap",
           value: brings,
           parts: (l) => [{ value: l.front_ns, tone: "front" }, { value: l.back_ns, tone: "back" }],
           render: (l) => partlyEstimated(brings(l), l.est_ns, l.samples),

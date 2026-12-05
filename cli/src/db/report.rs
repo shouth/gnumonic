@@ -40,6 +40,7 @@ pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<D
         compiler_wall_ns: b.u64("compile_ns", 0),
         compiler_cpu_ns: b.u64("cpu_ns", 0),
         gc_ns: b.u64("gc_ns", 0),
+        preprocess_ns: b.u64("preprocess_ns", 0),
         compiler_busy_ns: b.u64("busy_ns", 0),
         average_parallelism: b.float("average_parallelism", 0),
         max_parallelism: b.u64("max_parallelism", 0) as usize,
@@ -50,7 +51,7 @@ pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<D
     let u = Rows::of(
         db,
         &format!(
-            "select n.name, c.wall_ns, c.share_ns, c.preprocess_ns + c.parse_ns as front_ns, \
+            "select n.name, c.wall_ns, c.share_ns, c.preprocess_ns, c.preprocess_ns + c.parse_ns as front_ns, \
              c.peak_rss_bytes, c.errors from unit_cost c join report.unit_names n on n.unit = c.unit \
              order by c.wall_ns desc, c.unit limit {top}"
         ),
@@ -61,6 +62,7 @@ pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<D
             source: u.text("name", i),
             variant: None,
             wall_ns: u.u64("wall_ns", i),
+            preprocess_ns: u.u64("preprocess_ns", i),
             attributed_ns: u.u64("share_ns", i),
             peak_rss_bytes: u.u64("peak_rss_bytes", i),
             phases: Phase::ALL.map(|p| match p {
@@ -162,7 +164,7 @@ pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<D
     let h = Rows::of(
         db,
         &format!(
-            "select n.display as path, h.preprocess_ns + h.parse_ns as front_ns, h.est_ns, h.samples, \
+            "select n.display as path, h.preprocess_ns, h.parse_ns, h.est_ns, h.samples, \
              h.passes_ns, h.units, h.bytes from header_cost h join report.file_names n on n.file = h.file \
              order by h.own_ns desc, path limit {top}"
         ),
@@ -171,8 +173,9 @@ pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<D
         .map(|i| HeaderFact {
             path: h.text("path", i),
             units: h.u64("units", i) as usize,
+            preprocess_ns: h.u64("preprocess_ns", i),
             itself: Time {
-                ns: h.u64("front_ns", i),
+                ns: h.u64("parse_ns", i),
                 estimated_ns: h.u64("est_ns", i),
                 samples: h.u64("samples", i),
             },

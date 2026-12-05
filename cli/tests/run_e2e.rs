@@ -397,7 +397,11 @@ fn check_capture(cxx: &Path) {
     assert!(report.status.success());
     let text = String::from_utf8_lossy(&report.stdout);
     assert!(text.contains("Compile time by phase"), "{text}");
-    assert!(text.contains("frontend"), "{text}");
+    // GCC's frontend phase as reading files and parsing.
+    assert!(
+        text.contains("preprocessing") && text.contains("parsing"),
+        "{text}"
+    );
 
     // The session's data, queried.
     let query = |sql: &str| -> String {
@@ -685,10 +689,7 @@ fn check_serve(dir: &Path) {
         }
     };
     for below in [
-        format!(
-            "compile?unit={}&below=front/pre&depth=1",
-            first("units", "unit")
-        ),
+        format!("compile?unit={}&below=pre&depth=1", first("units", "unit")),
         format!(
             "requests?below=function:{}&depth=1",
             first("functions", "function")

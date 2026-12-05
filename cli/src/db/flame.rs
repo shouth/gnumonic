@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The compile time as a tree, as the flame chart and the bars show it: the
-// phases; in the front end and optimization, the files the time is caused
+// phases; in parsing and optimization, the files the time is caused
 // in, the functions in them and their lines, and the way from a line to
 // what it requests; the passes; and what a unit read by #include.
 //
@@ -115,7 +115,7 @@ pub struct Node {
     pub more: bool,
     /// Of a node that stands for several left out ("N others"): how many.
     pub count: Option<i64>,
-    /// Of a chain of requests: of `ns`, the front end's and optimization's.
+    /// Of a chain of requests: of `ns`, parsing's and optimization's.
     pub front_ns: Option<i64>,
     pub back_ns: Option<i64>,
     /// What is below it, where it is known with it.
@@ -158,7 +158,10 @@ impl Node {
 pub const WHAT: &[(&str, &str)] = &[
     ("root", "The compile time of the units"),
     ("setup", "compiler start-up"),
-    ("frontend", "preprocessing, parsing, template instantiation"),
+    (
+        "frontend",
+        "Parsing: parsing, semantic analysis, template instantiation (GCC's frontend phase but reading files)",
+    ),
     (
         "backend",
         "lowering, interprocedural analysis, optimization and code generation",
@@ -193,7 +196,7 @@ pub const WHAT: &[(&str, &str)] = &[
     ),
     (
         "undivided",
-        "What is left of the front end without preprocessing and function bodies; no samples tell what it is",
+        "What is left of parsing but function bodies; no samples tell what it is",
     ),
     (
         "whole",
@@ -218,7 +221,7 @@ pub const WHAT: &[(&str, &str)] = &[
     ),
     (
         "file_back",
-        "Optimizing the functions whose bodies the front end has here: those defined in it, and the instances its lines request first",
+        "Optimizing the functions whose bodies are parsed here: those defined in it, and the instances its lines request first",
     ),
     (
         "outside_files_front",
@@ -226,7 +229,7 @@ pub const WHAT: &[(&str, &str)] = &[
     ),
     (
         "outside_files_back",
-        "Files from outside of the project, like the standard library's: optimizing the functions whose bodies the front end has there",
+        "Files from outside of the project, like the standard library's: optimizing the functions whose bodies are parsed there",
     ),
     (
         "declarations",
@@ -270,7 +273,7 @@ pub const WHAT: &[(&str, &str)] = &[
     ("request", "What a line requests"),
     (
         "request_chain",
-        "Its front end's time and optimization, with all it requests in turn",
+        "Parsing it and optimizing it, with all it requests in turn",
     ),
     (
         "requests",
@@ -988,15 +991,15 @@ fn phases(d: &RunData) -> Vec<Node> {
                 continue;
             }
             back_done = true;
-            node(
-                "back".into(),
-                "optimization and code generation",
-                "phase",
-                "backend",
-                back,
-            )
+            node("back".into(), "optimization", "phase", "backend", back)
         } else if phase == "frontend" {
-            node("front".into(), "front end", "phase", "frontend", *ns)
+            // Reading files, and parsing: the rest of the phase.
+            let pre = preprocessing(d);
+            let read = pre.as_ref().map_or(0, |p| p.ns);
+            if let Some(pre) = pre.filter(|p| p.ns > 0) {
+                out.push(pre);
+            }
+            node("front".into(), "parsing", "phase", "frontend", *ns - read)
         } else {
             let what = if WHAT.iter().any(|w| w.0 == phase) {
                 phase.as_str()
@@ -1029,8 +1032,9 @@ fn part_node(d: &RunData, at: &str, p: &PartRow) -> Node {
     }
 }
 
-fn front_end(d: &RunData, ns: i64) -> Vec<Node> {
-    let mut kids = Vec::new();
+/// Reading files, of GCC's frontend phase: the project's headers and those
+/// from outside; of one unit, what it read by #include.
+fn preprocessing(d: &RunData) -> Option<Node> {
     let read: Vec<&PartRow> = d
         .parts
         .iter()
@@ -1038,24 +1042,28 @@ fn front_end(d: &RunData, ns: i64) -> Vec<Node> {
             p.phase == "front" && (p.part == "project headers" || p.part == "headers from outside")
         })
         .collect();
-    if !read.is_empty() {
-        let mut pre = node(
-            "front/pre".into(),
-            "preprocessing",
-            "part",
-            "preprocessing",
-            read.iter().map(|p| p.ns).sum(),
-        );
-        if d.run.is_empty() {
-            pre.children = Some(read.iter().map(|p| part_node(d, "front/pre", p)).collect());
-        } else {
-            pre.opens = true;
-        }
-        kids.push(pre);
+    if read.is_empty() {
+        return None;
     }
-    let first = kids.len();
-    kids.extend(files(d, "front"));
-    let end = kids.len();
+    let mut pre = node(
+        "pre".into(),
+        "preprocessing",
+        "phase",
+        "preprocessing",
+        read.iter().map(|p| p.ns).sum(),
+    );
+    if d.run.is_empty() {
+        pre.children = Some(read.iter().map(|p| part_node(d, "pre", p)).collect());
+    } else {
+        pre.opens = true;
+    }
+    Some(pre)
+}
+
+/// Parsing: GCC's frontend phase but reading files.
+fn front_end(d: &RunData, ns: i64) -> Vec<Node> {
+    let mut kids = files(d, "front");
+    let files_end = kids.len();
     kids.extend(
         d.parts
             .iter()
@@ -1071,7 +1079,7 @@ fn front_end(d: &RunData, ns: i64) -> Vec<Node> {
     );
     // What rounding the samples' parts loses goes to the largest file of the project.
     let left = ns - kids.iter().map(|k| k.ns).sum::<i64>();
-    let largest = (first..end)
+    let largest = (0..files_end)
         .filter(|&i| kids[i].kind == "header")
         .max_by_key(|&i| kids[i].ns);
     if let Some(i) = largest
@@ -1284,8 +1292,8 @@ struct ChainRow {
 }
 
 /// The ways of requests as one tree: the same instance under the same one
-/// together, wherever it was requested from; each with its front end's
-/// time and optimization's, and all below it.
+/// together, wherever it was requested from; each with parsing it and
+/// optimizing it, and all below it.
 fn chains(key: &str, label: &str, kind: &'static str, rows: &[ChainRow]) -> Node {
     struct Acc<'a> {
         row: Option<&'a ChainRow>,

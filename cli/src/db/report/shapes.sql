@@ -199,7 +199,7 @@ cross join scope_settings c
 order by 1;
 
 -- name: functions
--- Functions by their time: the front end's in their bodies and optimizing
+-- Functions by their time: parsing their bodies and optimizing
 -- them, summed over units; and the code they were compiled to.
 with code as (
   select f.function, sum(f.insns) as insns, count(distinct case when f.insns > 0 then f.unit end) as code_units,
@@ -217,7 +217,7 @@ from function_cost c left join code k on k.function = c.function
 order by 1;
 
 -- name: templates
--- Templates by the front end's time in their instances (estimated from
+-- Templates by parsing their instances (estimated from
 -- samples, without the instances they request) and optimizing those that are
 -- functions; est_ns and samples are with what they request.
 select cast(t.template as varchar) as template, t.name, cast(t.file as varchar) as file,
@@ -226,7 +226,8 @@ from template_cost t
 order by 1;
 
 -- name: headers
--- Headers by what is of them alone, over the units: the front end's (reading
+-- Headers by what is of them alone, over the units: preprocessing and
+-- parsing (reading
 -- them, their functions' bodies, what they declare; est_ns of it estimated)
 -- and optimizing their functions; one from outside also as the project
 -- includes it (<vector>).
@@ -285,7 +286,7 @@ order by 1;
 -- What a function ($function) requests over the units: the instances its
 -- lines request first, and, of an instance, those requested while it was;
 -- each way (path) with the one above it (parent, null at the top), its own
--- time in the front end (est_ns of it estimated) and optimization.
+-- time parsing (est_ns of it estimated) and optimizing.
 with mine as (
   select f.unit, f.request_node as node
   from unit_functions f join scope_units s on s.unit = f.unit

@@ -18,12 +18,16 @@ select t.*, t.preprocess_ns + t.parse_ns as front_ns, h.*, b.wall_ns, b.finished
 from scope_totals t cross join data_health h cross join build b;
 
 -- name: units
--- Every compiler unit of the build, also those the report leaves out, when it
--- ran, with its front end and optimization: for the build's timeline.
--- Compiles of a source are told apart by their options.
-with parts as (
+-- Every unit of the build, also those the report leaves out, when it ran,
+-- with its preprocessing, parsing (front_ns) and optimization phases
+-- (back_ns): for the build's timeline. Compiles of a source are told apart
+-- by their options.
+with read as (
+  select unit, sum(self_ns) as ns from include_nodes group by unit
+),
+parts as (
   select p.unit,
-         sum(case when g.stage = 'frontend' then p.ns else 0 end) as front_ns,
+         sum(case when g.stage = 'frontend' then p.ns else 0 end) as frontend_ns,
          sum(case when g.stage = 'optimization' then p.ns else 0 end) as back_ns
   from unit_phases p left join phase_stages g on g.phase = p.phase
   group by p.unit
@@ -32,11 +36,13 @@ select cast(r.unit as varchar) as unit, n.name, cast(r.source as varchar) as sou
        f.display as source_name, array_to_string(r.options, ' ') as options, r.variant,
        r.start_ns, r.end_ns, r.end_ns - r.start_ns as wall_ns, r.share_ns, r.peak_rss_bytes, r.errors,
        r.unit in (select unit from scope_units) as in_report,
-       coalesce(p.front_ns, 0) as front_ns, coalesce(p.back_ns, 0) as back_ns
+       coalesce(d.ns, 0) as preprocess_ns, coalesce(p.frontend_ns, 0) - coalesce(d.ns, 0) as front_ns,
+       coalesce(p.back_ns, 0) as back_ns
 from units r
 join report.unit_names n on n.unit = r.unit
 left join report.file_names f on f.file = r.source
 left join parts p on p.unit = r.unit
+left join read d on d.unit = r.unit
 order by r.start_ns, n.name;
 
 -- name: timevars
@@ -95,8 +101,8 @@ left join report.file_spelled sp on sp.file = h.file
 where h.file = $file;
 
 -- name: header_units
--- What of a header ($file) alone each unit took: reading it, the rest of the
--- front end for it, and optimizing its functions.
+-- What of a header ($file) alone each unit took: reading it, parsing it, and
+-- optimizing its functions.
 with own as (
   select i.unit, sum(i.self_ns) as front_ns, cast(0 as bigint) as back_ns
   from include_nodes i join scope_units s on s.unit = i.unit
@@ -114,7 +120,7 @@ order by 1;
 
 -- name: function
 -- A function ($function): where it is defined, its template, and over the
--- report's units its body in the front end, its optimization and its code.
+-- report's units parsing its body, its optimization and its code.
 with rows as (
   select f.* from unit_functions f join scope_units s on s.unit = f.unit
   where f.function = $function
@@ -196,9 +202,9 @@ left join report.file_names f on f.file = t.file
 where t.template = $template;
 
 -- name: template_instances
--- A template's ($template) instances over the units: the front end's time
--- processing each, without what it requests (estimated from samples), and
--- optimizing it, with the function it is where it is one.
+-- A template's ($template) instances over the units: parsing each, without
+-- what it requests (estimated from samples), and optimizing it, with the
+-- function it is where it is one.
 with nodes as (
   select q.unit, q.node, q.instance, q.est_ns, q.samples
   from request_nodes q

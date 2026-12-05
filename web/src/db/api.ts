@@ -163,7 +163,7 @@ export interface TreeRow {
   more: boolean;
   /** Of a node that stands for several left out ("N others"): how many. */
   count: number | null;
-  /** Of a chain of requests: of `ns`, the front end's and optimization's. */
+  /** Of a chain of requests: of `ns`, parsing's and optimization's. */
   front_ns: number | null;
   back_ns: number | null;
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The compile time of all units by phase, and in the front end and
+// The compile time of all units by phase, and in parsing and
 // optimization by where in the source the code is that caused it: files,
 // the functions in them and their lines, and the way from a line to what it
 // requests. The server builds the tree (cli/src/db/flame.rs): what the
@@ -69,8 +69,8 @@ export function Tree({ root, facts, initiallyOpen = frontAndBack, fill = true }:
 }
 
 /**
- * What the code of a file is the cause of, over the report's units: the front end's time for it but reading it, and
- * optimizing the functions whose bodies the front end has there.
+ * What the code of a file is the cause of, over the report's units: the time parsing it, and
+ * optimizing the functions whose bodies are parsed there.
  */
 export function FileTree({ file, label, facts }: { file: string; label: string; facts: (root: FlameNode) => ReactNode }) {
   // The file's node in a phase, as the phase's: what is below it comes with it.
@@ -82,7 +82,7 @@ export function FileTree({ file, label, facts }: { file: string; label: string; 
       return n;
     });
   const root = useAnswer(`file tree ${file} ${label}`, () =>
-    Promise.all([phase("front", "front end", "frontend", "The front end's time in the bodies"), phase("back", "optimization", "backend", "The time of the optimization passes")]).then((phases) => {
+    Promise.all([phase("front", "parsing", "frontend", "Parsing the bodies"), phase("back", "optimization", "backend", "The time of the optimization passes")]).then((phases) => {
       const kids = phases.filter((n): n is FlameNode => n !== null && n.value > 0);
       if (kids.length === 0) return null;
       const r = node(label, "root", kids.reduce((a, c) => a + c.value, 0), undefined, kids);

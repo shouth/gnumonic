@@ -17,14 +17,14 @@ export interface ListedLine {
   gloss?: string;
   front: number;
   back: number;
-  /** The front end's time is mostly estimated from samples. */
+  /** The parsing time is mostly estimated from samples. */
   estimated: boolean;
   time: string;
 }
 
 const KIND_TITLES: Record<ListedLine["kind"], string> = {
-  body: "A function whose body starts here: the front end in its body and optimizing it",
-  requests: "What this line requests first: the front end's time for it, and optimizing the functions among it",
+  body: "A function whose body starts here: parsing its body and optimizing it",
+  requests: "What this line requests first: the time parsing it, and optimizing the functions among it",
   include: "An #include: whether it read the file",
 };
 

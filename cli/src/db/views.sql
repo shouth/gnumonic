@@ -3,13 +3,13 @@
 -- What the numbers of gnumonic's reports are, as views over the tables: what
 -- one asks of, and what the reports show. A view says what its rows are and
 -- whether they overlap. Every view is of the report's units (scope_units): of
--- the whole build, the table build tells.
--- Standard SQL only, so that other engines (DuckDB) give the same results.
+-- the whole build, the table build tells. Standard SQL only, so that other
+-- engines (DuckDB) give the same results.
 --
 -- Words: self_* is without what is below in a tree, incl_* with it; own_* is
 -- what is of a thing itself (its view tells what that sums), not what it
--- brings in or requests. preprocess_* is reading files (in C++ also
--- lexing), parse_* the rest of the front end (parsing, semantic analysis,
+-- brings in or requests. preprocess_* is reading files (in C++ also lexing),
+-- parse_* the rest of GCC's frontend phase (parsing, semantic analysis,
 -- instantiating templates), passes_* what the optimization passes took,
 -- optimization_* the phases of optimization (the passes, collecting garbage,
 -- and what is between them). est_* is estimated from samples.
@@ -72,10 +72,10 @@ select * from (values ('frontend', 'frontend'), ('lowering', 'optimization'), ('
 
 -- The report's units with their wall time, their share of the build's wall
 -- time, CPU time and peak memory, and their time by stage: reading files
--- (preprocess_ns), the rest of the front end (parse_ns: in C, where the
--- front end parses as it reads, parsing the declarations is in
--- preprocess_ns), the phases of optimization; with collecting garbage and
--- gnumonic's own time in them. Rows do not overlap.
+-- (preprocess_ns), parsing (parse_ns: in C, where GCC parses as it reads,
+-- parsing the declarations is in preprocess_ns), the phases of optimization;
+-- with collecting garbage and gnumonic's own time in them. Rows do not
+-- overlap.
 create view unit_cost as
 with phases as (
   select p.unit,
@@ -163,8 +163,8 @@ from timevars t join scope_units s on s.unit = t.unit
 where t.parent is null and t.name <> 'TOTAL' and not starts_with(t.name, 'phase ')
 group by ltrim(t.name, '|');
 
--- Of each of the report's units, the functions by their own time in it: the
--- front end's in their bodies (parse_ns; not of a template's definition,
+-- Of each of the report's units, the functions by their own time in it:
+-- parsing their bodies (parse_ns; not of a template's definition,
 -- which is no code yet) and the optimization passes' on them (passes_ns); a
 -- row of unit_functions each (a function's clones are rows of their own).
 -- Measured, and rows do not overlap.
@@ -200,8 +200,8 @@ select coalesce(sum(ns), 0) as own_ns from (
   group by function having count(distinct unit) > 1
 ) t;
 
--- Templates by what processing their instances takes: the front end's time
--- at their requests, estimated from samples (self_est_ns: without what they
+-- Templates by what processing their instances takes: parsing at their
+-- requests, estimated from samples (self_est_ns: without what they
 -- request; incl_est_ns and samples: with it, each request counted once
 -- however often the template is on its way), and optimizing those that are
 -- functions, measured (passes_ns); in how many units, of how many instances,
@@ -299,7 +299,7 @@ left join on_way w on w.unit = q.unit and w.node = q.node;
 -- them: the first with a request, else the first with a body; a copy GCC made
 -- (.isra, .constprop) by its function's. None of one with no body and no
 -- optimization. With what is told there: parsing its body (parse_ns, only of
--- units that tell requests: in others the front end is not told by places)
+-- units that tell requests: in others parsing is not told by places)
 -- and optimizing it (passes_ns).
 create view unit_function_places as
 with mains as (
@@ -335,10 +335,10 @@ from placed;
 
 -- Of each file and unit: what is of the file itself, as including it brings it
 -- (not the instances its lines request, which are where they are requested
--- first): the front end's time in its functions' bodies, measured, and at
+-- first): parsing its functions' bodies, measured, and at
 -- its declarations, estimated from samples outside of bodies (parse_ns, est_ns
 -- of it estimated from samples); and optimizing its functions (passes_ns). Of
--- units whose front end is told by files (C++); in others only optimizing.
+-- units whose parsing is told by files (C++); in others only optimizing.
 -- Rows do not overlap.
 create view file_itself as
 select t.unit, t.file, sum(t.parse_ns) as parse_ns, sum(t.est_ns) as est_ns, sum(t.samples) as samples,
@@ -419,7 +419,7 @@ join files f on f.file = read.file
 where f.kept = 'changed' and f.file in (select file from project_files);
 
 -- The compile time of the report's units by where in the source the code is
--- that caused it, in the front end ('parse': function bodies, measured, and
+-- that caused it, in parsing ('parse': function bodies, measured, and
 -- what samples tell outside of them, estimated) and in optimization
 -- ('passes': the passes on each function). Each row is placed: a function's
 -- own body or passes ('itself', the function itself), what a line requests

@@ -14,8 +14,8 @@ import { Icon } from "./ui";
 import { query, setQuery } from "../route";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-/** What is measured: units and the front end, optimization, passes, or GCC's own timers. */
-export type Tone = "unit" | "front" | "back" | "other" | "pass" | "timer";
+/** What is measured: units and preprocessing, parsing, optimization, passes, or GCC's own timers. */
+export type Tone = "unit" | "pre" | "front" | "back" | "other" | "pass" | "timer";
 
 export interface Column<T> {
   /** Of a list's, the order the server knows it by. */

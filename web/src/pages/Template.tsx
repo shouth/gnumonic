@@ -74,7 +74,7 @@ function Instances({ t }: { t: TemplateRow }) {
     <Section
       title="Its instances"
       aside={
-        <span className="head-value" title="The front end's time processing its instances (estimated from samples) and optimizing them, summed over units; without the instances they request">
+        <span className="head-value" title="Parsing its instances (estimated from samples) and optimizing them, summed over units; without the instances they request">
           {partlyEstimated(t.own_est_ns + t.passes_ns, t.own_est_ns, (t.samples * t.own_est_ns) / Math.max(t.est_ns, 1))}
         </span>
       }
@@ -82,7 +82,7 @@ function Instances({ t }: { t: TemplateRow }) {
       <SelectionBar name="all instances">
         {t.units > 0 && <Fact value={`${t.units} of ${t.all_units}`} label="units" title="Units that instantiate it or match it" />}
         {t.instances > 0 && <Fact value={t.instances} label={t.instances === 1 ? "instance" : "instances"} title="Distinct instances (with which arguments) that units instantiate" />}
-        <Fact value={part(t.own_est_ns)} label="front end" title="Processing its instances, without the instances they request; estimated from samples" />
+        <Fact value={part(t.own_est_ns)} label="parsing" title="Parsing its instances, without the instances they request; estimated from samples" />
         {t.passes_ns > 0 && <Fact value={dur(t.passes_ns)} label="optimization" title="Optimizing its instances that are functions; measured" />}
       </SelectionBar>
       {rows ? (
@@ -98,7 +98,7 @@ function Instances({ t }: { t: TemplateRow }) {
             { id: "name", label: "Instance", value: (r) => instanceName(r), render: (r) => <span className="mono"><CppName parts={functionParts(r.kind === "match" ? "matching" : instanceName(r))} /></span> },
             {
               id: "time", label: "Time", num: true, bar: true,
-              title: "The front end's time processing it, without what it requests (blue, estimated from samples), and optimizing it (orange), summed over units",
+              title: "Parsing it, without what it requests (blue, estimated from samples), and optimizing it (orange), summed over units",
               value: (r) => r.front_ns + r.back_ns,
               parts: (r) => [{ value: r.front_ns, tone: "front", hatched: true }, { value: r.back_ns, tone: "back" }],
               render: (r) => partlyEstimated(r.front_ns + r.back_ns, r.front_ns, r.samples),
@@ -200,7 +200,7 @@ function Requests({ t, compile }: { t: TemplateRow; compile: number }) {
     <Section
       title="What its instances request"
       aside={
-        <span className="head-value" title="The instances of other templates its instances request first, and all they request in turn (an instance of it in another of it is that one's): the front end's time for them (in part estimated from samples) and optimizing those that are functions, summed over units; not its own time">
+        <span className="head-value" title="The instances of other templates its instances request first, and all they request in turn (an instance of it in another of it is that one's): the time parsing them (in part estimated from samples) and optimizing those that are functions, summed over units; not its own time">
           {dur(root.value)}
         </span>
       }
@@ -211,7 +211,7 @@ function Requests({ t, compile }: { t: TemplateRow; compile: number }) {
         initiallyOpen={(n) => n === root}
         facts={
           <>
-            <Fact value={dur(root.parts![0].value)} label="front end" title="Of it, the front end's time: instantiating, in part estimated from samples" />
+            <Fact value={dur(root.parts![0].value)} label="parsing" title="Of it, parsing: instantiating, in part estimated from samples" />
             <Fact value={dur(root.parts![1].value)} label="optimization" title="Of it, optimizing the instances that are functions" />
             <Fact value={pct(root.value, compile)} label="of compile" title="Of the wall time of all units" />
           </>

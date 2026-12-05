@@ -60,7 +60,7 @@ interface IncluderRow {
   skipped: number;
 }
 
-/** A function whose body starts at a line: its front end in it, and its optimization. */
+/** A function whose body starts at a line: parsing it, and its optimization. */
 interface Body {
   start: number;
   end: number;
@@ -75,7 +75,7 @@ const KEPT: Record<string, string> = {
   unreadable: "The session could not read it.",
 };
 
-const REQUESTED = "What this line requests first: the front end's time for the instances of templates and what they need, and optimizing the functions among them, in the units where this line requests them first";
+const REQUESTED = "What this line requests first: the time parsing the instances of templates and what they need, and optimizing the functions among them, in the units where this line requests them first";
 
 const requestTime = (r: PartRow) => partlyEstimated(r.front_ns + r.back_ns, r.est_ns, r.samples);
 
@@ -316,13 +316,13 @@ function LineBar({ file, line, data, unit, unitName, body, onClose }: { file: st
       <SelectionBar name={unit ? unitName ?? "" : "all units"} mono={!!unit}>
         {data.reading > 0 && <Fact value={dur(data.reading)} label="reading" title="Preprocessing (and lexing) the file itself, without what it includes" />}
         <Fact value={partlyEstimated(data.declarations, data.declarationsEst, data.declarationsSamples)} label="declarations" title="Parsing what the file declares and defines, outside of function bodies" />
-        <Fact value={dur(sum((b) => b.front))} label="bodies" title="The front end in the bodies of the functions defined here (those that are not instances of templates)" />
+        <Fact value={dur(sum((b) => b.front))} label="bodies" title="Parsing the bodies of the functions defined here (those that are not instances of templates)" />
         <Fact value={dur(sum((b) => b.back))} label="optimization" title="Optimizing the functions defined here, but instances of templates, which are where they are requested first" />
         <Fact
           value={dur([...data.requests.values()].reduce((a, r) => a + r.front_ns + r.back_ns, 0))}
           label="requested by its lines"
           kind="aside"
-          title="Apart from its own time: what its lines request first (the front end's time for instances of templates and what they need, and optimizing the functions among them), which depends on what was requested before"
+          title="Apart from its own time: what its lines request first (the time parsing instances of templates and what they need, and optimizing the functions among them), which depends on what was requested before"
         />
       </SelectionBar>
     );
@@ -368,7 +368,7 @@ function LineBar({ file, line, data, unit, unitName, body, onClose }: { file: st
       {r && (
         <>
           <Fact value={requestTime(r)} label="requested here" title={REQUESTED} />
-          <Fact value={partlyEstimated(r.front_ns, r.est_ns, r.samples)} label="front end" title="Of it, the front end's time for the instances and what they need" />
+          <Fact value={partlyEstimated(r.front_ns, r.est_ns, r.samples)} label="parsing" title="Of it, the time parsing the instances and what they need" />
           {r.back_ns > 0 && <Fact value={dur(r.back_ns)} label="optimization" title="Of it, optimizing the functions among them" />}
           <Fact value={r.instances} label={r.instances === 1 ? "instance" : "instances"} />
         </>
@@ -384,7 +384,7 @@ function LineBar({ file, line, data, unit, unitName, body, onClose }: { file: st
         ))}
       {b && body && (
         <>
-          <Fact value={dur(b.front)} label="its body" title={`The front end in the body of ${b.names.join(", ")} (lines ${b.start}–${b.end})`} />
+          <Fact value={dur(b.front)} label="its body" title={`Parsing the body of ${b.names.join(", ")} (lines ${b.start}–${b.end})`} />
           {b.back > 0 && <Fact value={dur(b.back)} label="optimizing it" title={`Optimizing ${b.names.join(", ")}`} />}
         </>
       )}

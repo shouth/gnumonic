@@ -8,7 +8,7 @@
 // drawn with WebGL for every view; boxes as SVG above them, on a layer that
 // moving the map only moves, drawn anew when it zooms.
 // Boxes are filled by their time, the more the stronger, by phase as elsewhere
-// (the front end, then optimization); their ground tells the kind of file.
+// (preprocessing and parsing, then optimization); their ground tells the kind of file.
 // Those of headers are hatched: they overlap, as headers include the same files. A file that is
 // selected shows the paths through it; on a file's page, a second one how it comes in through that file or leads to it.
 
@@ -651,8 +651,8 @@ function Legend({ single, pairs }: { single: boolean; pairs: boolean }) {
       </span>
       <span className="im-legend-set">
         <span className="im-legend-group">Time</span>
-        <span title={"The front end's: of a header, reading it and all it includes, their functions' bodies and what they declare" + all + ", partly estimated from samples; of a unit, compiling it but the optimization phases"}>
-          <i className="im-swatch front" /> front end
+        <span title={"Preprocessing and parsing: of a header, reading it and all it includes, their functions' bodies and what they declare" + all + ", partly estimated from samples; of a unit, compiling it but the optimization phases"}>
+          <i className="im-swatch front" /> preprocessing and parsing
         </span>
         <span title={"Optimizing the functions defined in the files, but templates' instances, which are where they are requested first" + all + "; of a unit, its optimization phases"}>
           <i className="im-swatch back" /> optimization
@@ -777,7 +777,7 @@ function Selected(p: {
         </>
       ) : (
         <>
-          <Fact value={dur(target.own)} label="itself" title={"The front end's time for it, without what it includes (reading it, its functions' bodies and what it declares), and optimizing the functions defined in it" + (single ? "" : ", in all units") + "; partly estimated from samples"} />
+          <Fact value={dur(target.own)} label="itself" title={"Preprocessing and parsing it, without what it includes (reading it, its functions' bodies and what it declares), and optimizing the functions defined in it" + (single ? "" : ", in all units") + "; partly estimated from samples"} />
           <Fact value={dur(target.value)} label="with includes" title={"The same for it and all it includes" + (single ? "" : ", in all units")} />
           <Fact value={dur(target.back)} label="optimization" title="Of it with includes, optimizing the functions defined in them, but templates' instances; a function inlined into another is optimized as part of that one" />
         </>

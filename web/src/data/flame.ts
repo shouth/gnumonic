@@ -52,10 +52,10 @@ export interface FlameNode {
   parent?: FlameNode;
 }
 
-/** A part of a unit's wall time: the front end, optimization and code generation, or the other phases. */
+/** A part of a unit's wall time: preprocessing, parsing, optimization, or the other phases. */
 export interface PhasePart {
   value: number;
-  tone: "front" | "back" | "other";
+  tone: "pre" | "front" | "back" | "other";
 }
 
 

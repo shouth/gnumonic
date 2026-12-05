@@ -53,7 +53,7 @@ export function LinePage({ file, line, compile }: { file: string; line: number; 
       <Section
         title="What it requests"
         aside={
-          <span className="head-value" title="The instances of templates this line requests first, and all they request in turn: the front end's time for them (in part estimated from samples) and optimizing those that are functions, summed over units; not the line's own parsing">
+          <span className="head-value" title="The instances of templates this line requests first, and all they request in turn: the time parsing them (in part estimated from samples) and optimizing those that are functions, summed over units; not the line's own parsing">
             {partlyEstimated(all, l.est_ns, l.samples)}
           </span>
         }
@@ -66,7 +66,7 @@ export function LinePage({ file, line, compile }: { file: string; line: number; 
             facts={
               <>
                 <Fact value={`${l.units} of ${l.all_units}`} label="units" title="Units in which it requests any" />
-                <Fact value={dur(l.front_ns)} label="front end" title="Of it, the front end's time: instantiating, in part estimated from samples" />
+                <Fact value={dur(l.front_ns)} label="parsing" title="Of it, parsing: instantiating, in part estimated from samples" />
                 <Fact value={dur(l.back_ns)} label="optimization" title="Of it, optimizing the instances that are functions" />
                 <Fact value={pct(all, compile)} label="of compile" title="Of the wall time of all units" />
                 <Fact value={plural(root.children.length, "instance")} label="requested first" title="Instances it requests itself, in any unit" />

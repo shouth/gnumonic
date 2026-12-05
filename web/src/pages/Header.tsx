@@ -36,9 +36,9 @@ export function HeaderPage({ file, compile }: { file: string; compile: number })
     <div className="page">
       <PageHead kind="header" title={h.path} mono views={<FileViews times={`#/headers/${file}`} source={sourceHref(file)} shown="times" />} />
       <Section
-        title="Front end and optimization"
+        title="Preprocessing, parsing and optimization"
         aside={
-          <span className="head-value" title="The front end's time for the file, without the files it includes (reading it, its functions' bodies and what it declares), and optimizing the functions defined in it; summed over units; not the instances of templates its lines request, which are where they are requested first">
+          <span className="head-value" title="Preprocessing and parsing the file, without the files it includes (reading it, its functions' bodies and what it declares), and optimizing the functions defined in it; summed over units; not the instances of templates its lines request, which are where they are requested first">
             {partlyEstimated(own, h.est_ns, h.est_samples)}
           </span>
         }

@@ -47,7 +47,7 @@ export function IncludesAround({ file }: { file: string }) {
   );
 }
 
-/** A unit's part of something, with its parts in the front end and optimization. */
+/** A unit's part of something, with its parts in parsing and optimization. */
 export interface UnitShare {
   unit: string;
   name: string;

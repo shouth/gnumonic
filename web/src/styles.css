@@ -13,11 +13,13 @@
   --bar: #79ad88;
   --bar-off: #2a3038;
   --error: #ef6b62;
+  --ph-pre: #45b3a3;
   --ph-front: #5b92e6;
   --ph-opt: #e6994d;
   --here: #f2c94c;
   --pin: #ff6b6b;
   --ph-other: #6b737c;
+  --fl-r0: #2f8a7d; --fl-r1: #287869; --fl-r2: #379687;
   --fl-h0: #3d6aa8; --fl-h1: #345d95; --fl-h2: #4876b6;
   --fl-c0: #a8682d; --fl-c1: #96592a; --fl-c2: #b57536;
   --fl-text: #eef1f4;
@@ -143,6 +145,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .td-bar span { display: block; height: 100%; flex: none; background: var(--fill); }
 .td-bar span.hatched { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--fill) 22%, transparent), color-mix(in srgb, var(--fill) 22%, transparent) 2px, color-mix(in srgb, var(--fill) 75%, transparent) 2px, color-mix(in srgb, var(--fill) 75%, transparent) 3.5px); }
 /* What a bar measures, as in the trees. */
+.tone-pre { --fill: var(--ph-pre); }
 .tone-unit, .tone-front { --fill: var(--ph-front); }
 .tone-back { --fill: var(--ph-opt); }
 .tone-other { --fill: var(--ph-other); }
@@ -169,9 +172,13 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .fl-block { cursor: pointer; }
 .fl-block text { font-family: var(--mono); font-size: 11px; fill: var(--fl-text); pointer-events: none; }
 .fl-root { --fill: var(--ph-other); }
+.fl-pre { --fill: var(--ph-pre); }
 .fl-front { --fill: var(--ph-front); }
 .fl-back { --fill: var(--ph-opt); }
 .fl-other { --fill: var(--ph-other); }
+.fl-r0 { --fill: var(--fl-r0); }
+.fl-r1 { --fill: var(--fl-r1); }
+.fl-r2 { --fill: var(--fl-r2); }
 .fl-h0 { --fill: var(--fl-h0); }
 .fl-h1 { --fill: var(--fl-h1); }
 .fl-h2 { --fill: var(--fl-h2); }
@@ -270,7 +277,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .im-node { cursor: pointer; transition: opacity 0.12s; }
 .im-node .ground { fill: var(--bg); }
 /*
- * Its fill by phase as everywhere: the front end, then optimization. The kind of file by its ground, not an outline,
+ * Its fill by phase as everywhere: preprocessing and parsing, then optimization. The kind of file by its ground, not an outline,
  * which zoomed out would be all one sees. Hatched (headers'): the time overlaps other boxes', as in the lists.
  */
 /* The ground of a file's box, whatever it is (its column tells): of the page's hue, so that it looks gray beside it. */

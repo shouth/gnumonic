@@ -56,7 +56,7 @@ join report.file_names n on n.file = t.file
 where t.k = 1 and not n.project;
 
 -- Of each node of request_nodes, the bodies of the functions processed for
--- it (in the front end, of units that tell requests) and their optimization.
+-- it (parsing them, of units that tell requests) and their optimization.
 create view report.node_bodies as
 select f.unit, f.request_node as node, sum(w.parse_ns) as front_ns, sum(w.passes_ns) as back_ns
 from unit_functions f join unit_function_places w on w.unit = f.unit and w.row = f.row

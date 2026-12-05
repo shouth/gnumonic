@@ -28,7 +28,7 @@ pub struct Time {
 /// A function, as the text report lists it.
 pub struct FunctionFact {
     pub name: String,
-    /// The front end's time in its body and optimization: measured.
+    /// Parsing its body, and its optimization: measured.
     pub itself_ns: u64,
     pub units: u32,
     pub file: Option<String>,
@@ -38,10 +38,11 @@ pub struct FunctionFact {
 pub struct HeaderFact {
     pub path: String,
     pub units: usize,
-    /// The front end's time for it alone, without what it includes: reading
-    /// and the rest, estimated so much of so many samples; not the instances
-    /// its lines request. Then optimizing the functions defined in it, but
-    /// instances.
+    /// Reading it alone, without what it includes.
+    pub preprocess_ns: u64,
+    /// Parsing it: its functions' bodies and what it declares, estimated so
+    /// much of so many samples; not the instances its lines request. Then
+    /// optimizing the functions defined in it, but instances.
     pub itself: Time,
     pub back_ns: u64,
     pub bytes: Option<u64>,
@@ -50,7 +51,7 @@ pub struct HeaderFact {
 /// A template, as the text report lists it.
 pub struct TemplateFact {
     pub name: String,
-    /// The front end's time with what it requests, without, and the samples
+    /// Parsing it with what it requests, without, and the samples
     /// that tell it.
     pub ns: u64,
     pub own_ns: u64,
@@ -98,6 +99,8 @@ pub struct BuildStats {
     pub compiler_cpu_ns: u64,
     /// Time spent in GCC's garbage collector, summed over compiler processes.
     pub gc_ns: u64,
+    /// Of GCC's frontend phase, reading files (the rest is parsing).
+    pub preprocess_ns: u64,
     /// Time during which at least one compiler process was running.
     pub compiler_busy_ns: u64,
     /// Average number of compiler processes running while any was running.
@@ -119,6 +122,8 @@ pub struct UnitStats {
     /// language standards), the arguments that distinguish this compile.
     pub variant: Option<String>,
     pub wall_ns: u64,
+    /// Of GCC's frontend phase, reading files (the rest is parsing).
+    pub preprocess_ns: u64,
     /// Estimated share of the build's wall time: the unit's running time with
     /// each instant divided among the compiler processes running then.
     pub attributed_ns: u64,
@@ -297,15 +302,17 @@ fn build_section(out: &mut String, summary: &Data) {
         of.map(|(_, ns)| ns).sum()
     };
     let frontend = phases(&|p| p == Phase::Frontend);
+    let parsing = frontend.saturating_sub(b.preprocess_ns);
     let backend = phases(&Phase::is_optimization);
     let other = b.compiler_wall_ns.saturating_sub(frontend + backend);
     rows.push(vec![
         "compile time".into(),
         format!(
-            "{} in total ({} CPU): front end {}, optimization and code generation {}, other {}",
+            "{} in total ({} CPU): preprocessing {}, parsing {}, optimization {}, other {}",
             duration(b.compiler_wall_ns),
             duration(b.compiler_cpu_ns),
-            percent(frontend, b.compiler_wall_ns),
+            percent(b.preprocess_ns, b.compiler_wall_ns),
+            percent(parsing, b.compiler_wall_ns),
             percent(backend, b.compiler_wall_ns),
             percent(other, b.compiler_wall_ns)
         ),
@@ -349,6 +356,9 @@ fn units_section(out: &mut String, summary: &Data, top: usize) {
         .take(top)
         .map(|u| {
             let front_end = u.phases.iter().find(|(p, _)| *p == Phase::Frontend);
+            let parsing = front_end
+                .map_or(0, |(_, ns)| *ns)
+                .saturating_sub(u.preprocess_ns);
             vec![
                 format!(
                     "{}{}",
@@ -357,15 +367,23 @@ fn units_section(out: &mut String, summary: &Data, top: usize) {
                 ),
                 duration(u.wall_ns),
                 percent(u.attributed_ns, b.wall_ns),
-                percent(front_end.map_or(0, |(_, ns)| *ns), u.wall_ns),
+                percent(u.preprocess_ns, u.wall_ns),
+                percent(parsing, u.wall_ns),
                 bytes(u.peak_rss_bytes),
             ]
         })
         .collect();
     table(
         out,
-        &["unit", "wall", "share*", "front end", "peak RSS"],
-        &[false, true, true, true, true],
+        &[
+            "unit",
+            "wall",
+            "share*",
+            "preprocessing",
+            "parsing",
+            "peak RSS",
+        ],
+        &[false, true, true, true, true, true],
         &rows,
     );
     let _ = writeln!(
@@ -377,16 +395,32 @@ fn units_section(out: &mut String, summary: &Data, top: usize) {
 fn phases_section(out: &mut String, summary: &Data) {
     let b = &summary.build;
     let _ = writeln!(out, "\nCompile time by phase (all units)");
+    let row = |name: &str, ns: u64, about: &str| {
+        vec![
+            name.to_owned(),
+            percent(ns, b.compiler_wall_ns),
+            duration(ns),
+            about.to_owned(),
+        ]
+    };
+    // GCC's frontend phase as reading files and parsing.
     let rows: Vec<Vec<String>> = summary
         .phases
         .iter()
-        .map(|&(phase, ns)| {
-            vec![
-                phase.name().to_owned(),
-                percent(ns, b.compiler_wall_ns),
-                duration(ns),
-                phase.description().to_owned(),
-            ]
+        .flat_map(|&(phase, ns)| match phase {
+            Phase::Frontend => vec![
+                row(
+                    "preprocessing",
+                    b.preprocess_ns,
+                    "reading files: preprocessing and lexing",
+                ),
+                row(
+                    "parsing",
+                    ns.saturating_sub(b.preprocess_ns),
+                    "parsing, semantic analysis, template instantiation",
+                ),
+            ],
+            _ => vec![row(phase.name(), ns, phase.description())],
         })
         .collect();
     table(
@@ -460,7 +494,7 @@ fn passes_section(out: &mut String, summary: &Data, top: usize) {
 }
 
 fn functions_section(out: &mut String, facts: &Data, top: usize) {
-    let _ = writeln!(out, "\nFunctions (front end and optimization, all units)");
+    let _ = writeln!(out, "\nFunctions (parsing and optimization, all units)");
     let rows: Vec<Vec<String>> = facts
         .functions
         .iter()
@@ -482,14 +516,14 @@ fn functions_section(out: &mut String, facts: &Data, top: usize) {
     );
     let _ = writeln!(
         out,
-        "  the front end's time in its body, and its optimization; measured, and rows do not overlap"
+        "  parsing its body, and its optimization; measured, and rows do not overlap"
     );
 }
 
 fn templates_section(out: &mut String, facts: &Data, top: usize) {
     let _ = writeln!(
         out,
-        "\nTemplates (front end and optimization of their instances, all units)"
+        "\nTemplates (parsing and optimization of their instances, all units)"
     );
     let rows: Vec<Vec<String>> = facts
         .templates
@@ -518,7 +552,7 @@ fn templates_section(out: &mut String, facts: &Data, top: usize) {
         &[
             "template",
             "time",
-            "front end",
+            "parsing",
             "optimization",
             "units",
             "instances",
@@ -537,7 +571,7 @@ fn templates_section(out: &mut String, facts: &Data, top: usize) {
 fn headers_section(out: &mut String, facts: &Data, top: usize) {
     let _ = writeln!(
         out,
-        "\nHeaders included by the project (front end and optimization, all units)"
+        "\nHeaders included by the project (preprocessing, parsing and optimization, all units)"
     );
     let rows: Vec<Vec<String>> = facts
         .headers
@@ -545,12 +579,13 @@ fn headers_section(out: &mut String, facts: &Data, top: usize) {
         .take(top)
         .map(|h| {
             let all = Time {
-                ns: h.itself.ns + h.back_ns,
+                ns: h.preprocess_ns + h.itself.ns + h.back_ns,
                 ..h.itself
             };
             vec![
                 h.path.clone(),
                 time(all),
+                duration(h.preprocess_ns),
                 time(h.itself),
                 duration(h.back_ns),
                 h.units.to_string(),
@@ -563,12 +598,13 @@ fn headers_section(out: &mut String, facts: &Data, top: usize) {
         &[
             "header",
             "time",
-            "front end",
+            "preprocessing",
+            "parsing",
             "optimization",
             "units",
             "size",
         ],
-        &[false, true, true, true, true, true],
+        &[false, true, true, true, true, true, true],
         &rows,
     );
     let _ = writeln!(

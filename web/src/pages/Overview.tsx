@@ -62,6 +62,7 @@ interface UnitRow {
   end_ns: number;
   errors: boolean;
   in_report: boolean;
+  preprocess_ns: number;
   front_ns: number;
   back_ns: number;
 }
@@ -147,16 +148,17 @@ function unitsTree(units: UnitRow[], wall: number): FlameNode {
     const n = node(r.name, "unit", r.end_ns - r.start_ns, i);
     n.link = `#/units/${r.unit}`;
     n.parts = [
+      { value: r.preprocess_ns, tone: "pre" },
       { value: r.front_ns, tone: "front" },
       { value: r.back_ns, tone: "back" },
-      { value: Math.max(0, r.end_ns - r.start_ns - r.front_ns - r.back_ns), tone: "other" },
+      { value: Math.max(0, r.end_ns - r.start_ns - r.preprocess_ns - r.front_ns - r.back_ns), tone: "other" },
     ];
     return n;
   };
   const byValue = (a: FlameNode, b: FlameNode) => b.value - a.value;
   const together = (label: string, kind: "source" | "group", children: FlameNode[], title: string) => {
     const n = node(label, kind, children.reduce((a, c) => a + c.value, 0), undefined, children.sort(byValue));
-    n.parts = (["front", "back", "other"] as const).map((tone, i) => ({ tone, value: children.reduce((a, c) => a + (c.parts?.[i].value ?? 0), 0) }));
+    n.parts = (["pre", "front", "back", "other"] as const).map((tone, i) => ({ tone, value: children.reduce((a, c) => a + (c.parts?.[i].value ?? 0), 0) }));
     n.summed = true;
     n.title = title;
     return n;

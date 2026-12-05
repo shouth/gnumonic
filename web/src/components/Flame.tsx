@@ -115,7 +115,7 @@ export function Flame({ root, selected, onSelect, hovered, onHover, version = 0 
               onMouseEnter={() => onHover(n)}
             >
               <rect x={x0} y={n.depth * ROW - shownTop} width={Math.max(w - 1, 0.5)} height={ROW - 1} fill={n.kind === "rest" ? "url(#fl-hatch)" : undefined} />
-              {/* Of the front end and optimization together: optimization's part in its color, on the right. */}
+              {/* Of parsing and optimization together: optimization's part in its color, on the right. */}
               {n.parts && n.kind !== "rest" && (() => {
                 const back = n.parts.find((q) => q.tone === "back")?.value ?? 0;
                 const bw = n.value > 0 ? ((w - 1) * back) / n.value : 0;
@@ -166,11 +166,16 @@ function hash(s: string): number {
   return Math.abs(h);
 }
 
-/** Whether a block is of optimization: the phase it is in. */
-function inBack(n: FlameNode): boolean {
+/** The phase a block is in. */
+function phaseOf(n: FlameNode): string | number | undefined {
   let a = n.parent;
   while (a && a.kind !== "phase") a = a.parent;
-  return a?.ref === "backend";
+  return a?.ref;
+}
+
+/** Whether a block is of optimization: the phase it is in. */
+function inBack(n: FlameNode): boolean {
+  return phaseOf(n) === "backend";
 }
 
 /** The color of a block, shared with the bars of the table. */
@@ -178,12 +183,12 @@ export function colorClass(n: FlameNode): string {
   switch (n.kind) {
     case "root": return "fl-root";
     case "rest": return "fl-rest";
-    case "phase": return n.ref === "frontend" ? "fl-front" : n.ref === "backend" ? "fl-back" : "fl-other";
+    case "phase": return n.ref === "preprocessing" ? "fl-pre" : n.ref === "frontend" ? "fl-front" : n.ref === "backend" ? "fl-back" : "fl-other";
     // That of the phase it is in.
     case "part":
-    case "list": return inBack(n) ? "fl-back" : "fl-front";
+    case "list": return inBack(n) ? "fl-back" : phaseOf(n) === "preprocessing" ? "fl-pre" : "fl-front";
     case "whole": return "fl-back";
-    case "header": return (inBack(n) ? "fl-c" : "fl-h") + (hash(n.label) % 3);
+    case "header": return (inBack(n) ? "fl-c" : phaseOf(n) === "preprocessing" ? "fl-r" : "fl-h") + (hash(n.label) % 3);
     case "group":
     case "fn": return (n.parts ? "fl-h" : "fl-c") + (hash(n.label) % 3);
     case "request":
