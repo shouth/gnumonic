@@ -101,8 +101,8 @@ pub fn bake(
         "project_files",
         "report.file_names",
         "report.file_spelled",
-        "request_places",
-        "unit_function_places",
+        "report.request_places",
+        "report.unit_function_places",
         "caused",
     ])?;
     let asks = asks();

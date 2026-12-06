@@ -307,8 +307,8 @@ nodes as (
   select q.unit, q.node, q.parent, q.path_id, q.instance, q.outside_est_ns, q.outside_samples,
          not pp.on_instance as top
   from request_nodes q
-  join request_places qp on qp.unit = q.unit and qp.node = q.node
-  join request_places pp on pp.unit = q.unit and pp.node = q.parent
+  join report.request_places qp on qp.unit = q.unit and qp.node = q.node
+  join report.request_places pp on pp.unit = q.unit and pp.node = q.parent
   where qp.place_function = $function and qp.on_instance
 ),
 ways as (
@@ -366,8 +366,8 @@ with nodes as (
   select q.unit, q.node, q.parent, q.path_id, q.instance, q.outside_est_ns, q.outside_samples,
          not pp.on_instance as top
   from request_nodes q
-  join request_places qp on qp.unit = q.unit and qp.node = q.node
-  join request_places pp on pp.unit = q.unit and pp.node = q.parent
+  join report.request_places qp on qp.unit = q.unit and qp.node = q.node
+  join report.request_places pp on pp.unit = q.unit and pp.node = q.parent
   where qp.place_file = $file and qp.place_line = $line and qp.on_instance
 ),
 ways as (

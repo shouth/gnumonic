@@ -163,7 +163,7 @@ select cast(q.place_file as varchar) as file, n.display as path, q.place_line as
        sum(c.own_ns) as ns
 from unit_functions f
 join unit_function_cost c on c.unit = f.unit and c.row = f.row
-join request_places q on q.unit = f.unit and q.node = f.request_node
+join report.request_places q on q.unit = f.unit and q.node = f.request_node
 join report.unit_names rn on rn.unit = f.unit
 left join report.file_names n on n.file = q.place_file
 left join source_lines t on t.file = q.place_file and t.line = q.place_line
@@ -236,7 +236,7 @@ select cast(q.place_file as varchar) as file, n.display as path, q.place_line as
 from unit_functions f
 join unit_function_cost c on c.unit = f.unit and c.row = f.row
 join functions d on d.function = f.function
-join request_places q on q.unit = f.unit and q.node = f.request_node
+join report.request_places q on q.unit = f.unit and q.node = f.request_node
 join report.unit_names rn on rn.unit = f.unit
 left join report.file_names n on n.file = q.place_file
 left join source_lines t on t.file = q.place_file and t.line = q.place_line
@@ -289,8 +289,8 @@ with lines as (
 first as (
   select count(distinct q.instance) as first
   from request_nodes q
-  join request_places qp on qp.unit = q.unit and qp.node = q.node
-  join request_places pp on pp.unit = q.unit and pp.node = q.parent
+  join report.request_places qp on qp.unit = q.unit and qp.node = q.node
+  join report.request_places pp on pp.unit = q.unit and pp.node = q.parent
   where qp.place_file = $file and qp.place_line = $line and qp.on_instance and not pp.on_instance
 )
 select cast(l.file as varchar) as file, n.display as path, n.project, l.line, t.text, d.name as function,
@@ -393,8 +393,8 @@ firsts as (
   select qp.place_line as line, count(distinct q.instance) as instances
   from request_nodes q
   join picked k on k.unit = q.unit
-  join request_places qp on qp.unit = q.unit and qp.node = q.node
-  join request_places pp on pp.unit = q.unit and pp.node = q.parent
+  join report.request_places qp on qp.unit = q.unit and qp.node = q.node
+  join report.request_places pp on pp.unit = q.unit and pp.node = q.parent
   where qp.place_file = $file and qp.on_instance and not pp.on_instance
   group by qp.place_line
 )
@@ -406,7 +406,7 @@ select 'body' as part, f.line, max(f.end_line) as end_line,
 from unit_functions f
 join picked k on k.unit = f.unit
 join functions d on d.function = f.function
-join unit_function_places w on w.unit = f.unit and w.row = f.row
+join report.unit_function_places w on w.unit = f.unit and w.row = f.row
 where f.file = $file and w.file = $file
 group by f.line
 union all
