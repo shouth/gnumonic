@@ -73,12 +73,14 @@ create view phase_stages as
 select * from (values ('frontend', 'frontend'), ('lowering', 'optimization'), ('ipa', 'optimization'),
                       ('late_ipa', 'optimization'), ('optimize_codegen', 'optimization')) t(phase, stage);
 
--- The report's units with their wall time, their share of the build's wall
+-- The report's units with when they started and ended (from the start of the
+-- build, as in units), their wall time, their share of the build's wall
 -- time, CPU time and peak memory, and their time by stage: reading files
 -- (preprocess_ns), parsing (parse_ns: in C, where GCC parses as it reads,
 -- parsing the declarations is in preprocess_ns), the phases of optimization;
 -- with collecting garbage and gnumonic's own time in them. Rows do not
--- overlap.
+-- overlap. The units that end last are what the build waits for at its end
+-- (order by end_ns desc).
 create view unit_cost as
 with phases as (
   select p.unit,
@@ -92,7 +94,7 @@ with phases as (
 read as (
   select i.unit, sum(i.self_ns) as ns from include_nodes i join scope_units s on s.unit = i.unit group by i.unit
 )
-select r.unit, r.end_ns - r.start_ns as wall_ns, r.share_ns, r.user_ns + r.sys_ns as cpu_ns, r.peak_rss_bytes,
+select r.unit, r.start_ns, r.end_ns, r.end_ns - r.start_ns as wall_ns, r.share_ns, r.user_ns + r.sys_ns as cpu_ns, r.peak_rss_bytes,
        r.errors, coalesce(d.ns, 0) as preprocess_ns, coalesce(p.frontend_ns, 0) - coalesce(d.ns, 0) as parse_ns,
        coalesce(p.optimization_ns, 0) as optimization_ns, coalesce(p.gc_ns, 0) as gc_ns,
        coalesce(p.overhead_ns, 0) as overhead_ns
