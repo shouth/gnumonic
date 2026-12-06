@@ -83,7 +83,9 @@ export function SourcePage({ file, unit }: { file: string; unit: string }) {
   const parts = useNamed<PartRow>("source_parts", { file, unit });
   const includes = useNamed<IncludeRow>("source_includes", { file, unit });
   const includers = useNamed<IncluderRow>("source_includers", { file, unit });
-  const [line, setLine] = useState<number | null>(() => Number(query().get("line")) || null);
+  // The line a link led to (?line=) or whose number was clicked, marked; and the line selected, which starts there.
+  const [target, setTarget] = useState<number | null>(() => Number(query().get("line")) || null);
+  const [line, setLine] = useState<number | null>(target);
   // Counted up when a line is chosen from elsewhere (the list, a link), for the code to go to it.
   const [reveal, setReveal] = useState(0);
   // Shown unless hidden: "?lines=0" keeps it hidden.
@@ -92,7 +94,10 @@ export function SourcePage({ file, unit }: { file: string; unit: string }) {
     setListedState(on);
     setQuery({ lines: on ? null : "0" });
   };
-  const select = (l: number) => {
+  // Selecting is the page's own: the address keeps the line a link led to, or a click on a line's number.
+  const select = (l: number) => setLine(l);
+  const mark = (l: number) => {
+    setTarget(l);
     setLine(l);
     setQuery({ line: String(l) });
   };
@@ -102,7 +107,9 @@ export function SourcePage({ file, unit }: { file: string; unit: string }) {
   };
   useEffect(() => {
     const chosen = () => {
-      setLine(Number(query().get("line")) || null);
+      const l = Number(query().get("line")) || null;
+      setTarget(l);
+      setLine(l);
       setReveal((n) => n + 1);
     };
     window.addEventListener("hashchange", chosen);
@@ -212,7 +219,7 @@ export function SourcePage({ file, unit }: { file: string; unit: string }) {
         }
         links={
           <HeadLinks
-            scope={{ unit, units, href: (u) => sourceHref(file, u, line ?? undefined) }}
+            scope={{ unit, units, href: (u) => sourceHref(file, u, target ?? undefined) }}
             data={[
               { kind: "Header", to: f.header ? [{ href: `#/headers/${file}`, name: f.path }] : [] },
               { kind: "Unit", to: (unit ? units.filter((u) => u.unit === unit) : units.filter((u) => u.own)).map((u) => ({ href: `#/units/${u.unit}`, name: u.name })) },
@@ -251,14 +258,11 @@ export function SourcePage({ file, unit }: { file: string; unit: string }) {
                 unit={unit}
                 unitName={unitName}
                 body={chosen}
-                onClose={() => {
-                  setLine(null);
-                  setQuery({ line: null });
-                }}
+                onClose={() => setLine(null)}
               />
             </div>
             <div className="source-code">
-              <SourceView text={data.text} notes={view.notes} marked={view.marked} line={line} body={chosen} reveal={reveal} onSelect={select} links={view.links} />
+              <SourceView text={data.text} notes={view.notes} marked={view.marked} target={target} line={line} body={chosen} reveal={reveal} onSelect={select} onTarget={mark} links={view.links} />
               {listed && <LineList rows={view.rows} line={line} onPick={pick} />}
             </div>
           </Section>

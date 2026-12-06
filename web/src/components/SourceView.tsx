@@ -32,12 +32,16 @@ export interface SourceViewProps {
   notes: Map<number, LineNote>;
   /** The lines the report tells of, marked by what it tells: what they request, the files they include, the bodies they start. */
   marked: Map<number, MarkKind[]>;
+  /** The line a link led to: marked apart from the one selected. */
+  target: number | null;
   /** The line selected, and the body around it (shown as one). */
   line: number | null;
   body: BodyRange | null;
   /** Changed when the line is chosen from elsewhere: the view goes to it. */
   reveal: number;
   onSelect: (line: number) => void;
+  /** A click on a line's number: that line is to be marked, as a link to it would. */
+  onTarget: (line: number) => void;
   /** Of #include lines: where the file they name is shown, which a click on its name goes to. */
   links?: Map<number, { href: string; title: string }>;
 }
@@ -167,11 +171,12 @@ function decorations(p: SourceViewProps, doc: EditorState["doc"], select: (line:
   const builder = new RangeSetBuilder<Decoration>();
   const lines = new Set<number>([...p.notes.keys(), ...(p.links?.keys() ?? [])]);
   if (p.line !== null) lines.add(p.line);
+  if (p.target !== null) lines.add(p.target);
   if (p.body) for (let l = p.body.start; l <= Math.min(p.body.end, doc.lines); l++) lines.add(l);
   for (const number of [...lines].sort((a, b) => a - b)) {
     if (number < 1 || number > doc.lines) continue;
     const line = doc.line(number);
-    const classes = [number === p.line ? "sv-line-chosen" : "", p.body && number >= p.body.start && number <= p.body.end ? "sv-line-body" : ""].filter(Boolean).join(" ");
+    const classes = [number === p.target ? "sv-line-target" : "", number === p.line ? "sv-line-chosen" : "", p.body && number >= p.body.start && number <= p.body.end ? "sv-line-body" : ""].filter(Boolean).join(" ");
     if (classes) builder.add(line.from, line.from, Decoration.line({ class: classes }));
     const link = p.links?.get(number);
     const name = link && includedName(line.text);
@@ -211,7 +216,14 @@ export function SourceView(p: SourceViewProps) {
     const state = EditorState.create({
       doc: p.text,
       extensions: [
-        lineNumbers(),
+        lineNumbers({
+          domEventHandlers: {
+            mousedown: (v, line) => {
+              props.current.onTarget(v.state.doc.lineAt(line.from).number);
+              return true;
+            },
+          },
+        }),
         annotations.current.of([]),
         drawSelection(),
         EditorState.readOnly.of(true),
@@ -250,7 +262,7 @@ export function SourceView(p: SourceViewProps) {
     if (!v) return;
     const doc = v.state.doc;
     v.dispatch({ effects: annotations.current.reconfigure([marks(p), decorations(p, doc, (line) => props.current.onSelect(line))]) });
-  }, [p.text, p.notes, p.marked, p.line, p.body, p.links]);
+  }, [p.text, p.notes, p.marked, p.target, p.line, p.body, p.links]);
   // To the line chosen from elsewhere: when the view is made, and when told.
   useEffect(() => {
     const v = view.current;

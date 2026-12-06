@@ -442,6 +442,11 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .sv-note:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .cm-line.sv-line-body { background: var(--line-2); }
 .cm-line.sv-line-chosen { background: var(--accent-soft); }
+/* The line a link led to: marked at its left, whichever line is selected. */
+.cm-line.sv-line-target { box-shadow: inset 3px 0 0 var(--here); }
+.source-view .cm-lineNumbers .cm-gutterElement { cursor: pointer; }
+.source-view .cm-lineNumbers .cm-gutterElement:hover { color: var(--here); }
+.cm-line.sv-line-target:not(.sv-line-chosen) { background: color-mix(in oklab, var(--here) 10%, transparent); }
 .source-bar .im-bar { min-height: 66px; }
 .source-bar .im-open { min-width: 0; justify-content: flex-end; }
 /* Plain links, as a selection's names are elsewhere, each with the icon of its kind in the list of lines. */
