@@ -780,11 +780,24 @@ fn notes(out: &mut String, summary: &Data) {
 // ---------------------------------------------------------------------------
 // Formatting
 
+/// A unit by its source, and what tells it apart from other compiles of
+/// the same source, cut so that the source stays in view.
 fn unit_name(u: &UnitStats) -> String {
     match &u.variant {
-        Some(variant) => format!("{} [{variant}]", u.source),
+        Some(variant) => format!("{} [{}]", u.source, truncate_back(variant, MAX_VARIANT)),
         None => u.source.clone(),
     }
+}
+
+const MAX_VARIANT: usize = 24;
+
+/// Shorten from the back, keeping the start.
+fn truncate_back(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        return s.to_owned();
+    }
+    let head: String = s.chars().take(max - 3).collect();
+    format!("{head}...")
 }
 
 /// Keep the file name and line of a location ("/usr/include/c++/13/bits/stl_map.h:524"

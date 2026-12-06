@@ -51,25 +51,38 @@ pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<D
     let u = Rows::of(
         db,
         &format!(
-            "select n.name, c.wall_ns, c.share_ns, c.preprocess_ns, c.preprocess_ns + c.parse_ns as front_ns, \
+            "select n.name, r.variant, c.wall_ns, c.share_ns, c.preprocess_ns, c.preprocess_ns + c.parse_ns as front_ns, \
              c.peak_rss_bytes, c.errors from unit_cost c join report.unit_names n on n.unit = c.unit \
+             join units r on r.unit = c.unit \
              order by c.wall_ns desc, c.unit limit {top}"
         ),
     )?;
     let units = (0..u.len())
-        .map(|i| UnitStats {
-            index: i,
-            source: u.text("name", i),
-            variant: None,
-            wall_ns: u.u64("wall_ns", i),
-            preprocess_ns: u.u64("preprocess_ns", i),
-            attributed_ns: u.u64("share_ns", i),
-            peak_rss_bytes: u.u64("peak_rss_bytes", i),
-            phases: Phase::ALL.map(|p| match p {
-                Phase::Frontend => (p, u.u64("front_ns", i)),
-                _ => (p, 0),
-            }),
-            errors: u.boolean("errors", i),
+        .map(|i| {
+            // The name has what tells it apart at its end; the report shows that cut.
+            let variant = u.text_opt("variant", i);
+            let name = u.text("name", i);
+            let source = match &variant {
+                Some(v) => name
+                    .strip_suffix(&format!(" [{v}]"))
+                    .unwrap_or(&name)
+                    .to_owned(),
+                None => name,
+            };
+            UnitStats {
+                index: i,
+                source,
+                variant,
+                wall_ns: u.u64("wall_ns", i),
+                preprocess_ns: u.u64("preprocess_ns", i),
+                attributed_ns: u.u64("share_ns", i),
+                peak_rss_bytes: u.u64("peak_rss_bytes", i),
+                phases: Phase::ALL.map(|p| match p {
+                    Phase::Frontend => (p, u.u64("front_ns", i)),
+                    _ => (p, 0),
+                }),
+                errors: u.boolean("errors", i),
+            }
         })
         .collect();
 

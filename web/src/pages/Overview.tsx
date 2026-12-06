@@ -13,7 +13,7 @@ import { Includes, Timers } from "./shared";
 import { Timeline, type TimelineUnit } from "../components/Timeline";
 import { Fact, Section } from "../components/ui";
 import { node, withParents, type FlameNode } from "../data/flame";
-import { bytes, dur, pct, plural } from "../format";
+import { bytes, clampTail, dur, pct, plural } from "../format";
 
 /** The query "build": the build as a whole. */
 export interface BuildRow {
@@ -184,7 +184,9 @@ function unitsTree(units: UnitRow[], wall: number): FlameNode {
         : [...sets.values()].map((list, k) => {
             const own = options[k].filter((o) => !options.every((x) => x.includes(o)));
             const label = own.join(" ") || (named ? "without these options" : "another compiler or order of options");
-            return together(`${label} · ${plural(list.length, "unit")}`, "group", list.map((i) => unit(units[i], i)), "Units with the same compiler and options, named by the options not all units of the source have; the sum of their wall times");
+            const g = together(`${clampTail(label)} · ${plural(list.length, "unit")}`, "group", list.map((i) => unit(units[i], i)), "Units with the same compiler and options, named by the options not all units of the source have; the sum of their wall times");
+            if (clampTail(label) !== label) g.name = `${label} · ${plural(list.length, "unit")}`;
+            return g;
           });
     const same = sets.size === 1 ? " with the same options" : "";
     rows.push(together(`${units[all[0]].source_name} · ${plural(all.length, "unit")}${same}`, "source", children, "A source compiled several times; the sum of the wall times of its units"));

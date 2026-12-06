@@ -66,6 +66,11 @@ export function functionParts(name: string): NameParts {
   return end > 0 ? [name.slice(0, start), rest.slice(0, end), rest.slice(end)] : [name.slice(0, start), rest, ""];
 }
 
+/** Cut from the back, to `max` characters with "…": what tells a unit apart, say, which can be all its options. */
+export function clampTail(text: string, max = 32): string {
+  return text.length <= max ? text : text.slice(0, max - 1) + "…";
+}
+
 /** A path, and what a unit is told apart by: "dir/a.cc [variant]". */
 export function pathParts(path: string): NameParts {
   const at = path.indexOf(" [");

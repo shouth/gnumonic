@@ -4,7 +4,7 @@ import { baked } from "../db/api";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { PLACEHOLDER, prettyName, reservedParts } from "../names";
-import type { NameParts } from "../format";
+import { clampTail, type NameParts } from "../format";
 
 export function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
   return (
@@ -128,11 +128,18 @@ export function NotFound() {
 /** A name that gives up what is around it first when there is no room. */
 export function Name({ parts }: { parts: NameParts }) {
   const [pre, core, post] = parts;
+  // What tells a unit apart (" [-Wall -Wextra ...]") can be all its options: shown cut, whole on hover.
+  const bracket = post.startsWith(" [") && post.endsWith("]") ? post.slice(2, -1) : null;
+  const shown = bracket !== null ? ` [${clampTail(bracket)}]` : post;
   return (
     <span className="nm">
       {pre && <span className="nm-pre">{pre}</span>}
       <span className="nm-core">{core}</span>
-      {post && <span className="nm-post">{post}</span>}
+      {post && (
+        <span className="nm-post" title={shown !== post ? bracket ?? undefined : undefined}>
+          {shown}
+        </span>
+      )}
     </span>
   );
 }
