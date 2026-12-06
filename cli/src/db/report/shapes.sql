@@ -149,11 +149,10 @@ itself as (
   select file, sum(read_ns) as read_ns, sum(parse_ns) as parse_ns, sum(passes_ns) as passes_ns from own group by file
 ),
 below as (
-  select r.file, sum(o.read_ns) as read_ns, sum(o.parse_ns) as parse_ns, sum(o.passes_ns) as passes_ns
-  from include_reach r
-  join own o on o.unit = r.unit and o.file = r.below
-  where r.file in (select file from map) and r.unit in (select unit from picked)
-  group by r.file
+  select c.file, sum(c.preprocess_ns) as read_ns, sum(c.parse_ns) as parse_ns, sum(c.passes_ns) as passes_ns
+  from report.unit_reach_cost c
+  where c.file in (select file from map) and c.unit in (select unit from picked)
+  group by c.file
 ),
 units_of as (
   select r.source as file,

@@ -2,8 +2,8 @@
 --
 -- Views that the reports are made of, not what their numbers are: names as
 -- shown, the include map's edges, the parts of the trees of requests. They
--- are over the views of views.sql, in the schema report; gnumonic schema
--- does not tell of them.
+-- are over the views of views.sql, and those may read them, in the schema
+-- report; gnumonic schema does not tell of them.
 
 -- Files as reports show them: relative to the project's directory when below
 -- it; and whether they are of the project.
@@ -74,3 +74,24 @@ join request_places qp on qp.unit = q.unit and qp.node = q.node
 left join request_nodes p on p.unit = q.unit and p.node = q.parent
 left join request_places pp on pp.unit = p.unit and pp.node = p.node
 where qp.on_instance;
+
+-- Of each of the report's units and each file it read: what the file brings
+-- in that unit, the file and the files reached from its #include directives
+-- (include_reach, also by those that read nothing), each with all that is of
+-- it there: reading it (include_nodes.self_ns), parsing and optimizing what
+-- is of it (file_itself). What the include map and header_reach_cost tell.
+create view report.unit_reach_cost as
+with own as (
+  select unit, file, sum(read_ns) as read_ns, sum(parse_ns) as parse_ns, sum(passes_ns) as passes_ns from (
+    select i.unit, i.file, i.self_ns as read_ns, 0 as parse_ns, 0 as passes_ns
+    from include_nodes i join scope_units s on s.unit = i.unit
+    union all
+    select t.unit, t.file, 0, t.parse_ns, t.passes_ns from file_itself t
+  ) x group by unit, file
+)
+select r.unit, r.file, count(*) as files, coalesce(sum(o.read_ns), 0) as preprocess_ns,
+       coalesce(sum(o.parse_ns), 0) as parse_ns, coalesce(sum(o.passes_ns), 0) as passes_ns
+from include_reach r
+join scope_units s on s.unit = r.unit
+left join own o on o.unit = r.unit and o.file = r.below
+group by r.unit, r.file;

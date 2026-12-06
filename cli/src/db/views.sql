@@ -408,6 +408,28 @@ left join itself i on i.file = h.file
 where h.file in (select file from by_project)
   and h.file not in (select file from sources);
 
+-- The headers of header_cost with what they bring: each, and the files
+-- reached from its #include directives (also by those that read nothing: a
+-- file read before under its guard counts here too), with all that is of
+-- them, summed over the report's units: reading them (preprocess_ns),
+-- parsing and optimizing what is of them (parse_ns, passes_ns, as in
+-- file_itself), and all of it (total_ns); in how many units, how many files
+-- (itself among them). What including it brings, not what leaving it out
+-- would save. Rows overlap: headers bring the same files; do not add them up.
+create view header_reach_cost as
+with leads as (
+  select r.file, count(distinct r.below) as files
+  from include_reach r join scope_units s on s.unit = r.unit
+  group by r.file
+)
+select c.file, count(*) as units, l.files, sum(c.preprocess_ns) as preprocess_ns,
+       sum(c.parse_ns) as parse_ns, sum(c.passes_ns) as passes_ns,
+       sum(c.preprocess_ns + c.parse_ns + c.passes_ns) as total_ns
+from report.unit_reach_cost c
+join leads l on l.file = c.file
+where c.file in (select file from header_cost)
+group by c.file, l.files;
+
 -- What makes the measurements less than whole: one row.
 create view data_health as
 select

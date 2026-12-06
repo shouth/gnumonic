@@ -106,7 +106,7 @@ impl Db {
         // The reports' parts are views of a schema of their own: told apart
         // from what one asks of (information_schema has them as `report`).
         self.block(async { self.ctx.sql("create schema report").await?.collect().await })?;
-        for (name, sql) in views(VIEWS).into_iter().chain(views(PARTS)) {
+        for (name, sql) in all_views() {
             self.block(async { self.ctx.sql(&sql).await?.collect().await })
                 .with_context(|| format!("in the view {name}"))?;
         }
@@ -171,7 +171,7 @@ impl Db {
             kept.push(name);
             // A view holds the plan it was made with: made again, those over
             // this one read it as kept.
-            for (view, sql) in views(VIEWS).into_iter().chain(views(PARTS)) {
+            for (view, sql) in all_views() {
                 if kept.contains(&view.as_str()) {
                     continue;
                 }
@@ -375,6 +375,43 @@ pub fn views(text: &str) -> Vec<(String, String)> {
         }
     }
     out
+}
+
+/// The views of VIEWS and PARTS, each after those it reads: the reports'
+/// parts read the views one asks of, and these may read parts.
+fn all_views() -> Vec<(String, String)> {
+    let all: Vec<(String, String)> = views(VIEWS).into_iter().chain(views(PARTS)).collect();
+    let reads = |sql: &str, name: &str| {
+        sql.lines()
+            .filter(|l| !l.trim_start().starts_with("--"))
+            .flat_map(|l| l.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')))
+            .any(|word| word == name)
+    };
+    fn visit(
+        i: usize,
+        all: &[(String, String)],
+        reads: &dyn Fn(&str, &str) -> bool,
+        state: &mut [u8],
+        out: &mut Vec<usize>,
+    ) {
+        if state[i] != 0 {
+            return;
+        }
+        state[i] = 1;
+        for (j, (name, _)) in all.iter().enumerate() {
+            if j != i && reads(&all[i].1, name) {
+                visit(j, all, reads, state, out);
+            }
+        }
+        state[i] = 2;
+        out.push(i);
+    }
+    let mut state = vec![0; all.len()];
+    let mut order = Vec::new();
+    for i in 0..all.len() {
+        visit(i, &all, &reads, &mut state, &mut order);
+    }
+    order.into_iter().map(|i| all[i].clone()).collect()
 }
 
 /// The named queries: each after a line `-- name: <name>`, with the comment
