@@ -133,7 +133,7 @@ select cast(d.function as varchar) as function, d.name, cast(d.file as varchar) 
          as parse_units,
        (select coalesce(sum(passes_ns), 0) from rows) as passes_ns,
        (select count(distinct case when passes_ns > 0 then unit end) from rows) as passes_units,
-       (select coalesce(sum(main_ns), 0) from rows) as main_ns,
+       (select coalesce(sum(output_ns), 0) from rows) as output_ns,
        (select coalesce(sum(insns), 0) from rows) as insns,
        (select count(distinct case when insns > 0 then unit end) from rows) as code_units,
        (select coalesce(sum(inlined_copies), 0) from rows) as inlined_copies,

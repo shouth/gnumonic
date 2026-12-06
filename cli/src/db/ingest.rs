@@ -915,7 +915,7 @@ fn functions(
         t.is_template.push(is_template);
         t.file.push(file_id);
 
-        let main_ns: u64 = f
+        let output_ns: u64 = f
             .pass_times
             .iter()
             .filter(|(p, _)| r.passes.get(*p).is_some_and(|p| p.list == "rest"))
@@ -933,7 +933,7 @@ fn functions(
         t.end_line
             .push(f.body.map(|b| b.end_line as i32).filter(|&l| l > 0));
         t.passes_ns.push(ns(f.passes_ns));
-        t.main_ns.push(ns(main_ns));
+        t.output_ns.push(ns(output_ns));
         t.self_body_ns.push(f.body.map(|b| ns(b.self_ns)));
         t.incl_body_ns.push(f.body.map(|b| ns(b.inclusive_ns)));
         t.body_kind.push(f.body.map(|b| b.kind.name().to_owned()));

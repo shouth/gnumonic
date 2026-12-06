@@ -73,7 +73,8 @@ create view phase_stages as
 select * from (values ('frontend', 'frontend'), ('lowering', 'optimization'), ('ipa', 'optimization'),
                       ('late_ipa', 'optimization'), ('optimize_codegen', 'optimization')) t(phase, stage);
 
--- The report's units with when they started and ended (from the start of the
+-- The report's units, with their source (its path, and the variant that
+-- tells compiles of the same source apart), when they started and ended (from the start of the
 -- build, as in units), their wall time, their share of the build's wall
 -- time, CPU time and peak memory, and their time by stage: reading files
 -- (preprocess_ns), parsing (parse_ns: in C, where GCC parses as it reads,
@@ -94,12 +95,13 @@ with phases as (
 read as (
   select i.unit, sum(i.self_ns) as ns from include_nodes i join scope_units s on s.unit = i.unit group by i.unit
 )
-select r.unit, r.start_ns, r.end_ns, r.end_ns - r.start_ns as wall_ns, r.share_ns, r.user_ns + r.sys_ns as cpu_ns, r.peak_rss_bytes,
+select r.unit, r.source, f.path as source_path, r.variant, r.start_ns, r.end_ns, r.end_ns - r.start_ns as wall_ns, r.share_ns, r.user_ns + r.sys_ns as cpu_ns, r.peak_rss_bytes,
        r.errors, coalesce(d.ns, 0) as preprocess_ns, coalesce(p.frontend_ns, 0) - coalesce(d.ns, 0) as parse_ns,
        coalesce(p.optimization_ns, 0) as optimization_ns, coalesce(p.gc_ns, 0) as gc_ns,
        coalesce(p.overhead_ns, 0) as overhead_ns
 from units r
 join scope_units s on s.unit = r.unit
+left join files f on f.file = r.source
 left join phases p on p.unit = r.unit
 left join read d on d.unit = r.unit;
 
@@ -211,18 +213,9 @@ with parsed as (
   select function, count(distinct unit) as units, sum(parse_ns) as ns, max(parse_ns) as most
   from unit_function_cost where parse_ns > 0 group by function
 ),
-lists as (
-  select c.pass, l.name = 'all_passes' as output
-  from pass_closure c join pass_nodes l on l.pass = c.ancestor
-  where l.depth = 0
-),
 per_unit as (
-  select f.function, f.unit,
-         sum(case when l.output then 0 else f.ns end) as early_ns,
-         sum(case when l.output then f.ns else 0 end) as output_ns
-  from function_passes f
-  join scope_units s on s.unit = f.unit
-  join lists l on l.pass = f.pass
+  select f.function, f.unit, sum(f.passes_ns - f.output_ns) as early_ns, sum(f.output_ns) as output_ns
+  from unit_functions f join scope_units s on s.unit = f.unit
   group by f.function, f.unit
 ),
 early as (
@@ -343,7 +336,7 @@ group by t.unit, t.file;
 -- its own and from outside of it (project_files tells), by their own time: reading them (preprocess_ns, without what they
 -- include), what file_itself has of them (parse_ns, est_ns of it estimated
 -- from samples; passes_ns), and all of it (own_ns); summed over the report's
--- units; in how many units; their size. Rows do not overlap.
+-- units; in how many units; their path and size. Rows do not overlap.
 create view header_cost as
 with read as (
   select i.unit, i.node, i.parent, i.file, i.self_ns
@@ -368,7 +361,7 @@ itself as (
          sum(passes_ns) as passes_ns
   from file_itself group by file
 )
-select h.file, h.preprocess_ns, coalesce(i.parse_ns, 0) as parse_ns, coalesce(i.est_ns, 0) as est_ns,
+select h.file, f.path, h.preprocess_ns, coalesce(i.parse_ns, 0) as parse_ns, coalesce(i.est_ns, 0) as est_ns,
        coalesce(i.samples, 0) as samples, coalesce(i.passes_ns, 0) as passes_ns,
        h.preprocess_ns + coalesce(i.parse_ns, 0) + coalesce(i.passes_ns, 0) as own_ns,
        h.units, f.bytes
@@ -378,12 +371,12 @@ left join itself i on i.file = h.file
 where h.file in (select file from by_project)
   and h.file not in (select file from sources);
 
--- The headers of header_cost with what they bring: each, and the files
+-- The headers of header_cost (with their paths) with what they bring: each, and the files
 -- reached from its #include directives (also by those that read nothing: a
 -- file read before under its guard counts here too), with all that is of
 -- them, summed over the report's units: reading them (preprocess_ns),
 -- parsing and optimizing what is of them (parse_ns, passes_ns, as in
--- file_itself), and all of it (total_ns); in how many units, how many files
+-- file_itself), and all of it (incl_ns); in how many units, how many files
 -- (itself among them). What including it brings, not what leaving it out
 -- would save. Rows overlap: headers bring the same files; do not add them up.
 create view header_reach_cost as
@@ -392,13 +385,14 @@ with leads as (
   from include_reach r join scope_units s on s.unit = r.unit
   group by r.file
 )
-select c.file, count(*) as units, l.files, sum(c.preprocess_ns) as preprocess_ns,
+select c.file, f.path, count(*) as units, l.files, sum(c.preprocess_ns) as preprocess_ns,
        sum(c.parse_ns) as parse_ns, sum(c.passes_ns) as passes_ns,
-       sum(c.preprocess_ns + c.parse_ns + c.passes_ns) as total_ns
+       sum(c.preprocess_ns + c.parse_ns + c.passes_ns) as incl_ns
 from report.unit_reach_cost c
 join leads l on l.file = c.file
+join files f on f.file = c.file
 where c.file in (select file from header_cost)
-group by c.file, l.files;
+group by c.file, f.path, l.files;
 
 -- What makes the measurements less than whole: one row.
 create view data_health as

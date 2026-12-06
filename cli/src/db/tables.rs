@@ -392,7 +392,7 @@ table! {
         passes_ns: i64,
         /// The part of passes_ns in all_passes, where GCC optimizes and generates
         /// a function's code after looking at the whole unit.
-        main_ns: i64,
+        output_ns: i64,
         /// Parsing's time in its body, without the bodies processed while
         /// this one was and garbage collection; null without a body.
         self_body_ns: Option<i64>,

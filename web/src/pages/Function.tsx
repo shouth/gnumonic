@@ -35,7 +35,7 @@ interface FunctionRow {
   parse_units: number;
   passes_ns: number;
   passes_units: number;
-  main_ns: number;
+  output_ns: number;
   insns: number;
   code_units: number;
   inlined_copies: number;
@@ -204,7 +204,7 @@ function Times({ f, units, compile, time }: { f: FunctionRow; units: FunctionUni
             <>
               <PerUnit units={units} all={f.all_units} />
               {f.passes_ns > 0 && <Fact value={pct(f.passes_ns, compile)} label="optimizing" title="The time optimizing it, of the wall time of all units" />}
-              {f.main_ns > 0 && <Fact value={dur(f.main_ns)} label="all_passes" title="Optimizing it and generating its code, after GCC looked at the whole unit (GCC's list all_passes)" />}
+              {f.output_ns > 0 && <Fact value={dur(f.output_ns)} label="all_passes" title="Optimizing it and generating its code, after GCC looked at the whole unit (GCC's list all_passes)" />}
             </>
           }
         />
