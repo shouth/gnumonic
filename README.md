@@ -53,7 +53,7 @@ part of a build, such as your own sources without their dependencies, name its
 paths:
 
 ```sh
-gnumonic serve src --exclude src/third_party
+gnumonic serve --scope src --except src/third_party
 ```
 
 To ask questions of your own, or to let a coding agent ask them, query the

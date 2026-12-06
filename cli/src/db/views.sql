@@ -16,15 +16,16 @@
 -- parse_ns) estimated from samples: it is in that time, not to be added to
 -- it; other *_est_ns (self_est_ns) are times all estimated from samples.
 
--- Whether a file is in the paths the report is of and not in those it leaves
--- out: of every file.
+-- Of every file, whether it is in the paths the report is of (included, by
+-- --scope; all are without any) and in those it leaves out (excepted, by
+-- --except).
 create view scope_files as
 select f.file,
-       (select count(*) from scope_paths p where not p.exclude) = 0
+       (select count(*) from scope_paths p where not p.excepted) = 0
          or exists (select 1 from scope_paths p
-                    where not p.exclude and (f.path = p.path or starts_with(f.path, p.path || '/'))) as included,
+                    where not p.excepted and (f.path = p.path or starts_with(f.path, p.path || '/'))) as included,
        exists (select 1 from scope_paths p
-               where p.exclude and (f.path = p.path or starts_with(f.path, p.path || '/'))) as excluded
+               where p.excepted and (f.path = p.path or starts_with(f.path, p.path || '/'))) as excepted
 from files f;
 
 -- The units the report is of by their source: those whose source is in the
@@ -36,7 +37,7 @@ from units r
 left join scope_files s on s.file = r.source
 where (r.kind = 'build' or (select configure_checks from scope_settings))
   and (case when r.source is null then (select not has_paths from scope_settings)
-            else s.included and not s.excluded end);
+            else s.included and not s.excepted end);
 
 -- The units the report is of: those of its sources (scope_source_units), and
 -- the units that make the precompiled headers they use.
@@ -54,7 +55,7 @@ from files f
 join scope_files s on s.file = f.file
 cross join scope_settings c
 where (c.everything and starts_with(f.path, c.project_root || '/'))
-   or (not c.everything and s.included and not s.excluded
+   or (not c.everything and s.included and not s.excepted
        and (c.has_paths or starts_with(f.path, c.project_root || '/')))
 union
 select r.source from units r

@@ -74,8 +74,9 @@ enum Cmd {
     ///
     /// What is shown can be given to `gnumonic report`.
     Sources {
-        /// What to look into (default: the build).
-        path: Option<PathBuf>,
+        /// What to look into: a file or directory (default: the build).
+        #[arg(long, value_name = "PATH")]
+        scope: Option<PathBuf>,
         #[command(flatten)]
         session: SessionArg,
         /// Levels of directories.
@@ -172,12 +173,18 @@ impl SessionArg {
 /// What of a session.
 #[derive(clap::Args)]
 struct OfArgs {
-    /// Only units whose source is one of these files or in one of these
-    /// directories, which are the project then (see `gnumonic sources`).
-    paths: Vec<PathBuf>,
-    /// But not units whose source is this file or in this directory (repeatable).
+    /// What it is of: only units whose source is this file or in this
+    /// directory (repeatable; see `gnumonic sources`). That part of the
+    /// build is the project then: files elsewhere, the build's other headers
+    /// too, are from outside of it (project_files, header_cost and the lists
+    /// change with it). To compare parts of one build, filter units by their
+    /// source in SQL instead.
     #[arg(long, value_name = "PATH")]
-    exclude: Vec<PathBuf>,
+    scope: Vec<PathBuf>,
+    /// But not units whose source is this file or in this directory
+    /// (repeatable).
+    #[arg(long, value_name = "PATH")]
+    except: Vec<PathBuf>,
     #[command(flatten)]
     session: SessionArg,
 }
@@ -205,10 +212,10 @@ fn main() -> ExitCode {
             force,
         }),
         Some(Cmd::Sources {
-            path,
+            scope,
             session,
             depth,
-        }) => sources_command(path.as_deref(), &session, depth),
+        }) => sources_command(scope.as_deref(), &session, depth),
         Some(Cmd::Query { sql, format, of }) => query_command(&of, &sql, format),
         Some(Cmd::Serve {
             port,
@@ -257,12 +264,12 @@ fn query_command(
     sql: &str,
     format: gnumonic::db::query::Format,
 ) -> anyhow::Result<()> {
-    let scope = Scope::new(&std::env::current_dir()?, &of.paths, &of.exclude)?;
+    let scope = Scope::new(&std::env::current_dir()?, &of.scope, &of.except)?;
     gnumonic::db::query::run(&of.session.dir()?, &scope, sql, format)
 }
 
 fn serve_command(of: &OfArgs, port: u16, configure_checks: bool) -> anyhow::Result<()> {
-    let scope = Scope::new(&std::env::current_dir()?, &of.paths, &of.exclude)?;
+    let scope = Scope::new(&std::env::current_dir()?, &of.scope, &of.except)?;
     gnumonic::serve::run(gnumonic::serve::Args {
         session: &of.session.dir()?,
         scope,
@@ -280,7 +287,7 @@ fn baked_report(
     out: Option<PathBuf>,
 ) -> anyhow::Result<()> {
     let dir = of.session.dir()?;
-    let scope = Scope::new(&std::env::current_dir()?, &of.paths, &of.exclude)?;
+    let scope = Scope::new(&std::env::current_dir()?, &of.scope, &of.except)?;
     let _shown = gnumonic::progress::start("writing the report");
     let db = gnumonic::db::query::Db::open(&dir, &scope, configure_checks)?;
     gnumonic::db::report::check_scope(&db, &scope)?;
@@ -313,7 +320,7 @@ fn text_report(
     top: usize,
 ) -> anyhow::Result<String> {
     let dir = of.session.dir()?;
-    let scope = Scope::new(&std::env::current_dir()?, &of.paths, &of.exclude)?;
+    let scope = Scope::new(&std::env::current_dir()?, &of.scope, &of.except)?;
     let db = gnumonic::db::query::Db::open(&dir, &scope, configure_checks)?;
     gnumonic::db::report::check_scope(&db, &scope)?;
     let rows = if brief { 5 } else { top.max(1) };

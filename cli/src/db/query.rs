@@ -241,7 +241,7 @@ impl Db {
         let paths = RecordBatch::try_new(
             Arc::new(Schema::new(vec![
                 Field::new("path", DataType::Utf8, false),
-                Field::new("exclude", DataType::Boolean, false),
+                Field::new("excepted", DataType::Boolean, false),
             ])),
             vec![
                 Arc::new(StringArray::from_iter_values(
@@ -603,7 +603,7 @@ pub fn describe() -> Result<String> {
     }
     let _ = writeln!(
         first,
-        "\nSCOPE\n\nscope_paths (path, exclude) and scope_settings (project_root, everything, has_paths, configure_checks): what `gnumonic query PATH... --exclude PATH` is of.\n\nIn SQL, information_schema.tables and information_schema.columns tell the same views and tables with their columns; the views the reports are made of are in the schema report.\n"
+        "\nSCOPE\n\nscope_paths (path, excepted) and scope_settings (project_root, everything, has_paths, configure_checks): what this run of gnumonic is of, as its --scope and --except give it; not data of the session, and the views above follow it.\n\nIn SQL, information_schema.tables and information_schema.columns tell the same views and tables with their columns; the views the reports are made of are in the schema report.\n"
     );
     Ok(first + &out)
 }

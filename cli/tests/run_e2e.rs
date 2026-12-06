@@ -762,21 +762,23 @@ fn check_scope(dir: &Path) {
     for name in ["  a.cc  ", "  b.cc  ", "  c.cc  "] {
         assert!(sources.contains(name), "{sources}");
     }
-    assert!(!gnumonic(&["sources", "nothing"]).0);
+    assert!(!gnumonic(&["sources", "--scope", "nothing"]).0);
 
-    let (ok, text, err) = gnumonic(&["report", "a.cc", "b.cc", "nothing", "--exclude", "b.cc"]);
+    let (ok, text, err) = gnumonic(&[
+        "report", "--scope", "a.cc", "--scope", "b.cc", "--scope", "nothing", "--except", "b.cc",
+    ]);
     assert!(ok, "{err}");
-    assert!(text.starts_with("Report of a.cc, b.cc, nothing without b.cc\n"));
+    assert!(text.starts_with("Report of a.cc, b.cc, nothing except b.cc\n"));
     assert!(text.contains(": 1 of 3 units with GCC "), "{text}");
     assert!(text.contains("Not in this report: 2 units"));
     assert_eq!(err, "gnumonic: no compiled source is in nothing\n");
 
-    let (ok, text, _) = gnumonic(&["report", "--exclude", "b.cc", "--brief", "--out", "r.txt"]);
+    let (ok, text, _) = gnumonic(&["report", "--except", "b.cc", "--brief", "--out", "r.txt"]);
     assert!(ok && text.is_empty());
     let text = fs::read_to_string(dir.join("r.txt")).unwrap();
     assert!(text.contains(": 2 of 3 units with GCC "), "{text}");
 
-    let (ok, path, _) = gnumonic(&["report", "a.cc", "--html", "--out", "a.html"]);
+    let (ok, path, _) = gnumonic(&["report", "--scope", "a.cc", "--html", "--out", "a.html"]);
     assert!(ok && path == "a.html\n");
     // The answers asked ahead: each gzipped JSON, by its key.
     let page = fs::read_to_string(dir.join("a.html")).unwrap();
@@ -800,18 +802,19 @@ fn check_scope(dir: &Path) {
     let (ok, units, err) = gnumonic(&[
         "query",
         "select count(*) as n from scope_source_units",
+        "--scope",
         "c.cc",
         "--format",
         "csv",
     ]);
     assert!(ok && units == "n\n1\n", "{units}{err}");
 
-    let (ok, _, err) = gnumonic(&["report", "nothing"]);
+    let (ok, _, err) = gnumonic(&["report", "--scope", "nothing"]);
     assert!(
         !ok && err.contains("no compiled source is in nothing"),
         "{err}"
     );
-    let (ok, _, err) = gnumonic(&["report", "session"]);
+    let (ok, _, err) = gnumonic(&["report", "--scope", "session"]);
     assert!(!ok && err.contains("use --session session"), "{err}");
 }
 
@@ -1059,7 +1062,7 @@ fn check_cmake(cxx: &Path) {
     assert!(!text.contains("Configure checks: "), "{text}");
 
     // It is in a report of those that use it, wherever it is, and only once.
-    for args in [&["src"][..], &["--exclude", "build"]] {
+    for args in [&["--scope", "src"][..], &["--except", "build"]] {
         let text = report(args);
         assert!(
             text.contains(", and 1 precompiled header used there\n"),
@@ -1067,7 +1070,7 @@ fn check_cmake(cxx: &Path) {
         );
         assert!(text.contains(": 2 of 2 units with GCC "), "{text}");
     }
-    let text = report(&["src", "build"]);
+    let text = report(&["--scope", "src", "--scope", "build"]);
     assert!(text.starts_with("Report of src, build\n"), "{text}");
     assert!(text.contains(": 2 of 2 units with GCC "), "{text}");
 }

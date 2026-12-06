@@ -16,14 +16,14 @@ use crate::paths::{common_dir, normalize};
 #[derive(Debug, Clone, Default)]
 pub struct Scope {
     paths: Vec<Place>,
-    exclude: Vec<Place>,
+    except: Vec<Place>,
 }
 
 /// As given on the command line.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Named {
     pub paths: Vec<String>,
-    pub exclude: Vec<String>,
+    pub except: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -53,11 +53,11 @@ impl Place {
 
 impl Scope {
     /// Paths are relative to `cwd`.
-    pub fn new(cwd: &Path, paths: &[PathBuf], exclude: &[PathBuf]) -> Result<Self> {
+    pub fn new(cwd: &Path, paths: &[PathBuf], except: &[PathBuf]) -> Result<Self> {
         for path in paths {
             if cwd.join(path).join("session.json").is_file() {
                 bail!(
-                    "{0} is a session: use --session {0} (arguments are where sources are)",
+                    "{0} is a session: use --session {0} (--scope is where sources are)",
                     path.display()
                 );
             }
@@ -65,12 +65,12 @@ impl Scope {
         let places = |paths: &[PathBuf]| paths.iter().map(|p| Place::new(cwd, p)).collect();
         Ok(Scope {
             paths: places(paths),
-            exclude: places(exclude),
+            except: places(except),
         })
     }
 
     pub fn is_everything(&self) -> bool {
-        self.paths.is_empty() && self.exclude.is_empty()
+        self.paths.is_empty() && self.except.is_empty()
     }
 
     /// Whether there are paths, and not only what to leave out.
@@ -89,14 +89,14 @@ impl Scope {
     /// Whether an absolute, normalized path is in it.
     pub fn contains(&self, path: &Path) -> bool {
         (self.paths.is_empty() || self.paths.iter().any(|p| p.contains(path)))
-            && !self.exclude.iter().any(|p| p.contains(path))
+            && !self.except.iter().any(|p| p.contains(path))
     }
 
     /// The paths, also to leave out, that none of the sources is in.
     pub fn without<'a>(&'a self, sources: &'a [PathBuf]) -> impl Iterator<Item = &'a Path> {
         self.paths
             .iter()
-            .chain(&self.exclude)
+            .chain(&self.except)
             .filter(|place| !sources.iter().any(|s| place.contains(s)))
             .map(|place| place.given.as_path())
     }
@@ -120,15 +120,15 @@ impl Scope {
     /// The directories and files it is of, then those it leaves out (true), each
     /// as given and, where that is another path, without symbolic links.
     pub fn prefixes(&self) -> Vec<(PathBuf, bool)> {
-        let of = |places: &[Place], exclude: bool| -> Vec<(PathBuf, bool)> {
+        let of = |places: &[Place], except: bool| -> Vec<(PathBuf, bool)> {
             places
                 .iter()
                 .flat_map(|p| std::iter::once(p.path.clone()).chain(p.real.clone()))
-                .map(|p| (p, exclude))
+                .map(|p| (p, except))
                 .collect()
         };
         let mut all = of(&self.paths, false);
-        all.extend(of(&self.exclude, true));
+        all.extend(of(&self.except, true));
         all
     }
 
@@ -141,7 +141,7 @@ impl Scope {
         };
         (!self.is_everything()).then(|| Named {
             paths: names(&self.paths),
-            exclude: names(&self.exclude),
+            except: names(&self.except),
         })
     }
 }
@@ -152,8 +152,8 @@ impl std::fmt::Display for Named {
             true => write!(f, "everything")?,
             false => write!(f, "{}", self.paths.join(", "))?,
         }
-        if !self.exclude.is_empty() {
-            write!(f, " without {}", self.exclude.join(", "))?;
+        if !self.except.is_empty() {
+            write!(f, " except {}", self.except.join(", "))?;
         }
         Ok(())
     }
@@ -163,13 +163,13 @@ impl std::fmt::Display for Named {
 mod tests {
     use super::*;
 
-    fn scope(paths: &[&str], exclude: &[&str]) -> Scope {
+    fn scope(paths: &[&str], except: &[&str]) -> Scope {
         let all = |p: &[&str]| p.iter().map(PathBuf::from).collect::<Vec<_>>();
-        Scope::new(Path::new("/ws/x"), &all(paths), &all(exclude)).unwrap()
+        Scope::new(Path::new("/ws/x"), &all(paths), &all(except)).unwrap()
     }
 
     #[test]
-    fn sources_are_in_paths_and_not_in_excluded_ones() {
+    fn sources_are_in_paths_and_not_in_excepted_ones() {
         let everything = scope(&[], &[]);
         assert!(everything.is_everything() && everything.has_source(None));
         let s = scope(&["../src/a", "/opt/b.cc"], &["../src/a/third/"]);
