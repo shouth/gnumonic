@@ -338,9 +338,21 @@ pub fn param_values(params: &[(&str, &str)]) -> Result<datafusion::common::Param
 /// The views of a file of them: each `create view <name>` statement, with
 /// the comment lines above it, which say what it is.
 pub fn views(text: &str) -> Vec<(String, String)> {
+    // A statement ends at a line of SQL that ends with ';': not at one in
+    // the comments.
+    let mut statements = Vec::new();
+    let mut at = String::new();
+    for line in text.lines() {
+        at.push_str(line);
+        at.push('\n');
+        if !line.trim_start().starts_with("--") && line.trim_end().ends_with(';') {
+            statements.push(std::mem::take(&mut at));
+        }
+    }
+    statements.push(at);
     let mut out = Vec::new();
-    for statement in text.split(";\n") {
-        let sql = statement.trim();
+    for statement in &statements {
+        let sql = statement.trim().trim_end_matches(';');
         let body: String = sql
             .lines()
             .filter(|l| !l.trim_start().starts_with("--"))
@@ -613,6 +625,15 @@ mod tests {
     use super::*;
     use datafusion::common::ParamValues;
     use datafusion::scalar::ScalarValue;
+
+    #[test]
+    fn a_semicolon_in_a_comment_ends_no_view() {
+        let text = "-- The file's own.\n\ncreate view a as select 1 as x;\n\n-- Of b; the rest of it,\n-- and more;\ncreate view b as\nselect 2 as y;\n";
+        let got = views(text);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[1].0, "b");
+        assert_eq!(view_doc(&got[1].1), "Of b; the rest of it, and more;");
+    }
 
     #[test]
     fn parameters_are_typed_as_their_columns() {
