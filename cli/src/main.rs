@@ -93,8 +93,10 @@ enum Cmd {
     ///
     /// Notes:
     /// - Times are in nanoseconds (`_ns`). Divide by 1e9 for seconds.
-    /// - Views cover only the units in scope. Use --scope and --except to
-    ///   narrow every view to part of the build, for example to the tests.
+    /// - Views cover only the units in scope. To look at one part of the
+    ///   build, such as its tests, use --scope and --except: every view
+    ///   then covers that part only. To compare parts side by side, filter
+    ///   by unit_cost.source_path in SQL instead.
     /// - Most views identify files, functions and units by id. Join `files`
     ///   for a path (`files.path`); functions views already have `name`.
     ///   unit_cost has the source path and variant of each unit.
@@ -209,11 +211,14 @@ impl SessionArg {
 #[derive(clap::Args)]
 struct OfArgs {
     /// Only the units whose source is this file or under this directory
-    /// (repeatable; see `gnumonic sources`). This also redefines the
-    /// project: files outside these paths, including the build's other
-    /// headers, count as outside the project (this changes project_files,
-    /// header_cost and the report's lists). To compare parts of one build
-    /// side by side, filter units by their source in SQL instead.
+    /// (repeatable; see `gnumonic sources`). Use it to look at one part of
+    /// the build, such as its tests: every view then covers only that part
+    /// (repeated_functions, for example, counts only repetition among those
+    /// units). It also redefines the project: files outside these paths,
+    /// including the build's other headers, count as outside the project
+    /// (this changes project_files, header_cost and the report's lists). To
+    /// compare parts of one build side by side, filter units by their source
+    /// in SQL instead (unit_cost.source_path).
     #[arg(long, value_name = "PATH")]
     scope: Vec<PathBuf>,
     /// Leave out the units whose source is this file or under this
