@@ -1215,7 +1215,7 @@ fn in_file(d: &UnitData, phase: &'static str, file: &str, at: &str) -> Vec<Node>
                 ..node(
                     id.clone(),
                     first.function_name.clone().unwrap_or_else(|| "?".into()),
-                    if in_optimization { "fn" } else { "request" },
+                    "fn",
                     format!("function_{phase}"),
                     0,
                 )
@@ -1513,11 +1513,7 @@ fn ways(d: &UnitData, phase: &'static str, line: &Node, rows: &[WayRow]) -> Vec<
             ..node(
                 id,
                 instance_name(r.name.as_deref(), r.arguments.as_deref()),
-                if phase == "optimization" {
-                    "fn"
-                } else {
-                    "request"
-                },
+                "request",
                 what,
                 ns,
             )

@@ -184,8 +184,9 @@ export function colorClass(n: FlameNode): string {
     case "list": return inBack(n) ? "fl-optimization" : phaseOf(n) === "preprocessing" ? "fl-pre" : "fl-parse";
     case "whole": return "fl-optimization";
     case "header": return (inBack(n) ? "fl-c" : phaseOf(n) === "preprocessing" ? "fl-r" : "fl-h") + (hash(n.label) % 3);
-    case "group":
-    case "fn": return (n.parts ? "fl-h" : "fl-c") + (hash(n.label) % 3);
+    case "group": return (n.parts ? "fl-h" : "fl-c") + (hash(n.label) % 3);
+    // Of the phase it is in; on its own (a pass's functions), optimized.
+    case "fn": return (phaseOf(n) === "parsing" ? "fl-h" : "fl-c") + (hash(n.label) % 3);
     case "request":
     case "place": return (inBack(n) ? "fl-c" : "fl-h") + (hash(n.label) % 3);
     // A unit's share of what is above it is of that one's color; only on its own is it a unit as a whole.

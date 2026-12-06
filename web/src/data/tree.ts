@@ -9,7 +9,7 @@ import { node, PASS_GLOSS, type FlameKind, type FlameNode } from "./flame";
 
 function linkOf(r: TreeRow, unit: string): string | undefined {
   const units = unit ? `/units/${unit}` : "";
-  if ((r.what === "function_front" || r.what === "function_back") && r.function) return `#/functions/${r.function}`;
+  if ((r.what === "function_parse" || r.what === "function_optimization") && r.function) return `#/functions/${r.function}`;
   if (r.kind === "header" && r.file) return `#/headers/${r.file}`;
   // A report in one file has no sources.
   if (r.kind === "place" && r.file && r.line !== null && served()) return `#/sources/${r.file}${units}?line=${r.line}`;
