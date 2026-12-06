@@ -149,12 +149,9 @@ function Times({ f, units, compile, time }: { f: FunctionRow; units: FunctionUni
       return n;
     };
     const build = async () => {
-      const its = node("its body", "part", f.parse_ns);
-      its.title = byUnit ? "Parsing its body (or instantiating it), by unit" : "Parsing its body (or instantiating it)";
-      its.unitCount = f.parse_units;
-      if (byUnit) its.children = units.filter((u) => u.parse_ns > 0).map((u) => unitNode(u, u.parse_ns)).sort((a, b) => b.value - a.value);
-      const parsing = node("parsing", "phase", f.parse_ns, "parsing", [its]);
-      parsing.title = "Parsing the bodies";
+      const parsing = node("parsing", "phase", f.parse_ns, "parsing");
+      parsing.title = byUnit ? "Parsing its body (or instantiating it), by unit" : "Parsing its body (or instantiating it)";
+      if (byUnit) parsing.children = units.filter((u) => u.parse_ns > 0).map((u) => unitNode(u, u.parse_ns)).sort((a, b) => b.value - a.value);
       parsing.unitCount = f.parse_units;
       const optimization = node("optimization", "phase", f.passes_ns, "optimization");
       optimization.title = "The time of the optimization passes";
@@ -173,7 +170,7 @@ function Times({ f, units, compile, time }: { f: FunctionRow; units: FunctionUni
         withRest(optimization, "not attributed to passes");
       }
       // Sums over units, as all below them.
-      for (const n of [its, parsing, optimization]) n.summed = true;
+      for (const n of [parsing, optimization]) n.summed = true;
       const r = node(f.name, "root", time, undefined, [parsing, optimization].filter((n) => n.value > 0));
       r.inOrder = true;
       return layout(r);

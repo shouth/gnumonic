@@ -399,6 +399,13 @@ function nameOf(n: FlameNode, name = n.label) {
 
 const KINDS: Partial<Record<FlameNode["kind"], string>> = { header: "header", group: "function", request: "template", place: "place", fn: "function", pass: "pass", unit: "unit" };
 
+/** A node's own time, where its children are known: what they do not cover; 0 where that is rounding only. */
+function own(n: FlameNode): number {
+  if (n.children.length === 0) return 0;
+  const left = n.value - n.children.reduce((a, c) => a + c.value, 0);
+  return left * 1000 > n.value ? left : 0;
+}
+
 /** The selected row: its name, its time, and the way to its page. While nothing is selected, the whole and what the tree does not tell of it. */
 function Selected({ n, root, facts, link, onClose }: { n: FlameNode; root: FlameNode; facts: ReactNode; link?: string; onClose: () => void }) {
   if (n === root) {
@@ -429,6 +436,7 @@ function Selected({ n, root, facts, link, onClose }: { n: FlameNode; root: Flame
     >
       <Fact value={timeOfNode(n)} title={n.samples === undefined ? undefined : `Estimated, of ${plural(n.samples, "sample")}`} />
       {!n.summed && <Fact value={pct(n.value, root.value)} />}
+      {own(n) > 0 && <Fact value={dur(own(n))} label="itself" title="Its own time: what the rows below it do not cover" />}
       {n.gloss && <span className="im-fact">{n.gloss}</span>}
       {unitsOf(n) && (
         <span className="im-fact">

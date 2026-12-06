@@ -46,11 +46,6 @@ async function blocksOf(own: { pass: string; ns: number }[], unit: string): Prom
   const settle = (pass: string, b: FlameNode): number => {
     const mine = self.get(pass) ?? 0;
     const nested = b.children.reduce((a, c) => a + settle(keyOf.get(c)!, c), 0);
-    if (b.children.length > 0 && mine > 0) {
-      const itself = node("itself", "rest", mine);
-      itself.title = "The pass's own time, without the passes in it";
-      b.children.push(itself);
-    }
     b.value = mine + nested;
     b.children.sort((x, y) => y.value - x.value);
     return b.value;

@@ -362,8 +362,8 @@ function LineBar({ file, line, data, unit, unitName, body, onClose }: { file: st
         ))}
       {b && body && (
         <>
-          <Fact value={dur(b.parse)} label="its body" title={`Parsing the body of ${b.names.join(", ")} (lines ${b.start}–${b.end})`} />
-          {b.passes > 0 && <Fact value={dur(b.passes)} label="optimizing it" title={`Optimizing ${b.names.join(", ")}`} />}
+          <Fact value={dur(b.parse)} label="parsing" title={`Parsing the body of ${b.names.join(", ")} (lines ${b.start}–${b.end})`} />
+          {b.passes > 0 && <Fact value={dur(b.passes)} label="passes" title={`The passes on ${b.names.join(", ")}`} />}
         </>
       )}
       {!r && incs.length === 0 && !b && <span className="im-fact">nothing told of this line</span>}

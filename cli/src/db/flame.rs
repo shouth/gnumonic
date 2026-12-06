@@ -245,24 +245,14 @@ pub const WHAT: &[(&str, &str)] = &[
         "Optimizing it, and the instances its lines request first",
     ),
     (
-        "body_parse",
-        "Parsing the function's body, without what its lines request",
-    ),
-    (
         "body_optimization",
-        "Optimizing the function itself, without the instances its lines request",
-    ),
-    ("function_rest_parse", "Without what it requests"),
-    (
-        "function_rest_optimization",
-        "Optimizing it, without the instances it requests",
+        "The passes on the function itself, without the instances its lines request",
     ),
     ("line_parse", "What this line requests"),
     (
         "line_optimization",
         "Optimizing what this line requests first",
     ),
-    ("line_rest", "The line's own, without what it requests"),
     ("request_function", "A function template's instance"),
     ("request_class", "A class template's instance"),
     ("request_variable", "A variable template's instance"),
@@ -284,13 +274,7 @@ pub const WHAT: &[(&str, &str)] = &[
         "requests_optimization",
         "Optimizing those that are functions",
     ),
-    ("request_rest_parse", "Without what it requests"),
-    (
-        "request_rest_optimization",
-        "Optimizing it, without the instances it requests",
-    ),
     ("pass", "A pass of GCC, with the passes in it"),
-    ("pass_rest", "The pass's own time, without the passes in it"),
     (
         "more",
         "Smaller ones, together: opening the row above shows them",
@@ -1243,24 +1227,23 @@ fn in_file(d: &UnitData, phase: &'static str, file: &str, at: &str) -> Vec<Node>
             n.ns += r.ns;
             n.est_ns += r.est_ns;
             n.samples += r.samples;
+            // Its own time is where its children are not, but in
+            // optimization: there it is the passes on it, which open.
             if r.part == "itself" {
-                kids.push(Node {
-                    units: units(d, r.units),
-                    function: f.map(str::to_owned),
-                    opens: in_optimization && f.is_some(),
-                    ..node(
-                        format!("{id}/body"),
-                        if in_optimization {
-                            "itself"
-                        } else {
-                            "its body"
-                        },
-                        "part",
-                        format!("body_{phase}"),
-                        r.ns,
-                    )
-                    .estimate(r.est_ns, r.samples)
-                });
+                if in_optimization {
+                    kids.push(Node {
+                        units: units(d, r.units),
+                        function: f.map(str::to_owned),
+                        opens: f.is_some(),
+                        ..node(
+                            format!("{id}/body"),
+                            "passes",
+                            "part",
+                            "body_optimization",
+                            r.ns,
+                        )
+                    });
+                }
             } else if let Some(line) = r.line {
                 kids.push(Node {
                     gloss: r.text.as_deref().map(|t| t.trim().to_owned()),
@@ -1282,13 +1265,6 @@ fn in_file(d: &UnitData, phase: &'static str, file: &str, at: &str) -> Vec<Node>
             }
         }
         listed_of(&id, &mut kids);
-        with_rest(
-            n.ns,
-            &mut kids,
-            &format!("{id}/rest"),
-            "itself",
-            &format!("function_rest_{phase}"),
-        );
         n.children = Some(kids);
         out.push(n);
     }
@@ -1513,7 +1489,7 @@ fn ways(d: &UnitData, phase: &'static str, line: &Node, rows: &[WayRow]) -> Vec<
     ) -> Option<Node> {
         let r = &rows[i];
         let id = format!("{at}/w:{}", r.path);
-        let mut kids: Vec<Node> = below
+        let kids: Vec<Node> = below
             .get(&Some(r.path.as_str()))
             .into_iter()
             .flatten()
@@ -1525,18 +1501,6 @@ fn ways(d: &UnitData, phase: &'static str, line: &Node, rows: &[WayRow]) -> Vec<
         }
         let est = r.est_ns + kids.iter().map(|k| k.est_ns).sum::<i64>();
         let samples = r.samples + kids.iter().map(|k| k.samples).sum::<i64>();
-        if !kids.is_empty() && r.ns > 0 {
-            kids.push(
-                node(
-                    format!("{id}/rest"),
-                    "itself",
-                    "rest",
-                    format!("request_rest_{phase}"),
-                    r.ns,
-                )
-                .estimate(r.est_ns, r.samples),
-            );
-        }
         let kind = r.kind.as_deref().or(r.node_kind.as_deref()).unwrap_or("");
         let what = match kind {
             "function" | "class" | "variable" | "match" => format!("request_{kind}"),
@@ -1560,23 +1524,12 @@ fn ways(d: &UnitData, phase: &'static str, line: &Node, rows: &[WayRow]) -> Vec<
             .estimate(est, samples)
         })
     }
-    let mut out: Vec<Node> = below
+    below
         .get(&None)
         .into_iter()
         .flatten()
         .filter_map(|&i| build(d, phase, rows, &below, i, &line.id))
-        .collect();
-    let covered: i64 = out.iter().map(|w| w.ns).sum();
-    if !out.is_empty() && line.ns - covered > 0 {
-        out.push(node(
-            format!("{}/rest", line.id),
-            "itself",
-            "rest",
-            "line_rest",
-            line.ns - covered,
-        ));
-    }
-    out
+        .collect()
 }
 
 /// The passes of `own` (pass, its own time) in GCC's pipeline, each with
@@ -1620,22 +1573,8 @@ fn pass_blocks(d: &UnitData, own: &[(String, i64)], at: &str) -> Vec<Node> {
             .flatten()
             .map(|p| block(of, mine, nested, p, &id))
             .collect();
-        if !kids.is_empty() && own > 0 {
-            kids.push(node(
-                format!("{id}/rest"),
-                "itself",
-                "rest",
-                "pass_rest",
-                own,
-            ));
-        }
         by_size(&mut kids);
-        let ns = own
-            + kids
-                .iter()
-                .filter(|k| k.kind != "rest")
-                .map(|k| k.ns)
-                .sum::<i64>();
+        let ns = own + kids.iter().map(|k| k.ns).sum::<i64>();
         let name = of.get(pass).map_or("?", |p| p.name.as_str());
         Node {
             pass: Some(pass.to_owned()),

@@ -106,7 +106,7 @@ export function PassPage({ pass, unit, compile }: { pass: string; unit: string; 
       <Section title="Functions" aside={unit ? <span className="head-value" title="Self time of the pass and of the passes nested in it">{dur(total)}</span> : undefined}>
         {functions ? <Functions root={functions} facts={share} /> : <div className="splash loading muted">Loading…</div>}
       </Section>
-      {sub && sub.children.some((c) => c.label !== "itself") && (
+      {sub && sub.children.length > 0 && (
         <Section title="Nested passes">
           <Tree root={sub} initiallyOpen={() => true} facts={share} />
         </Section>
