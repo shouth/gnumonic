@@ -197,7 +197,13 @@ pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<D
         })
         .collect();
 
-    let s = Rows::of(db, "select own_ns from in_several")?;
+    // Parsing and optimizing done by several units, and what of it one would not take.
+    let s = Rows::of(
+        db,
+        "select coalesce(sum(case when parse_units > 1 then parse_ns else 0 end) \
+                + sum(case when passes_units > 1 then passes_ns else 0 end), 0) as several_ns, \
+                coalesce(sum(repeat_ns), 0) as repeat_ns from repeated_functions",
+    )?;
     let d = Rows::of(db, "select * from data_health")?;
     let changed = Rows::of(
         db,
@@ -219,7 +225,8 @@ pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<D
         timevars,
         timevar_units: d.u64("timevar_units", 0) as usize,
         unread_timevars: d.u64("unread_timevars", 0) as usize,
-        in_several_ns: s.u64("own_ns", 0),
+        in_several_ns: s.u64("several_ns", 0),
+        repeat_ns: s.u64("repeat_ns", 0),
         functions,
         templates,
         headers,

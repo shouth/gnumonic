@@ -181,7 +181,8 @@ join scope_units s on s.unit = f.unit
 where f.passes_ns > 0 or (f.self_body_ns is not null and f.body_kind <> 'template');
 
 -- Functions by their own time (see unit_function_cost) over the report's
--- units; in how many units; where they are defined. Measured, and rows do not
+-- units; in how many units (more than one: each does it again, see
+-- repeated_functions); where they are defined. Measured, and rows do not
 -- overlap.
 create view function_cost as
 select c.function, min(d.name) as name, min(d.file) as file, min(d.line) as line,
@@ -191,17 +192,31 @@ from unit_function_cost c
 join functions d on d.function = c.function
 group by c.function;
 
--- Of the functions' own time, the part in functions that several units
--- process: parsing their bodies where several units do, and optimizing them
--- where several do. One row.
-create view in_several as
-select coalesce(sum(ns), 0) as own_ns from (
-  select sum(parse_ns) as ns from unit_function_cost where parse_ns > 0
-  group by function having count(distinct unit) > 1
-  union all
-  select sum(passes_ns) as ns from unit_function_cost where passes_ns > 0
-  group by function having count(distinct unit) > 1
-) t;
+-- Functions that several units process, each doing it again: parsing the
+-- body (parse_units, parse_ns) and optimizing it (passes_units, passes_ns),
+-- summed over those units; and how much of that one unit would not take
+-- (repeat_ns): in each, all but its heaviest unit's. That is an instance of a
+-- template (body_kind 'instance'), which `extern template` and an explicit
+-- instantiation in one .cpp leave to one unit, or a function defined in a
+-- header ('source', 'other'), whose body in a .cpp leaves it to one. Only
+-- those that several units parse or optimize. Rows do not overlap.
+create view repeated_functions as
+with parsed as (
+  select function, count(distinct unit) as units, sum(parse_ns) as ns, max(parse_ns) as most
+  from unit_function_cost where parse_ns > 0 group by function
+),
+optimized as (
+  select function, count(distinct unit) as units, sum(passes_ns) as ns, max(passes_ns) as most
+  from unit_function_cost where passes_ns > 0 group by function
+)
+select d.function, d.name, d.body_kind, d.file, d.line,
+       coalesce(p.units, 0) as parse_units, coalesce(p.ns, 0) as parse_ns,
+       coalesce(o.units, 0) as passes_units, coalesce(o.ns, 0) as passes_ns,
+       coalesce(p.ns - p.most, 0) + coalesce(o.ns - o.most, 0) as repeat_ns
+from functions d
+left join parsed p on p.function = d.function
+left join optimized o on o.function = d.function
+where p.units > 1 or o.units > 1;
 
 -- Templates by what processing their instances takes: parsing at their
 -- requests, estimated from samples (self_est_ns: without what they

@@ -164,6 +164,8 @@ pub struct Data {
     pub timevar_units: usize,
     pub unread_timevars: usize,
     pub in_several_ns: u64,
+    /// Of that, what one unit each would not take (repeated_functions).
+    pub repeat_ns: u64,
     pub functions: Vec<FunctionFact>,
     pub templates: Vec<TemplateFact>,
     pub headers: Vec<HeaderFact>,
@@ -321,9 +323,10 @@ fn build_section(out: &mut String, summary: &Data) {
     rows.push(vec![
         "in several units".into(),
         format!(
-            "{} ({} of compile time) is in functions that several units process",
+            "{} ({} of compile time) is in functions that several units process, {} more than one unit each would take",
             duration(in_several),
-            percent(in_several, b.compiler_wall_ns)
+            percent(in_several, b.compiler_wall_ns),
+            duration(summary.repeat_ns)
         ),
     ]);
     if b.gc_ns > 0 {
