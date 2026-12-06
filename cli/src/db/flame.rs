@@ -885,10 +885,7 @@ struct Slot {
 
 /// Kinds of work, there whatever their time; the rest are items.
 fn is_work(kind: &str) -> bool {
-    matches!(
-        kind,
-        "root" | "phase" | "part" | "list" | "whole" | "gc"
-    )
+    matches!(kind, "root" | "phase" | "part" | "list" | "whole" | "gc")
 }
 
 /// A child into the answer, where it is large enough (or `all`); a list
@@ -1055,10 +1052,7 @@ fn front_end(d: &UnitData, ns: i64) -> Vec<Node> {
             .filter(|p| {
                 p.phase == "parse"
                     && p.ns > 0
-                    && matches!(
-                        p.part.as_str(),
-                        "garbage collection" | "gnumonic"
-                    )
+                    && matches!(p.part.as_str(), "garbage collection" | "gnumonic")
             })
             .map(|p| part_node(d, "parse", p)),
     );
@@ -1649,9 +1643,7 @@ fn listed_of(at: &str, kids: &mut Vec<Node>) {
     // Before other lists, like the files from outside; what is of no item
     // (collecting garbage, gnumonic's own) after all.
     let (lists, work): (Vec<Node>, Vec<Node>) = work.into_iter().partition(|k| k.kind == "list");
-    let (last, work): (Vec<Node>, Vec<Node>) = work
-        .into_iter()
-        .partition(|k| k.kind == "gc");
+    let (last, work): (Vec<Node>, Vec<Node>) = work.into_iter().partition(|k| k.kind == "gc");
     kids.extend(work);
     kids.push(list);
     kids.extend(lists);
