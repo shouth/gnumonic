@@ -429,7 +429,8 @@ join unit_function_places w on w.unit = f.unit and w.row = f.row
 left join request_nodes q on q.unit = f.unit and q.node = f.request_node
 where w.parse_ns > 0 and w.file is not null
 union all
-select q.unit, 'parse', p.place_file, p.place_function, p.place_line,
+select q.unit, 'parse', p.place_file, p.place_function,
+       case when q.kind = 'file' then null else p.place_line end,
        case when q.kind = 'file' then 'declarations' else 'request' end,
        case when p.on_instance then q.path_id end as path,
        q.outside_est_ns as ns, q.outside_est_ns as est_ns, q.outside_samples as samples
