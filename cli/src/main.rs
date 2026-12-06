@@ -13,32 +13,34 @@ use clap::{Parser, Subcommand};
 
 /// Measure a GCC build and find what makes it slow.
 ///
-/// Usage: gnumonic [OPTIONS] [--] <BUILD-COMMAND>...
-///        gnumonic <SUBCOMMAND>
+/// Run a build under gnumonic to record a session (in .gnumonic/), then read
+/// it with `report`, `serve` or `query`.
 #[derive(Parser)]
 #[command(version = env!("GNUMONIC_VERSION"), args_conflicts_with_subcommands = true)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Cmd>,
 
-    /// Session directory to create (default: .gnumonic/<timestamp>-<pid>).
+    /// Directory for the new session (default: .gnumonic/<timestamp>-<pid>).
     #[arg(long, value_name = "DIR")]
     out: Option<PathBuf>,
 
-    /// Collect GCC's timevars (-ftime-report data).
+    /// Whether to collect GCC's timevars (the data of -ftime-report).
     #[arg(long, value_enum, default_value_t = TimevarsMode::Auto)]
     timevars: TimevarsMode,
 
-    /// Do not sample the C++ front end (by a timer's signal, every millisecond).
+    /// Do not sample the C++ front end. Sampling (a timer signal every
+    /// millisecond of CPU time) is what estimates parsing time by place in
+    /// the source.
     #[arg(long)]
     no_sampling: bool,
 
-    /// Compiler driver the build uses that is not on PATH or in a CMake cache
-    /// (repeatable).
+    /// A compiler driver that the build uses and that is neither on PATH nor
+    /// in a CMake cache (repeatable).
     #[arg(long = "compiler", value_name = "PATH")]
     compilers: Vec<PathBuf>,
 
-    /// Build command to run under measurement, e.g. `make -j8`.
+    /// The build command to measure, for example `make -j8`.
     #[arg(
         trailing_var_arg = true,
         allow_hyphen_values = true,
@@ -69,77 +71,110 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
-    /// Show where the sources of a measured build are, and what compiling them
-    /// took.
+    /// Show the directories of the build's sources and how long compiling
+    /// them took.
     ///
-    /// What is shown can be given to `gnumonic report`.
+    /// Any directory or file shown can be passed to --scope or --except of
+    /// `report`, `serve` and `query`.
     Sources {
-        /// What to look into: a file or directory (default: the build).
+        /// The directory or file to show (default: the whole build).
         #[arg(long, value_name = "PATH")]
         scope: Option<PathBuf>,
         #[command(flatten)]
         session: SessionArg,
-        /// Levels of directories.
+        /// How many levels of directories to show.
         #[arg(long, value_name = "N", default_value_t = 2)]
         depth: usize,
     },
     /// Query the session's data with SQL (see `gnumonic schema`).
     ///
-    /// The SQL is run by Apache DataFusion.
+    /// Start with the views: `gnumonic schema` lists them first, with the
+    /// questions each one answers. Read the tables when no view answers.
     ///
-    /// Example: gnumonic query "select name, own_ns, units from function_cost
-    /// order by own_ns desc limit 10"
+    /// Notes:
+    /// - Times are in nanoseconds (`_ns`). Divide by 1e9 for seconds.
+    /// - Views cover only the units in scope. Use --scope and --except to
+    ///   narrow every view to part of the build, for example to the tests.
+    /// - Most views identify files, functions and units by id. Join `files`
+    ///   for a path (`files.path`); functions views already have `name`.
+    ///   unit_cost has the source path and variant of each unit.
+    /// - Ids of files, functions, templates, instances and passes are hashes
+    ///   of what they are, so they are equal in two sessions of the same
+    ///   build: compare sessions by id. Unit numbers differ between sessions;
+    ///   compare units by source path and variant.
+    /// - The SQL dialect is Apache DataFusion's. Some words, such as `top`,
+    ///   are reserved and cannot name a table expression. For regular
+    ///   expressions use regexp_match or regexp_like.
+    ///
+    /// Examples:
+    ///   gnumonic query "select source_path, variant, wall_ns / 1e9 as s
+    ///     from unit_cost order by wall_ns desc limit 10"
+    ///   gnumonic query "select name, body_kind, parse_units, output_units,
+    ///     repeat_ns / 1e9 as s from repeated_functions
+    ///     order by repeat_ns desc limit 10"
+    ///   gnumonic query --format csv --session .gnumonic/before
+    ///     "select function, name, own_ns from function_cost" > before.csv
+    ///   (then the same with --session .gnumonic/after, and join by function)
+    #[command(verbatim_doc_comment)]
     Query {
-        /// The query; - reads it from the standard input.
+        /// The SQL query, or - to read it from standard input.
         sql: String,
-        /// How to write the result.
+        /// The output format.
         #[arg(long, value_enum, default_value_t = gnumonic::db::query::Format::Table)]
         format: gnumonic::db::query::Format,
         #[command(flatten)]
         of: OfArgs,
     },
-    /// Describe the tables and views that `gnumonic query` reads.
-    Schema,
-    /// Serve the HTML report from this machine, to open in a browser: its
-    /// pages ask for what they show as they are opened.
+    /// Describe the views and tables that `gnumonic query` reads.
+    ///
+    /// Without names, describes all of them: first the views, with the
+    /// questions each one answers, then the tables.
+    Schema {
+        /// Describe only these views or tables.
+        #[arg(value_name = "NAME")]
+        names: Vec<String>,
+    },
+    /// Serve the HTML report from this machine, to open in a browser. Each
+    /// page queries the session when it opens.
     Serve {
-        /// The port to listen on (default: any free one).
+        /// The port to listen on (default: any free port).
         #[arg(long, default_value_t = 0)]
         port: u16,
-        /// Include what the build system compiled to find out about the
-        /// compiler and the system (CMake's try_compile, say).
+        /// Include configure checks: what the build system compiles to probe
+        /// the compiler and the system (CMake's try_compile, for example).
         #[arg(long)]
         configure_checks: bool,
         #[command(flatten)]
         of: OfArgs,
     },
-    /// Show the report of a measured build.
+    /// Show the report of a measured build: the build as a whole, then the
+    /// slowest units, headers, functions, templates and passes.
     Report {
         #[command(flatten)]
         of: OfArgs,
-        /// Rows per section.
+        /// How many rows to show in each section.
         #[arg(long, default_value_t = 10)]
         top: usize,
-        /// Print only the overview: the build as a whole and what is slowest.
+        /// Show only the overview: the build as a whole and what is slowest.
         #[arg(long)]
         brief: bool,
-        /// Include what the build system compiled to find out about the
-        /// compiler and the system (CMake's try_compile, say).
+        /// Include configure checks: what the build system compiles to probe
+        /// the compiler and the system (CMake's try_compile, for example).
         #[arg(long)]
         configure_checks: bool,
-        /// Make an HTML report in one file, to read in a browser alone: the
-        /// overview of the build, and the largest rows of each list.
-        /// `gnumonic serve` shows all, with the pages of each unit, header,
-        /// function and file.
+        /// Write an HTML report as one file that a browser can open without
+        /// gnumonic. It has the overview and the top rows of each list.
+        /// `gnumonic serve` shows everything, with a page for each unit,
+        /// header, function and file.
         #[arg(long, conflicts_with = "brief")]
         html: bool,
-        /// Where to write the report (default: the terminal; with --html,
+        /// Where to write the report (default: standard output; with --html,
         /// <session>/report.html).
         #[arg(long, value_name = "PATH")]
         out: Option<PathBuf>,
-        /// With --html, whether the report tells what is written on the lines
-        /// it tells of, as the build read them: on those of the project's
-        /// files, or none.
+        /// With --html, which source text to include in the report, as the
+        /// build read it: the lines of the project's files that the report
+        /// refers to, or none.
         #[arg(long, value_enum, value_name = "FILES", default_value_t = SourceFiles::Project, requires = "html")]
         sources: SourceFiles,
     },
@@ -148,15 +183,15 @@ enum Cmd {
 /// Which files a report has what is written in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 enum SourceFiles {
-    /// None: the report tells no line's text either.
+    /// No source text.
     None,
-    /// Those of the project.
+    /// The project's files.
     Project,
 }
 
 #[derive(clap::Args)]
 struct SessionArg {
-    /// Session directory (default: the latest in ./.gnumonic).
+    /// The session directory (default: the latest one in ./.gnumonic).
     #[arg(long, value_name = "DIR")]
     session: Option<PathBuf>,
 }
@@ -173,16 +208,16 @@ impl SessionArg {
 /// What of a session.
 #[derive(clap::Args)]
 struct OfArgs {
-    /// What it is of: only units whose source is this file or in this
-    /// directory (repeatable; see `gnumonic sources`). That part of the
-    /// build is the project then: files elsewhere, the build's other headers
-    /// too, are from outside of it (project_files, header_cost and the lists
-    /// change with it). To compare parts of one build, filter units by their
-    /// source in SQL instead.
+    /// Only the units whose source is this file or under this directory
+    /// (repeatable; see `gnumonic sources`). This also redefines the
+    /// project: files outside these paths, including the build's other
+    /// headers, count as outside the project (this changes project_files,
+    /// header_cost and the report's lists). To compare parts of one build
+    /// side by side, filter units by their source in SQL instead.
     #[arg(long, value_name = "PATH")]
     scope: Vec<PathBuf>,
-    /// But not units whose source is this file or in this directory
-    /// (repeatable).
+    /// Leave out the units whose source is this file or under this
+    /// directory (repeatable).
     #[arg(long, value_name = "PATH")]
     except: Vec<PathBuf>,
     #[command(flatten)]
@@ -222,7 +257,9 @@ fn main() -> ExitCode {
             configure_checks,
             of,
         }) => serve_command(&of, port, configure_checks),
-        Some(Cmd::Schema) => gnumonic::db::query::describe().map(|text| print!("{text}")),
+        Some(Cmd::Schema { names }) => {
+            gnumonic::db::query::describe(&names).map(|text| print!("{text}"))
+        }
         Some(Cmd::Report {
             of,
             top,

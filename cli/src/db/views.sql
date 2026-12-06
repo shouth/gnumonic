@@ -1,56 +1,93 @@
 -- SPDX-License-Identifier: Apache-2.0
 --
--- What the numbers of gnumonic's reports are, as views over the tables: what
--- one asks of, and what the reports show. A view says what its rows are and
--- whether they overlap. Every view is of the report's units (scope_units): of
--- the whole build, the table build tells. Standard SQL only, so that other
--- engines (DuckDB) give the same results.
+-- The views define the numbers that gnumonic's reports show. Query them
+-- first, and read the tables when no view answers the question.
 --
--- Words: self_* is without what is below in a tree, incl_* with it; own_* is
--- what is of a thing itself (its view tells what that sums), not what it
--- brings in or requests. preprocess_* is reading files (in C++ also lexing),
--- parse_* the rest of GCC's frontend phase (parsing, semantic analysis,
--- instantiating templates), passes_* what the optimization passes took,
--- optimization_* the phases of optimization (the passes, collecting garbage,
--- and what is between them). est_ns is the part of a row's time (its ns,
--- parse_ns) estimated from samples: it is in that time, not to be added to
--- it; other *_est_ns (self_est_ns) are times all estimated from samples.
+-- Every view covers only the units in scope: the units that --scope and
+-- --except select, or all units when neither is given. The table `build`
+-- describes the whole build.
+--
+-- Each view states what one row is and whether rows overlap. You can sum a
+-- column over rows that do not overlap. Do not sum over rows that overlap.
+--
+-- Questions and the views that answer them:
+-- - How long did the build take? The table build (wall_ns). How long did
+--   its units take, and in which stages? scope_totals, phase_cost.
+-- - Which units take longest? Which end last, so that the build waits for
+--   them? unit_cost.
+-- - Which optimization passes take longest? pass_cost.
+-- - Which functions take longest? function_cost; per unit,
+--   unit_function_cost.
+-- - Which functions do several units process again and again?
+--   repeated_functions.
+-- - Which templates take longest? template_cost.
+-- - Which headers take longest by themselves? header_cost. Together with
+--   what they include? header_reach_cost.
+-- - Which lines of the source cause the time? caused.
+-- - Per file and unit, the time of each file's own code? file_itself.
+-- - How complete are the measurements? data_health.
+--
+-- Column names:
+-- - *_ns: a duration in nanoseconds; divide by 1e9 for seconds. start_ns
+--   and end_ns are points in time, counted from the start of the build.
+-- - preprocess_*: reading files (in C++, also lexing).
+-- - parse_*: the rest of GCC's front end: parsing, semantic analysis and
+--   template instantiation.
+-- - passes_*: time in optimization passes.
+-- - optimization_*: the optimization phases as a whole: the passes, garbage
+--   collection and the time between passes.
+-- - self_*: excluding what is below in a tree. incl_*: including it.
+-- - own_*: the time of the thing itself, not of what it includes or
+--   requests. Each view states what its own_* adds up.
+-- - est_ns: the part of a time that is estimated from samples. It is
+--   already included in that time: do not add it.
+-- - Other *_est_ns columns (such as self_est_ns): times estimated from
+--   samples in full.
+-- - samples: the number of samples behind an estimate.
+-- - *_units, units: a number of units.
 
--- Of every file, whether it is in the paths the report is of (included, by
--- --scope; all are without any) and in those it leaves out (excepted, by
--- --except).
+-- One row per file: whether --scope and --except select it.
 create view scope_files as
-select f.file,
+select f.file,                                      -- The file (files.file).
        (select count(*) from scope_paths p where not p.excepted) = 0
          or exists (select 1 from scope_paths p
                     where not p.excepted and (f.path = p.path or starts_with(f.path, p.path || '/'))) as included,
+                                                    -- True when the file is under a --scope path, or when no
+                                                    -- --scope is given.
        exists (select 1 from scope_paths p
                where p.excepted and (f.path = p.path or starts_with(f.path, p.path || '/'))) as excepted
+                                                    -- True when the file is under an --except path.
 from files f;
 
--- The units the report is of by their source: those whose source is in the
--- scope, but configure checks unless asked for. A unit without a source is
--- only in a report of everything.
+-- The units in scope, selected by their source file: a unit whose source is
+-- included and not excepted (see scope_files). Configure checks
+-- (units.kind = 'check') are left out, except in `report` and `serve` with
+-- --configure-checks. A unit without a source file is in scope only when no
+-- --scope is given.
 create view scope_source_units as
-select r.unit
+select r.unit                                       -- The unit (units.unit).
 from units r
 left join scope_files s on s.file = r.source
 where (r.kind = 'build' or (select configure_checks from scope_settings))
   and (case when r.source is null then (select not has_paths from scope_settings)
             else s.included and not s.excepted end);
 
--- The units the report is of: those of its sources (scope_source_units), and
--- the units that make the precompiled headers they use.
+-- The units in scope: the units of scope_source_units, and the units that
+-- build the precompiled headers those units use. Every other view covers
+-- these units.
 create view scope_units as
 select unit from scope_source_units
 union
 select p.pch_unit from pch_uses p join scope_source_units u on u.unit = p.unit;
 
--- The files of the project: in the scope's paths (or, with none, below the
--- project's directory), and the sources and precompiled headers of the units
--- that make what its units use, wherever they are.
+-- One row per file of the project. With --scope, these are the files under
+-- the --scope paths and not under an --except path; otherwise, the files
+-- under the project directory. The sources and precompiled headers of the
+-- units that build precompiled headers for the units in scope belong to the
+-- project too. Other files, such as system and third-party headers, are
+-- outside the project.
 create view project_files as
-select f.file
+select f.file                                       -- The file (files.file).
 from files f
 join scope_files s on s.file = f.file
 cross join scope_settings c
@@ -66,22 +103,17 @@ select r.pch_makes from units r
 where r.pch_makes is not null
   and r.unit in (select unit from scope_units except select unit from scope_source_units);
 
--- The phases of compiling by the stage they are of: 'frontend' (reading
--- files and parsing) or 'optimization'; the others (setup, output, finish)
--- are of neither. Not of units: what the views join to tell the stages.
+-- A lookup table from each compilation phase (unit_phases.phase) to its
+-- stage. The phases setup, output and finish have no stage.
 create view phase_stages as
 select * from (values ('frontend', 'frontend'), ('lowering', 'optimization'), ('ipa', 'optimization'),
                       ('late_ipa', 'optimization'), ('optimize_codegen', 'optimization')) t(phase, stage);
 
--- The report's units, with their source (its path, and the variant that
--- tells compiles of the same source apart), when they started and ended (from the start of the
--- build, as in units), their wall time, their share of the build's wall
--- time, CPU time and peak memory, and their time by stage: reading files
--- (preprocess_ns), parsing (parse_ns: in C, where GCC parses as it reads,
--- parsing the declarations is in preprocess_ns), the phases of optimization;
--- with collecting garbage and gnumonic's own time in them. Rows do not
--- overlap. The units that end last are what the build waits for at its end
--- (order by end_ns desc).
+-- One row per unit: when it ran, how long it took, and how its time splits
+-- into stages. Rows do not overlap. preprocess_ns, parse_ns and
+-- optimization_ns add up to less than wall_ns, because the phases setup,
+-- output and finish belong to no stage. The units that end last determine
+-- when the build ends; to find them, order by end_ns descending.
 create view unit_cost as
 with phases as (
   select p.unit,
@@ -95,55 +127,85 @@ with phases as (
 read as (
   select i.unit, sum(i.self_ns) as ns from include_nodes i join scope_units s on s.unit = i.unit group by i.unit
 )
-select r.unit, r.source, f.path as source_path, r.variant, r.start_ns, r.end_ns, r.end_ns - r.start_ns as wall_ns, r.share_ns, r.user_ns + r.sys_ns as cpu_ns, r.peak_rss_bytes,
-       r.errors, coalesce(d.ns, 0) as preprocess_ns, coalesce(p.frontend_ns, 0) - coalesce(d.ns, 0) as parse_ns,
-       coalesce(p.optimization_ns, 0) as optimization_ns, coalesce(p.gc_ns, 0) as gc_ns,
-       coalesce(p.overhead_ns, 0) as overhead_ns
+select r.unit,                                      -- The unit (units.unit).
+       r.source,                                    -- Its source file (files.file); null for a unit without one.
+       f.path as source_path,                       -- The path of its source file.
+       r.variant,                                   -- What distinguishes this compilation when the same source is
+                                                    -- compiled more than once (units.variant); otherwise null.
+       r.start_ns,                                  -- When it started, from the start of the build.
+       r.end_ns,                                    -- When it ended, from the start of the build.
+       r.end_ns - r.start_ns as wall_ns,            -- Its wall time.
+       r.share_ns,                                  -- Its share of the build's wall time: each moment is divided
+                                                    -- equally among the units that run at that moment.
+       r.user_ns + r.sys_ns as cpu_ns,              -- CPU time, user and system.
+       r.peak_rss_bytes,                            -- Peak resident memory.
+       r.errors,                                    -- True when the compilation ended with errors.
+       coalesce(d.ns, 0) as preprocess_ns,          -- Reading files (in C++, also lexing).
+       coalesce(p.frontend_ns, 0) - coalesce(d.ns, 0) as parse_ns,
+                                                    -- Parsing, semantic analysis and template instantiation. In C,
+                                                    -- GCC parses declarations as it reads files, so that time is
+                                                    -- in preprocess_ns.
+       coalesce(p.optimization_ns, 0) as optimization_ns,
+                                                    -- The optimization phases.
+       coalesce(p.gc_ns, 0) as gc_ns,               -- Garbage collection. Already included in the stages above.
+       coalesce(p.overhead_ns, 0) as overhead_ns    -- gnumonic's own time. Already included in the stages above.
 from units r
 join scope_units s on s.unit = r.unit
 left join files f on f.file = r.source
 left join phases p on p.unit = r.unit
 left join read d on d.unit = r.unit;
 
--- The report's units together: one row. How many, how many failed, their
--- wall time, CPU time and time by stage summed (see unit_cost), the largest
--- peak memory; how many make precompiled headers its units use; and the
--- units and configure checks it leaves out, with their wall time.
+-- One row: the units in scope taken together. Times are sums of the columns
+-- of unit_cost.
 create view scope_totals as
-select (select count(*) from scope_units) as units,
+select (select count(*) from scope_units) as units, -- The number of units in scope.
        (select count(*) from unit_cost where errors) as failed_units,
+                                                    -- Units that ended with errors.
        (select coalesce(sum(wall_ns), 0) from unit_cost) as compile_ns,
-       (select coalesce(sum(cpu_ns), 0) from unit_cost) as cpu_ns,
-       (select coalesce(sum(preprocess_ns), 0) from unit_cost) as preprocess_ns,
-       (select coalesce(sum(parse_ns), 0) from unit_cost) as parse_ns,
-       (select coalesce(sum(optimization_ns), 0) from unit_cost) as optimization_ns,
-       (select coalesce(sum(gc_ns), 0) from unit_cost) as gc_ns,
-       (select coalesce(sum(overhead_ns), 0) from unit_cost) as overhead_ns,
+                                                    -- The units' wall times, summed. With parallel compilation,
+                                                    -- this is more than the build's wall time (build.wall_ns).
+       (select coalesce(sum(cpu_ns), 0) from unit_cost) as cpu_ns, -- The same column of unit_cost, summed.
+       (select coalesce(sum(preprocess_ns), 0) from unit_cost) as preprocess_ns, -- The same column of unit_cost, summed.
+       (select coalesce(sum(parse_ns), 0) from unit_cost) as parse_ns, -- The same column of unit_cost, summed.
+       (select coalesce(sum(optimization_ns), 0) from unit_cost) as optimization_ns, -- The same column of unit_cost, summed.
+       (select coalesce(sum(gc_ns), 0) from unit_cost) as gc_ns, -- The same column of unit_cost, summed.
+       (select coalesce(sum(overhead_ns), 0) from unit_cost) as overhead_ns, -- The same column of unit_cost, summed.
        (select coalesce(max(peak_rss_bytes), 0) from unit_cost) as max_peak_rss_bytes,
+                                                    -- The largest peak memory of a single unit.
        (select count(*) from scope_units) - (select count(*) from scope_source_units) as precompiled,
+                                                    -- Units in scope only because they build precompiled headers
+                                                    -- that other units in scope use.
        (select count(*) from units r where r.kind = 'build' and r.unit not in (select unit from scope_units)) as other_units,
+                                                    -- Units of the build outside the scope, configure checks not
+                                                    -- counted.
        (select coalesce(sum(r.end_ns - r.start_ns), 0) from units r
          where r.kind = 'build' and r.unit not in (select unit from scope_units)) as other_ns,
+                                                    -- Their wall times, summed.
        (select count(*) from units r where r.kind = 'check' and r.unit not in (select unit from scope_units)) as check_units,
+                                                    -- Configure checks outside the scope.
        (select coalesce(sum(r.end_ns - r.start_ns), 0) from units r
-         where r.kind = 'check' and r.unit not in (select unit from scope_units)) as check_ns;
+         where r.kind = 'check' and r.unit not in (select unit from scope_units)) as check_ns; -- Their wall times, summed.
 
--- Versions of GCC and how many of the report's units each made.
+-- One row per GCC version: how many units it compiled.
 create view compiler_units as
-select c.version, count(*) as units
+select c.version,                                   -- GCC's version.
+       count(*) as units                            -- Units it compiled.
 from units r join scope_units s on s.unit = r.unit join compilers c on c.compiler = r.compiler
 group by c.version;
 
--- The report's units' time by phase of compiling. Rows do not overlap.
+-- One row per compilation phase (see unit_phases): the units' time in that
+-- phase, summed. Rows do not overlap; they add up to the units' wall times.
 create view phase_cost as
-select p.phase, min(p.phase_order) as phase_order, sum(p.ns) as ns
+select p.phase,                                     -- The phase.
+       min(p.phase_order) as phase_order,           -- Its order in compilation, from 0.
+       sum(p.ns) as ns                              -- Time in the phase, summed over the units.
 from unit_phases p join scope_units s on s.unit = p.unit
 group by p.phase;
 
--- The optimization passes, each where it is in the pipeline (one name can
--- be in several places): its time without the passes nested in it
--- (self_ns: rows do not overlap), with them (incl_ns: rows overlap), how
--- many times it ran and in how many units. By name, sum self_ns.
+-- One row per place in GCC's optimization pass pipeline (see pass_nodes).
+-- One pass name can appear at several places; to total a pass by name, sum
+-- self_ns grouped by name. Rows do not overlap in self_ns, and overlap in
+-- incl_ns.
 create view pass_cost as
 with ran as (
   select r.pass, sum(r.self_ns) as self_ns, sum(r.count) as count, count(distinct r.unit) as units
@@ -155,59 +217,75 @@ nested as (
   from pass_closure c join ran r on r.pass = c.pass
   group by c.ancestor
 )
-select n.pass, n.name, n.occurrence, n.parent, coalesce(r.self_ns, 0) as self_ns, d.incl_ns,
-       coalesce(r.count, 0) as count, coalesce(r.units, 0) as units
+select n.pass,                                      -- The place in the pipeline (pass_nodes.pass).
+       n.name,                                      -- The pass name.
+       n.occurrence,                                -- Tells apart places with the same name under one parent.
+       n.parent,                                    -- The pass list or pass that this one is nested in.
+       coalesce(r.self_ns, 0) as self_ns,           -- Time excluding nested passes.
+       d.incl_ns,                                   -- Time including nested passes.
+       coalesce(r.count, 0) as count,               -- How many times it ran, over all units.
+       coalesce(r.units, 0) as units                -- Units that ran it.
 from nested d
 join pass_nodes n on n.pass = d.pass
 left join ran r on r.pass = d.pass;
 
--- GCC's timevars at the top of each unit's report (but the total and the
--- phases), summed over the units that reported them. They overlap: name
--- lookup happens during template instantiation, say.
+-- One row per top-level GCC timevar (-ftime-report), summed over the units
+-- that reported timevars. The total and the phase timevars are left out.
+-- Rows overlap: one timevar can run inside another (for example, name
+-- lookup during template instantiation). Empty unless timevars were
+-- collected (see `gnumonic --timevars`; GCC 15 and later by default).
 create view timevar_cost as
-select ltrim(t.name, '|') as name, sum(t.incl_wall_ns) as wall_ns, sum(t.ggc_bytes) as ggc_bytes
+select ltrim(t.name, '|') as name,                  -- The timevar.
+       sum(t.incl_wall_ns) as wall_ns,              -- Wall time, including nested timevars.
+       sum(t.ggc_bytes) as ggc_bytes                -- Bytes allocated in GCC's heap while it was active.
 from timevars t join scope_units s on s.unit = t.unit
 where t.parent is null and t.name <> 'TOTAL' and not starts_with(t.name, 'phase ')
 group by ltrim(t.name, '|');
 
--- Of each of the report's units, the functions by their own time in it:
--- parsing their bodies (parse_ns; not of a template's definition,
--- which is no code yet) and the optimization passes' on them (passes_ns); a
--- row of unit_functions each (a function's clones are rows of their own).
--- Measured, and rows do not overlap.
+-- One row per function per unit (a row of unit_functions): the time the unit
+-- spent on the function itself. A function's clones (.isra, .constprop) are
+-- separate rows. All times are measured. Rows do not overlap.
 create view unit_function_cost as
-select f.unit, f.row, f.function,
+select f.unit,                                      -- The unit.
+       f.row,                                       -- The row of unit_functions in that unit.
+       f.function,                                  -- The function (functions.function).
        case when f.body_kind <> 'template' then coalesce(f.self_body_ns, 0) else 0 end as parse_ns,
-       f.passes_ns,
+                                                    -- Parsing its body. Zero for a template's definition: only
+                                                    -- the bodies of its instances count.
+       f.passes_ns,                                 -- Optimization passes on it.
        case when f.body_kind <> 'template' then coalesce(f.self_body_ns, 0) else 0 end + f.passes_ns as own_ns
+                                                    -- parse_ns + passes_ns.
 from unit_functions f
 join scope_units s on s.unit = f.unit
 where f.passes_ns > 0 or (f.self_body_ns is not null and f.body_kind <> 'template');
 
--- Functions by their own time (see unit_function_cost) over the report's
--- units; in how many units (more than one: each does it again, see
--- repeated_functions); where they are defined. Measured, and rows do not
--- overlap.
+-- One row per function: unit_function_cost summed over the units. Rows do
+-- not overlap.
 create view function_cost as
-select c.function, min(d.name) as name, min(d.file) as file, min(d.line) as line,
-       sum(c.parse_ns) as parse_ns, sum(c.passes_ns) as passes_ns, sum(c.own_ns) as own_ns,
-       count(distinct c.unit) as units
+select c.function,                                  -- The function (functions.function).
+       min(d.name) as name,                         -- Its name.
+       min(d.file) as file,                         -- Where it is defined (files.file).
+       min(d.line) as line,                         -- The line of its definition.
+       sum(c.parse_ns) as parse_ns,                 -- Parsing its body.
+       sum(c.passes_ns) as passes_ns,               -- Optimization passes on it.
+       sum(c.own_ns) as own_ns,                     -- parse_ns + passes_ns.
+       count(distinct c.unit) as units              -- Units that parsed or optimized it. When more than one, each
+                                                    -- of them does the same work again: see repeated_functions.
 from unit_function_cost c
 join functions d on d.function = c.function
 group by c.function;
 
--- Functions that several units process, each doing it again, summed over
--- those units: parsing the body (parse_units, parse_ns), optimizing it early
--- (early_units, early_ns: the passes before all_passes, which run on every
--- body a unit sees, to inline it), and optimizing it to output its code
--- (output_units, output_ns: all_passes, only in units that output a copy);
--- and how much of that one unit would not take (repeat_ns): in each, all but
--- its heaviest unit's. That is an instance of a template (body_kind
--- 'instance'), or a function defined in a header ('source', 'other'). Its
--- body in one .cpp leaves all of it to one unit; `extern template` and an
--- explicit instantiation in one .cpp leave output to one unit, but the units
--- still parse the body and optimize it early. Only those that several units
--- parse or optimize. Rows do not overlap.
+-- One row per function that more than one unit parses or optimizes: each of
+-- those units does the same work again. The work has three parts, counted
+-- separately: parsing the body (parse_*); the optimization passes before
+-- all_passes (early_*), which GCC runs on every function body that a unit
+-- can see, so that it can inline the function; and all_passes (output_*),
+-- which optimizes and generates the code of a copy of the function that the
+-- unit outputs. Ways to leave this work to one unit differ in the parts
+-- they remove from the other units. Defining the function in one .cpp file
+-- removes all three. `extern template` with an explicit instantiation in one
+-- .cpp file removes only output: the other units still parse the body and
+-- run the early passes. Rows do not overlap.
 create view repeated_functions as
 with parsed as (
   select function, count(distinct unit) as units, sum(parse_ns) as ns, max(parse_ns) as most
@@ -226,23 +304,32 @@ output as (
   select function, count(*) as units, sum(output_ns) as ns, max(output_ns) as most
   from per_unit where output_ns > 0 group by function
 )
-select d.function, d.name, d.body_kind, d.file, d.line,
-       coalesce(p.units, 0) as parse_units, coalesce(p.ns, 0) as parse_ns,
-       coalesce(e.units, 0) as early_units, coalesce(e.ns, 0) as early_ns,
-       coalesce(o.units, 0) as output_units, coalesce(o.ns, 0) as output_ns,
+select d.function,                                  -- The function (functions.function).
+       d.name,                                      -- Its name.
+       d.body_kind,                                 -- 'instance' for an instance of a template; 'source' or 'other'
+                                                    -- for a function defined outside or inside a class.
+       d.file,                                      -- Where it is defined (files.file).
+       d.line,                                      -- The line of its definition.
+       coalesce(p.units, 0) as parse_units,         -- Units that parse its body.
+       coalesce(p.ns, 0) as parse_ns,               -- Parsing its body, summed over those units.
+       coalesce(e.units, 0) as early_units,         -- Units that run the early passes on it.
+       coalesce(e.ns, 0) as early_ns,               -- The early passes, summed over those units.
+       coalesce(o.units, 0) as output_units,        -- Units that output a copy of it.
+       coalesce(o.ns, 0) as output_ns,              -- all_passes on it, summed over those units.
        coalesce(p.ns - p.most, 0) + coalesce(e.ns - e.most, 0) + coalesce(o.ns - o.most, 0) as repeat_ns
+                                                    -- The time that one unit doing the work would save: in each
+                                                    -- part, the sum minus the largest unit's time, added up.
 from functions d
 left join parsed p on p.function = d.function
 left join early e on e.function = d.function
 left join output o on o.function = d.function
 where p.units > 1 or e.units > 1 or o.units > 1;
 
--- Templates by what processing their instances takes: parsing at their
--- requests, estimated from samples (self_est_ns: without what they
--- request; incl_est_ns and samples: with it, each request counted once
--- however often the template is on its way), and optimizing those that are
--- functions, measured (passes_ns); in how many units, of how many instances,
--- where defined. Rows do not overlap in self_est_ns and passes_ns.
+-- One row per template: the time spent on its instances. Parsing is
+-- estimated from samples taken where the instances are requested;
+-- optimization is measured. Rows do not overlap in self_est_ns and
+-- passes_ns, and overlap in incl_est_ns: the instances of one template
+-- request instances of others.
 create view template_cost as
 with nodes as (
   select r.unit, r.node, r.est_ns, i.template
@@ -297,10 +384,21 @@ placed as (
     group by i.template, i.instance, i.file, f.path, i.line
   ) p where rank = 1
 )
-select t.template, t.name, o.self_est_ns, w.incl_est_ns, w.samples,
-       coalesce(p.passes_ns, 0) as passes_ns, u.units,
+select t.template,                                  -- The template (templates.template).
+       t.name,                                      -- Its name, without template arguments.
+       o.self_est_ns,                               -- Parsing its instances, excluding the instances they request
+                                                    -- in turn. Estimated from samples.
+       w.incl_est_ns,                               -- Parsing its instances, including all they request. A request
+                                                    -- counts once, even when the template is on its way more than
+                                                    -- once. Estimated from samples.
+       w.samples,                                   -- The samples behind incl_est_ns.
+       coalesce(p.passes_ns, 0) as passes_ns,       -- Optimization passes on its instances that are functions.
+                                                    -- Measured.
+       u.units,                                     -- Units that request or make its instances.
        (select count(distinct m.instance) from made m where m.template = t.template) as instances,
-       pl.file
+                                                    -- Its distinct instances that the units make.
+       pl.file                                      -- Where it is defined (files.file): where most units have one
+                                                    -- of its instances.
 from templates t
 join own o on o.template = t.template
 join with_requests w on w.template = t.template
@@ -308,16 +406,20 @@ join in_units u on u.template = t.template
 left join passes p on p.template = t.template
 left join placed pl on pl.template = t.template;
 
--- Of each file and unit: what is of the file itself, as including it brings it
--- (not the instances its lines request, which are where they are requested
--- first): parsing its functions' bodies, measured, and at
--- its declarations, estimated from samples outside of bodies (parse_ns, est_ns
--- of it estimated from samples); and optimizing its functions (passes_ns). Of
--- units whose parsing is told by files (C++); in others only optimizing.
--- Rows do not overlap.
+-- One row per file per unit: the time the unit spent on the file's own code,
+-- that is, the bodies of the functions defined in the file and its
+-- declarations outside of bodies. Template instances that the file's lines
+-- request are not included: they count where they are first requested (see
+-- caused). Only C++ units record parsing by file; for other units, only
+-- passes_ns is present. Rows do not overlap.
 create view file_itself as
-select t.unit, t.file, sum(t.parse_ns) as parse_ns, sum(t.est_ns) as est_ns, sum(t.samples) as samples,
-       sum(t.passes_ns) as passes_ns
+select t.unit,                                      -- The unit.
+       t.file,                                      -- The file (files.file).
+       sum(t.parse_ns) as parse_ns,                 -- Parsing its function bodies (measured) and its declarations
+                                                    -- (estimated from samples taken outside bodies).
+       sum(t.est_ns) as est_ns,                     -- The estimated part of parse_ns.
+       sum(t.samples) as samples,                   -- The samples behind est_ns.
+       sum(t.passes_ns) as passes_ns                -- Optimization passes on the functions defined in it.
 from (
   select w.unit, w.file, w.parse_ns, 0 as est_ns, 0 as samples, w.passes_ns
   from report.unit_function_places w
@@ -332,11 +434,12 @@ from (
 join scope_units s on s.unit = t.unit
 group by t.unit, t.file;
 
--- Headers the project includes (by a unit's source or a file of the project),
--- its own and from outside of it (project_files tells), by their own time: reading them (preprocess_ns, without what they
--- include), what file_itself has of them (parse_ns, est_ns of it estimated
--- from samples; passes_ns), and all of it (own_ns); summed over the report's
--- units; in how many units; their path and size. Rows do not overlap.
+-- One row per header that the project includes directly, that is, from the
+-- source of a unit or from a project file: the time spent on the header
+-- itself, summed over the units. The header can be inside or outside the
+-- project (see project_files). Sources of units are not listed. The time
+-- excludes what the header includes; see header_reach_cost for that. Rows do
+-- not overlap.
 create view header_cost as
 with read as (
   select i.unit, i.node, i.parent, i.file, i.self_ns
@@ -361,53 +464,77 @@ itself as (
          sum(passes_ns) as passes_ns
   from file_itself group by file
 )
-select h.file, f.path, h.preprocess_ns, coalesce(i.parse_ns, 0) as parse_ns, coalesce(i.est_ns, 0) as est_ns,
-       coalesce(i.samples, 0) as samples, coalesce(i.passes_ns, 0) as passes_ns,
+select h.file,                                      -- The header (files.file).
+       f.path,                                      -- Its path.
+       h.preprocess_ns,                             -- Reading it (in C++, also lexing), excluding the files it
+                                                    -- includes.
+       coalesce(i.parse_ns, 0) as parse_ns,         -- Parsing its own code, as in file_itself.
+       coalesce(i.est_ns, 0) as est_ns,             -- The estimated part of parse_ns.
+       coalesce(i.samples, 0) as samples,           -- The samples behind est_ns.
+       coalesce(i.passes_ns, 0) as passes_ns,       -- Optimization passes on the functions defined in it.
        h.preprocess_ns + coalesce(i.parse_ns, 0) + coalesce(i.passes_ns, 0) as own_ns,
-       h.units, f.bytes
+                                                    -- preprocess_ns + parse_ns + passes_ns.
+       h.units,                                     -- Units that read it.
+       f.bytes                                      -- Its size.
 from headers h
 join files f on f.file = h.file
 left join itself i on i.file = h.file
 where h.file in (select file from by_project)
   and h.file not in (select file from sources);
 
--- The headers of header_cost (with their paths) with what they bring: each, and the files
--- reached from its #include directives (also by those that read nothing: a
--- file read before under its guard counts here too), with all that is of
--- them, summed over the report's units: reading them (preprocess_ns),
--- parsing and optimizing what is of them (parse_ns, passes_ns, as in
--- file_itself), and all of it (incl_ns); in how many units, how many files
--- (itself among them). What including it brings, not what leaving it out
--- would save. Rows overlap: headers bring the same files; do not add them up.
+-- One row per header of header_cost: the time spent on the header and on
+-- the files it brings in, summed over the units. In each unit, the header
+-- brings in the files reachable through its #include directives. These
+-- include directives that read nothing because the file had already been
+-- read (include guard or #pragma once), so such a file counts for every
+-- header that includes it. The time is therefore what including the header
+-- brings in, not what removing it would save. Rows overlap, because headers
+-- bring in the same files: do not sum them.
 create view header_reach_cost as
 with leads as (
   select r.file, count(distinct r.below) as files
   from include_reach r join scope_units s on s.unit = r.unit
   group by r.file
 )
-select c.file, f.path, count(*) as units, l.files, sum(c.preprocess_ns) as preprocess_ns,
-       sum(c.parse_ns) as parse_ns, sum(c.passes_ns) as passes_ns,
+select c.file,                                      -- The header (files.file).
+       f.path,                                      -- Its path.
+       count(*) as units,                           -- Units that read it.
+       l.files,                                     -- Files it brings in over those units, itself included.
+       sum(c.preprocess_ns) as preprocess_ns,       -- Reading those files.
+       sum(c.parse_ns) as parse_ns,                 -- Parsing their own code, as in file_itself.
+       sum(c.passes_ns) as passes_ns,               -- Optimization passes on the functions defined in them.
        sum(c.preprocess_ns + c.parse_ns + c.passes_ns) as incl_ns
+                                                    -- preprocess_ns + parse_ns + passes_ns.
 from report.unit_reach_cost c
 join leads l on l.file = c.file
 join files f on f.file = c.file
 where c.file in (select file from header_cost)
 group by c.file, f.path, l.files;
 
--- What makes the measurements less than whole: one row.
+-- One row: what makes the measurements of the units incomplete. When
+-- untimed_bodies and pass_mismatch_units are zero, every function body and
+-- pass was timed.
 create view data_health as
 select
   (select coalesce(sum(h.bodies_dropped + h.bodies_unmatched + h.bodies_open), 0)
      from unit_health h join scope_units s on s.unit = h.unit) as untimed_bodies,
+                                                    -- Function bodies whose parsing time is in no body: their start
+                                                    -- or end was not seen, or an enclosing body ended first.
   (select coalesce(sum(h.bodies_dropped_ns), 0) from unit_health h join scope_units s on s.unit = h.unit) as untimed_ns,
+                                                    -- The time of the bodies dropped because an enclosing body
+                                                    -- ended first.
   (select count(*) from unit_health h join scope_units s on s.unit = h.unit where h.stale_pass_frames > 0)
     as pass_mismatch_units,
+                                                    -- Units in which a pass stayed open after its function was
+                                                    -- discarded. Their pass times are less precise.
   (select count(*) from units r join scope_units s on s.unit = r.unit where r.timevar_status = 'read') as timevar_units,
-  (select count(*) from units r join scope_units s on s.unit = r.unit where r.timevar_status = 'unread') as unread_timevars;
+                                                    -- Units whose GCC timevars were read.
+  (select count(*) from units r join scope_units s on s.unit = r.unit where r.timevar_status = 'unread') as unread_timevars; -- Units whose timevars are in a format gnumonic cannot read.
 
--- Files of the project that changed while the build read them: not kept.
+-- One row per project file that changed while the build read it. The
+-- session does not keep the text of these files.
 create view changed_files as
-select distinct f.file
+select distinct f.file                              -- The file (files.file).
 from (
   select i.file from include_nodes i join scope_units s on s.unit = i.unit
   union
@@ -416,18 +543,28 @@ from (
 join files f on f.file = read.file
 where f.kept = 'changed' and f.file in (select file from project_files);
 
--- The compile time of the report's units by where in the source the code is
--- that caused it, in parsing ('parse': function bodies, measured, and
--- what samples tell outside of them, estimated) and in optimization
--- ('passes': the passes on each function). Each row is placed: a function's
--- own body or passes ('itself', the function itself), what a line requests
--- (the way from it, path, of request_nodes; a line without one is the line's
--- own), or what a file declares outside of bodies ('declarations', no line).
--- What GCC tells no place of (at the end of a unit, say) has no file.
+-- One row per unit, stage and place in the source: the compile time that the
+-- code at that place caused. Parsing ('parse') is measured in function
+-- bodies and estimated from samples outside them; optimization ('passes') is
+-- measured per function. Rows do not overlap.
 create view caused as
-select f.unit, 'parse' as phase, w.file, w.function, w.line,
+select f.unit,                                      -- The unit.
+       'parse' as phase,                            -- 'parse' or 'passes'.
+       w.file,                                      -- The file of the place (files.file). Null when GCC reports no
+                                                    -- place, for example for work at the end of a unit.
+       w.function,                                  -- The function whose body contains the place; for part
+                                                    -- 'itself', the function itself.
+       w.line,                                      -- The line of the place. Null for part 'declarations'.
        case when w.itself then 'itself' else 'request' end as part,
-       q.path_id as path, w.parse_ns as ns, cast(0 as bigint) as est_ns, cast(0 as bigint) as samples
+                                                    -- 'itself': a function's own body or passes. 'request': what the
+                                                    -- line requests from templates, along path. 'declarations':
+                                                    -- parsing the file's code outside function bodies.
+       q.path_id as path,                           -- For part 'request', the way from the line to the instance
+                                                    -- (request_nodes.path_id). Null when the time is at the line
+                                                    -- itself.
+       w.parse_ns as ns,                            -- The time.
+       cast(0 as bigint) as est_ns,                 -- The estimated part of ns.
+       cast(0 as bigint) as samples                 -- The samples behind est_ns.
 from unit_functions f
 join report.unit_function_places w on w.unit = f.unit and w.row = f.row
 left join request_nodes q on q.unit = f.unit and q.node = f.request_node

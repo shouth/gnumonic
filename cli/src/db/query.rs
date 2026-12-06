@@ -345,7 +345,7 @@ pub fn views(text: &str) -> Vec<(String, String)> {
     for line in text.lines() {
         at.push_str(line);
         at.push('\n');
-        if !line.trim_start().starts_with("--") && line.trim_end().ends_with(';') {
+        if code_of(line).trim_end().ends_with(';') {
             statements.push(std::mem::take(&mut at));
         }
     }
@@ -383,7 +383,7 @@ fn all_views() -> Vec<(String, String)> {
     let all: Vec<(String, String)> = views(VIEWS).into_iter().chain(views(PARTS)).collect();
     let reads = |sql: &str, name: &str| {
         sql.lines()
-            .filter(|l| !l.trim_start().starts_with("--"))
+            .map(code_of)
             .flat_map(|l| l.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')))
             .any(|word| word == name)
     };
@@ -505,6 +505,56 @@ pub fn json(rows: &Rows) -> Result<Vec<u8>> {
 }
 
 /// What a view is, from the comment lines above it.
+/// A line of SQL without its comment.
+fn code_of(line: &str) -> &str {
+    line.find("--").map_or(line, |at| &line[..at])
+}
+
+/// What a view's columns are: the comment at the end of the line that ends
+/// with a column (`... as name, -- What it is.`), and the comment lines right
+/// below it that start where it starts.
+pub fn column_docs(sql: &str) -> std::collections::HashMap<String, String> {
+    let mut out: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    // The column of the last line of code, and where its comment starts.
+    let mut at: Option<(String, Option<usize>)> = None;
+    for line in sql.lines() {
+        let code = code_of(line).trim();
+        let comment = line
+            .find("--")
+            .map(|start| (start, line[start + 2..].trim()));
+        if code.is_empty() {
+            // A comment line: the comment of the line above, or more of it
+            // when it starts where that does.
+            match (&mut at, comment) {
+                (Some((name, start @ None)), Some((column, text))) => {
+                    out.insert(name.clone(), text.to_owned());
+                    *start = Some(column);
+                }
+                (Some((name, Some(start))), Some((column, text))) if *start == column => {
+                    let doc = out.entry(name.clone()).or_default();
+                    doc.push(' ');
+                    doc.push_str(text);
+                }
+                _ => at = None,
+            }
+            continue;
+        }
+        let name = code
+            .trim_end_matches([',', ';'])
+            .split_whitespace()
+            .last()
+            .map(|w| w.rsplit('.').next().unwrap_or(w).to_owned());
+        at = name.map(|name| {
+            let start = comment.map(|(column, text)| {
+                out.insert(name.clone(), text.to_owned());
+                column
+            });
+            (name, start)
+        });
+    }
+    out
+}
+
 pub fn view_doc(sql: &str) -> String {
     let lines: Vec<&str> = sql
         .lines()
@@ -561,88 +611,105 @@ pub fn run(session: &Path, scope: &Scope, sql: &str, format: Format) -> Result<(
     write(&batches, format, &mut std::io::stdout().lock())
 }
 
-/// `gnumonic schema`: the tables and views, with what they and their columns are.
-pub fn describe() -> Result<String> {
+/// `gnumonic schema`: the views and tables, with what they and their columns
+/// are; of only those named, when names are given.
+pub fn describe(names: &[String]) -> Result<String> {
     use std::fmt::Write;
     let db = Db::empty()?;
-    let mut out = String::new();
-    // The rules at the top of tables.rs.
-    for line in include_str!("tables.rs").lines().skip(2) {
-        let Some(text) = line.strip_prefix("//") else {
-            break;
-        };
-        let _ = writeln!(out, "{}", text.strip_prefix(' ').unwrap_or(text));
+    let views = views(VIEWS);
+    let tables = super::tables::ALL;
+    for name in names {
+        if !views.iter().any(|(v, _)| v == name) && !tables.iter().any(|t| t.name == name) {
+            bail!("no view or table {name} (see `gnumonic schema`)");
+        }
     }
-    out.push('\n');
-    // The tables of what was measured, then the indexes over them.
-    let write = |out: &mut String, table: &super::table::TableDoc| {
-        let schema = (table.schema)();
+    let wanted = |name: &str| names.is_empty() || names.iter().any(|n| n == name);
+    let column = |out: &mut String, f: &datafusion::arrow::datatypes::Field, doc: &str| {
+        let null = if f.is_nullable() { ", null" } else { "" };
+        let doc = match doc {
+            "" => String::new(),
+            doc => format!(": {doc}"),
+        };
         let _ = writeln!(
             out,
-            "{}: {}",
-            table.name,
-            table.doc.split_whitespace().collect::<Vec<_>>().join(" ")
+            "  {} ({}{null}){doc}",
+            f.name(),
+            type_name(f.data_type())
         );
+    };
+    let mut out = String::new();
+    // The comment at the top of a file, but its first two lines (the license).
+    let preamble = |out: &mut String, text: &str, prefix: &str| {
+        for line in text.lines().skip(2) {
+            let Some(text) = line.strip_prefix(prefix) else {
+                break;
+            };
+            let _ = writeln!(out, "{}", text.strip_prefix(' ').unwrap_or(text));
+        }
+        out.push('\n');
+    };
+    if names.is_empty() {
+        let _ = writeln!(out, "VIEWS\n");
+        preamble(&mut out, VIEWS, "--");
+    }
+    for (name, sql) in &views {
+        if !wanted(name) {
+            continue;
+        }
+        let _ = writeln!(out, "{name}: {}", view_doc(sql));
+        let docs = column_docs(sql);
+        let schema = db.schema_of(&format!("select * from {name}"))?;
+        for f in schema.fields() {
+            column(&mut out, f, docs.get(f.name()).map_or("", String::as_str));
+        }
+        out.push('\n');
+    }
+    if names.is_empty() {
+        let _ = writeln!(
+            out,
+            "SCOPE\n\n\
+             The tables scope_paths (path, excepted) and scope_settings (project_root, everything, \
+             has_paths, configure_checks) hold the --scope and --except paths of this run of \
+             gnumonic. They are not part of the session's data. The views above use them to \
+             select the units in scope.\n\n\
+             information_schema.tables and information_schema.columns list the same views and \
+             tables. Views in the schema `report` are internal to gnumonic's reports.\n"
+        );
+        let _ = writeln!(out, "TABLES\n");
+        preamble(&mut out, include_str!("tables.rs"), "//");
+    }
+    let table = |out: &mut String, table: &super::table::TableDoc| {
+        let schema = (table.schema)();
+        let doc = table.doc.split_whitespace().collect::<Vec<_>>().join(" ");
+        let _ = writeln!(out, "{}: {doc}", table.name);
         for f in schema.fields() {
             let doc = f
                 .metadata()
                 .get(super::table::DESCRIPTION)
                 .map_or("", String::as_str);
-            let null = if f.is_nullable() { ", null" } else { "" };
-            let _ = writeln!(
-                out,
-                "  {} ({}{null}){}",
-                f.name(),
-                type_name(f.data_type()),
-                match doc {
-                    "" => String::new(),
-                    doc => format!(": {doc}"),
-                }
-            );
+            column(out, f, doc);
         }
         out.push('\n');
     };
-    let _ = writeln!(out, "TABLES\n");
-    for table in super::tables::ALL {
-        if !super::tables::INDEXES.contains(&table.name) {
-            write(&mut out, table);
+    for t in tables {
+        if !super::tables::INDEXES.contains(&t.name) && wanted(t.name) {
+            table(&mut out, t);
         }
     }
-    let _ = writeln!(
-        out,
-        "INDEXES\n\nWhat the tables above tell, kept so that what is below or above a node is a join: not measured.\n"
-    );
-    for table in super::tables::ALL {
-        if super::tables::INDEXES.contains(&table.name) {
-            write(&mut out, table);
+    if names.is_empty() {
+        let _ = writeln!(
+            out,
+            "INDEXES\n\n\
+             Tables derived from the tables above, to make questions about what is above or \
+             below a node in a tree a join. They hold no measurements.\n"
+        );
+    }
+    for t in tables {
+        if super::tables::INDEXES.contains(&t.name) && wanted(t.name) {
+            table(&mut out, t);
         }
     }
-    // First what one asks of: the views, and the scope they are of; then
-    // the tables they are over.
-    let mut first = String::new();
-    let _ = writeln!(first, "VIEWS\n");
-    // What the top of views.sql tells of them all.
-    for line in VIEWS.lines().skip(2) {
-        let Some(text) = line.strip_prefix("--") else {
-            break;
-        };
-        let _ = writeln!(first, "{}", text.strip_prefix(' ').unwrap_or(text));
-    }
-    first.push('\n');
-    for (name, sql) in views(VIEWS) {
-        let _ = writeln!(first, "{name}: {}", view_doc(&sql));
-        let schema = db.schema_of(&format!("select * from {name}"))?;
-        for f in schema.fields() {
-            let null = if f.is_nullable() { ", null" } else { "" };
-            let _ = writeln!(first, "  {} ({}{null})", f.name(), type_name(f.data_type()));
-        }
-        first.push('\n');
-    }
-    let _ = writeln!(
-        first,
-        "\nSCOPE\n\nscope_paths (path, excepted) and scope_settings (project_root, everything, has_paths, configure_checks): what this run of gnumonic is of, as its --scope and --except give it; not data of the session, and the views above follow it.\n\nIn SQL, information_schema.tables and information_schema.columns tell the same views and tables with their columns; the views the reports are made of are in the schema report.\n"
-    );
-    Ok(first + &out)
+    Ok(out)
 }
 
 fn type_name(t: &datafusion::arrow::datatypes::DataType) -> String {
@@ -670,6 +737,20 @@ mod tests {
         assert_eq!(got.len(), 2);
         assert_eq!(got[1].0, "b");
         assert_eq!(view_doc(&got[1].1), "Of b; the rest of it, and more;");
+    }
+
+    #[test]
+    fn columns_are_told_by_the_comments_at_their_ends() {
+        let sql = "create view v as\nselect a.x,            -- The x.\n       a.y + 1 as y,     -- The y,\n                         -- and more.\n       z                 -- The z.\n  -- Not of z: starts elsewhere.\nfrom a;";
+        let docs = column_docs(sql);
+        assert_eq!(docs["x"], "The x.");
+        assert_eq!(docs["y"], "The y, and more.");
+        assert_eq!(docs["z"], "The z.");
+        let sql = "select count(*) as n,\n                    -- How many.\n  max(a) as m; -- The most.";
+        let docs = column_docs(sql);
+        assert_eq!(docs["n"], "How many.");
+        assert_eq!(docs["m"], "The most.");
+        assert_eq!(views("create view v as select 1 as m; -- The most.\n").len(), 1);
     }
 
     #[test]
