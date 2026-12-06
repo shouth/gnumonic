@@ -11,8 +11,9 @@ import { node, withParents, type FlameNode } from "../data/flame";
 import { dur, estimate, functionParts, partlyEstimated, pathParts, pct, plural } from "../format";
 import { query, setQuery } from "../route";
 import { instanceName, Tree, useBuiltTree } from "./CompileTree";
-import { sourceHref } from "./Source";
+import { HeadLinks, sourceHref } from "./HeadLinks";
 import { phaseTime } from "../data/tree";
+import { served } from "../db/api";
 import { useNamed } from "./hooks";
 
 interface TemplateRow {
@@ -46,11 +47,12 @@ export function TemplatePage({ template, compile }: { template: string; compile:
         kind={KIND[t.kind] ?? "template"}
         title={<CppName parts={functionParts(t.name)} />}
         mono
+        links={t.file && t.path ? <HeadLinks source={{ file: t.file, path: t.path, line: t.line ?? undefined }} /> : undefined}
         sub={
           t.path ? (
-            <a className="mono name-link" href={t.file ? sourceHref(t.file, "", t.line ?? undefined) : undefined}>
+            <span className="mono">
               <Name parts={pathParts(t.line ? `${t.path}:${t.line}` : t.path)} />
-            </a>
+            </span>
           ) : (
             <span className="muted">unknown</span>
           )
@@ -155,7 +157,7 @@ function Origins({ template }: { template: string }) {
         const label = r.path ? `${r.path}:${r.line}` : "where, not known";
         p = node(label, r.path ? "place" : "part", 0);
         p.name = label;
-        if (r.file && r.path) p.link = `#/sources/${r.file}?line=${r.line}`;
+        if (r.file && r.path && served()) p.link = sourceHref(r.file, "", r.line ?? undefined);
         if (r.text) {
           p.gloss = r.text.trim();
           p.glossIsCode = true;

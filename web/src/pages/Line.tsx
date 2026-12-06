@@ -7,6 +7,7 @@ import { Fact, NotFound, PageHead, Section } from "../components/ui";
 import { dur, partlyEstimated, pct, plural } from "../format";
 import { Tree, useBuiltTree } from "./CompileTree";
 import { useNamed } from "./hooks";
+import { HeadLinks } from "./HeadLinks";
 
 interface LineRow {
   file: string;
@@ -15,6 +16,8 @@ interface LineRow {
   line: number;
   text: string | null;
   function: string | null;
+  /** The function the line is in, where it is known. */
+  function_id: string | null;
   parse_ns: number;
   passes_ns: number;
   est_ns: number;
@@ -39,6 +42,12 @@ export function LinePage({ file, line, compile }: { file: string; line: number; 
         kind="line"
         title={`${l.path}:${l.line}`}
         mono
+        links={
+          <HeadLinks
+            data={[{ kind: "Function", to: l.function_id ? [{ href: `#/functions/${l.function_id}`, name: l.function ?? "?" }] : [] }]}
+            source={{ file, path: l.path, line }}
+          />
+        }
         sub={
           <>
             {l.function && (

@@ -11,12 +11,9 @@ import { Table } from "../components/Table";
 import { CppName, Fact, Icon, Name, NotFound, PageHead, Section, SelectionBar } from "../components/ui";
 import { dur, functionParts, partlyEstimated, pathParts, plural } from "../format";
 import { query, setQuery } from "../route";
+import { HeadLinks, sourceHref } from "./HeadLinks";
 import { useNamed } from "./hooks";
 
-/** Where a file's source is shown, in a unit or all (''), at a line. */
-export function sourceHref(file: string, unit = "", line?: number): string {
-  return (unit ? `#/sources/${file}/units/${unit}` : `#/sources/${file}`) + (line ? `?line=${line}` : "");
-}
 
 interface FileRow {
   file: string;
@@ -82,7 +79,7 @@ const requestTime = (r: PartRow) => partlyEstimated(r.parse_ns + r.passes_ns, r.
 export function SourcePage({ file, unit }: { file: string; unit: string }) {
   const rows = useNamed<FileRow>("source", { file });
   const text = useNamed<{ line: number; text: string }>("source_text", { file });
-  const units = useNamed<{ unit: string; name: string }>("source_units", { file });
+  const units = useNamed<{ unit: string; name: string; own: boolean }>("source_units", { file });
   const parts = useNamed<PartRow>("source_parts", { file, unit });
   const includes = useNamed<IncludeRow>("source_includes", { file, unit });
   const includers = useNamed<IncluderRow>("source_includers", { file, unit });
@@ -192,25 +189,12 @@ export function SourcePage({ file, unit }: { file: string; unit: string }) {
   const f = rows[0];
   if (!f || (unit && !units.some((u) => u.unit === unit))) return <NotFound />;
   const unitName = units.find((u) => u.unit === unit)?.name;
-  const times = f.header ? `#/headers/${file}` : units.length === 1 ? `#/units/${units[0].unit}` : `#/units?q=${encodeURIComponent(f.path)}`;
   const own = () => {
     if (f.header && !unit && f.own_ns !== null) return partlyEstimated(f.own_ns, f.est_ns ?? 0, f.samples ?? 0);
     if (!data) return "";
     return dur(data.reading + data.declarations + [...data.bodies.values()].reduce((a, b) => a + b.parse + b.passes, 0));
   };
   const chosen = view && line !== null ? (view.bodies.filter((b) => b.start <= line && line <= b.end).sort((a, b) => a.end - a.start - (b.end - b.start))[0] ?? null) : null;
-  const unitChoice = units.length > 1 && f.kept === "kept" && (
-    <label className="source-units">
-      <select value={unit} aria-label="The units it is of" onChange={(e) => (location.hash = sourceHref(file, e.target.value, line ?? undefined))}>
-        <option value="">all {units.length} units, summed</option>
-        {units.map((u) => (
-          <option key={u.unit} value={u.unit}>
-            {u.name}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
   return (
     <div className="page">
       <PageHead
@@ -220,13 +204,21 @@ export function SourcePage({ file, unit }: { file: string; unit: string }) {
         sub={
           unit ? (
             <>
-              as <a className="mono" href={`#/units/${unit}`}>{unitName}</a> read it
+              as <span className="mono">{unitName}</span> read it
             </>
           ) : (
             <>read by {plural(units.length, "unit")}</>
           )
         }
-        views={<FileViews times={unit && !f.header ? `#/units/${unit}` : times} source={sourceHref(file, unit)} shown="source" />}
+        links={
+          <HeadLinks
+            scope={{ unit, units, href: (u) => sourceHref(file, u, line ?? undefined) }}
+            data={[
+              { kind: "Header", to: f.header ? [{ href: `#/headers/${file}`, name: f.path }] : [] },
+              { kind: "Unit", to: (unit ? units.filter((u) => u.unit === unit) : units.filter((u) => u.own)).map((u) => ({ href: `#/units/${u.unit}`, name: u.name })) },
+            ]}
+          />
+        }
       />
       {f.kept !== "kept" ? (
         <p className="muted">{KEPT[f.kept ?? ""] ?? "The session did not keep what is in it."}</p>
@@ -242,7 +234,6 @@ export function SourcePage({ file, unit }: { file: string; unit: string }) {
                   {own()}
                 </span>
                 <div className="source-controls">
-                  {unitChoice}
                   <nav className="modes source-list-toggle" aria-label="Beside the code">
                     <button className={listed ? "active" : undefined} onClick={() => setListed(!listed)} title="The lines it tells of, in a list beside the code, by line or by time">
                       <Icon name="list" /> Lines
@@ -275,23 +266,6 @@ export function SourcePage({ file, unit }: { file: string; unit: string }) {
         </>
       )}
     </div>
-  );
-}
-
-/** The two pages of a file of the project, its times and its source, one of which is shown. */
-export function FileViews({ times, source, shown }: { times: string; source: string; shown: "times" | "source" }) {
-  const views = [
-    { id: "times", label: "Times", to: times, title: "What compiling it took" },
-    { id: "source", label: "Source", to: source, title: "What is in it, as the build read it, with what its lines took" },
-  ];
-  return (
-    <nav className="modes page-views" aria-label="Show the file's">
-      {views.map((v) => (
-        <a key={v.id} href={v.to} className={v.id === shown ? "active" : undefined} title={v.title}>
-          {v.label}
-        </a>
-      ))}
-    </nav>
   );
 }
 

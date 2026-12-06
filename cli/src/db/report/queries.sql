@@ -294,6 +294,7 @@ first as (
   where qp.place_file = $file and qp.place_line = $line and qp.on_instance and not pp.on_instance
 )
 select cast(l.file as varchar) as file, n.display as path, n.project, l.line, t.text, d.name as function,
+       cast(d.function as varchar) as function_id,
        l.parse_ns, l.passes_ns, l.est_ns, l.samples, l.units, (select count(*) from scope_units) as all_units,
        (select first from first) as first
 from lines l
@@ -367,8 +368,9 @@ where f.file = $file;
 select line, text from source_lines where file = $file order by line;
 
 -- name: source_units
--- The report's units that read a file ($file): its source or by #include.
-select cast(r.unit as varchar) as unit, n.name
+-- The report's units that read a file ($file): its source (own) or by
+-- #include.
+select cast(r.unit as varchar) as unit, n.name, coalesce(r.source = $file, false) as own
 from units r
 join scope_units s on s.unit = r.unit
 join report.unit_names n on n.unit = r.unit

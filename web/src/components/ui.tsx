@@ -89,7 +89,11 @@ export function Icon({ name, className = "" }: { name: keyof typeof ICONS; class
  * the same height: what kind of thing it is, the title on one line (in full
  * on hover), and one line about it (possibly empty).
  */
-export function PageHead({ title, kind, mono, sub, views }: { title: ReactNode; kind?: string; mono?: boolean; sub?: ReactNode; views?: ReactNode }) {
+/**
+ * The head of a page: of a page of data, its kind, title and what tells it more (sub); at its top right, `links` to the
+ * other side, the same on every page: from data to its source, from a source to its data.
+ */
+export function PageHead({ title, kind, mono, sub, links }: { title: ReactNode; kind?: string; mono?: boolean; sub?: ReactNode; links?: ReactNode }) {
   if (!kind) {
     return (
       <div className="page-head">
@@ -98,8 +102,8 @@ export function PageHead({ title, kind, mono, sub, views }: { title: ReactNode; 
     );
   }
   return (
-    <div className={"page-head detail" + (views ? " with-views" : "")}>
-      {views}
+    <div className={"page-head detail" + (links ? " with-links" : "")}>
+      {links}
       <div className="page-kind">{kind}</div>
       <h1 className={mono ? "mono" : ""} title={typeof title === "string" ? title : undefined}>
         {title}

@@ -75,9 +75,31 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .page-head h1.mono { font-size: 17px; font-weight: 600; }
 .page-kind { font-size: 11px; line-height: 16px; height: 16px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-bottom: 2px; }
 .page-head.detail { margin-bottom: 0; }
-.page-head.with-views { position: relative; }
-.page-head.with-views h1, .page-head.with-views .page-sub { padding-right: 170px; }
-.page-views { position: absolute; right: 0; top: 20px; }
+/* Its links beside the kind, title and sub, at the right, as wide as they need. */
+.page-head.with-links { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 20px; }
+.page-head.with-links > :not(.page-links) { grid-column: 1; }
+/* Which units, the data it is of, its source: links, not modes, as nothing in them is the page shown. */
+.page-links { grid-column: 2; grid-row: 1 / span 3; align-self: start; margin-top: 14px; display: flex; align-items: center; gap: 6px; }
+/* Which units is a choice, not a link: a field, without a border. */
+.page-links .menu > button.page-scope { max-width: 40ch; border-color: transparent; background: var(--bg-2); }
+.page-links .menu > button.page-scope:hover, .page-links .menu > button.page-scope[aria-expanded="true"] { border-color: var(--line); }
+.page-scope > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-links .menu .icon { width: 12px; height: 12px; flex: none; color: var(--muted); }
+.page-links > a, .page-links > span, .page-links .menu > button { display: inline-flex; align-items: center; gap: 4px; height: 27px; padding: 0 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; cursor: pointer; }
+.page-links > a:hover, .page-links .menu > button:hover, .page-links .menu > button[aria-expanded="true"] { border-color: var(--fg); text-decoration: none; }
+.page-links > span.off { color: var(--muted); border-style: dashed; cursor: default; }
+.page-links .menu { position: relative; }
+.page-links .menu > ul, .page-links .menu-pop { position: absolute; right: 0; top: 31px; z-index: 6; min-width: 240px; max-width: 60ch; margin: 0; padding: 4px; list-style: none; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 14px rgb(0 0 0 / 0.3); }
+.page-links .menu > ul, .page-links .menu-pop ul { max-height: 320px; overflow: auto; }
+.page-links .menu-pop ul { margin: 0; padding: 0; list-style: none; }
+.page-links .menu-pop li { padding: 4px 8px; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; font-size: 13px; }
+.page-links .menu-pop li.at { background: var(--bg-2); }
+.page-links .menu-pop li.chosen { color: var(--accent); }
+.page-links .menu-pop li.none { cursor: default; }
+.menu-search { width: 100%; box-sizing: border-box; height: 27px; margin-bottom: 4px; padding: 0 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg-2); color: var(--fg); font: inherit; font-size: 13px; }
+.menu-search:focus { outline: none; border-color: var(--accent); }
+.page-links .menu li a { display: block; padding: 4px 8px; border-radius: 4px; white-space: nowrap; }
+.page-links .menu li a:hover { background: var(--bg-2); text-decoration: none; }
 .page-head.detail + .section { margin-top: 14px; }
 .line-text { margin: 12px 0 0; padding: 8px 12px; background: var(--bg-2); border: 1px solid var(--line-2); border-radius: 6px; font-size: 13px; overflow-x: auto; white-space: pre; }
 .line-text + .section { margin-top: 14px; }
@@ -401,8 +423,6 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .name-pop-raw .mono { margin-top: 4px; color: var(--muted); overflow-wrap: anywhere; }
 
 /* A file's source. */
-.source-units { align-self: center; }
-.source-units select { height: 29px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; max-width: 40ch; }
 .source-view { border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .source-view .cm-scroller { max-height: min(72vh, 900px); overflow: auto; }
 .source-view .cm-editor.cm-focused { outline: none; }

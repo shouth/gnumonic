@@ -10,6 +10,7 @@ import { Fact, NotFound, PageHead, Section } from "../components/ui";
 import { layout, node, withParents, type FlameNode } from "../data/flame";
 import { dur, pct } from "../format";
 import { Tree } from "./CompileTree";
+import { HeadLinks } from "./HeadLinks";
 import { useAnswer, useNamed } from "./hooks";
 import { passSubtree, type PassRow } from "./passes";
 import { UnitShares } from "./shared";
@@ -67,32 +68,24 @@ export function PassPage({ pass, unit, compile }: { pass: string; unit: string; 
         kind="pass"
         title={p.name}
         mono
+        links={
+          <HeadLinks
+            scope={{ unit, units, href: (u) => (u ? `#/passes/${pass}/units/${u}` : `#/passes/${pass}`) }}
+            data={[{ kind: "Pass", to: ancestors.length > 0 ? [{ href: href(ancestors[ancestors.length - 1].pass), name: ancestors[ancestors.length - 1].name }] : [] }]}
+          />
+        }
         sub={
-          <>
-            {ancestors.length > 0 && (
-              <>
-                In{" "}
-                {ancestors.map((a, i) => (
-                  <span key={a.pass}>
-                    {i > 0 && <span className="muted"> / </span>}
-                    <a className="mono" href={href(a.pass)}>
-                      {a.name}
-                    </a>
-                  </span>
-                ))}
-                {row ? ", " : ". "}
-              </>
-            )}
-            {row && (
-              <>
-                {ancestors.length > 0 ? "in " : "In "}
-                <a className="mono" href={`#/units/${unit}`}>
-                  {row.name}
-                </a>
-                . <a href={`#/passes/${pass}`}>All units</a>
-              </>
-            )}
-          </>
+          ancestors.length > 0 && (
+            <>
+              In{" "}
+              {ancestors.map((a, i) => (
+                <span key={a.pass}>
+                  {i > 0 && <span className="muted"> / </span>}
+                  <span className="mono">{a.name}</span>
+                </span>
+              ))}
+            </>
+          )
         }
       />
       {!unit && (

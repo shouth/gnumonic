@@ -11,7 +11,8 @@ function linkOf(r: TreeRow, unit: string): string | undefined {
   const units = unit ? `/units/${unit}` : "";
   if ((r.what === "function_front" || r.what === "function_back") && r.function) return `#/functions/${r.function}`;
   if (r.kind === "header" && r.file) return `#/headers/${r.file}`;
-  if (r.kind === "place" && r.file && r.line !== null) return `#/sources/${r.file}${units}?line=${r.line}`;
+  // A report in one file has no sources.
+  if (r.kind === "place" && r.file && r.line !== null && served()) return `#/sources/${r.file}${units}?line=${r.line}`;
   if (r.template) return `#/templates/${r.template}`;
   if (r.kind === "pass" && r.pass) return `#/passes/${r.pass}${units}`;
   return undefined;

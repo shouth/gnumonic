@@ -8,10 +8,11 @@ import { BarTree, useTree } from "../components/BarTree";
 import { Table } from "../components/Table";
 import { CppName, Fact, Name, NotFound, PageHead, Section } from "../components/ui";
 import { layout, node, withParents, withRest, type FlameNode } from "../data/flame";
-import { abbreviate, dur, functionParts, pathParts, pct, plural } from "../format";
+import { dur, functionParts, pathParts, pct, plural } from "../format";
 import { query, setQuery } from "../route";
 import { Tree, useBuiltTree } from "./CompileTree";
-import { sourceHref } from "./Source";
+import { HeadLinks, sourceHref } from "./HeadLinks";
+import { served } from "../db/api";
 import { phaseTime } from "../data/tree";
 import { useAnswer, useNamed } from "./hooks";
 import { functionPasses } from "./passes";
@@ -60,22 +61,20 @@ export function FunctionPage({ fn, compile }: { fn: string; compile: number }) {
         kind="function"
         title={<CppName parts={functionParts(f.name)} />}
         mono
+        links={
+          <HeadLinks
+            data={[{ kind: "Template", to: f.is_template && f.template ? [{ href: `#/templates/${f.template}`, name: f.template_name ?? "?" }] : [] }]}
+            source={f.file && f.path ? { file: f.file, path: f.path, line: f.line ?? undefined } : undefined}
+          />
+        }
         sub={
           <>
             {f.path ? (
-              <a className="mono name-link" href={f.file ? sourceHref(f.file, "", f.line ?? undefined) : undefined}>
+              <span className="mono">
                 <Name parts={pathParts(f.line !== null ? `${f.path}:${f.line}` : f.path)} />
-              </a>
+              </span>
             ) : (
               <span className="muted">unknown</span>
-            )}
-            {f.is_template && f.template && (
-              <>
-                {" "}· instance of{" "}
-                <a className="mono" href={`#/templates/${f.template}`}>
-                  {abbreviate(f.template_name ?? "?", 60)}
-                </a>
-              </>
             )}
             <span title="Declared inline, also by being defined in a class or constexpr"> · {f.declared_inline ? "inline" : "not inline"}</span>
           </>
@@ -277,7 +276,7 @@ function Origins({ fn }: { fn: string }) {
         const label = r.path ? `${r.path}:${r.line}` : "where, not known";
         p = node(label, r.path ? "place" : "part", 0);
         p.name = label;
-        if (r.file && r.path) p.link = `#/sources/${r.file}?line=${r.line}`;
+        if (r.file && r.path && served()) p.link = sourceHref(r.file, "", r.line ?? undefined);
         if (r.text) {
           p.gloss = r.text.trim();
           p.glossIsCode = true;

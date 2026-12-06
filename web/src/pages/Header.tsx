@@ -8,7 +8,7 @@ import { dur, partlyEstimated, pct, size } from "../format";
 import { FileTree } from "./CompileTree";
 import { useNamed } from "./hooks";
 import { IncludesAround, UnitShares, type UnitShare } from "./shared";
-import { FileViews, sourceHref } from "./Source";
+import { HeadLinks } from "./HeadLinks";
 
 interface HeaderRow {
   file: string;
@@ -34,7 +34,7 @@ export function HeaderPage({ file, compile }: { file: string; compile: number })
   const own = h.preprocess_ns + h.parse_ns + h.passes_ns;
   return (
     <div className="page">
-      <PageHead kind="header" title={h.path} mono views={<FileViews times={`#/headers/${file}`} source={sourceHref(file)} shown="times" />} />
+      <PageHead kind="header" title={h.path} mono links={<HeadLinks source={{ file, path: h.path }} />} />
       <Section
         title="Preprocessing, parsing and optimization"
         aside={

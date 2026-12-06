@@ -10,7 +10,7 @@ import { bytes, dur, pct } from "../format";
 import { CompileTree } from "./CompileTree";
 import { useNamed } from "./hooks";
 import { Includes, Timers } from "./shared";
-import { FileViews, sourceHref } from "./Source";
+import { HeadLinks } from "./HeadLinks";
 
 interface UnitRow {
   unit: string;
@@ -57,7 +57,7 @@ export function UnitPage({ unit, wall }: { unit: string; wall: number }) {
         kind="unit"
         title={u.name}
         mono
-        views={u.source ? <FileViews times={`#/units/${unit}`} source={sourceHref(u.source, unit)} shown="times" /> : undefined}
+        links={u.source ? <HeadLinks source={{ file: u.source, path: u.source_name ?? u.name, unit }} /> : undefined}
         sub={
           <>
             {u.compiles > 1 && <>One of {u.compiles} compiles of {u.source_name} </>}
