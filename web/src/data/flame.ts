@@ -2,10 +2,9 @@
 //
 // Trees of measured time for the flame charts and bars: a node's width is its
 // time; its children lie inside it. What a level does not attribute to
-// children is left as a node of its own ("not attributed"), so that a chart
-// never suggests more is known than was measured.
+// children is the room they leave in it, as in a flame graph.
 
-export type FlameKind = "root" | "phase" | "part" | "list" | "source" | "header" | "group" | "fn" | "pass" | "whole" | "unit" | "request" | "place" | "rest" | "omitted" | "gc";
+export type FlameKind = "root" | "phase" | "part" | "list" | "source" | "header" | "group" | "fn" | "pass" | "whole" | "unit" | "request" | "place" | "omitted" | "gc";
 
 export interface FlameNode {
   /** Of a tree the server builds: where it is in it. */
@@ -61,17 +60,6 @@ export interface PhasePart {
 
 export function node(label: string, kind: FlameKind, value: number, ref?: number | string, children: FlameNode[] = []): FlameNode {
   return { label, kind, value, ref, children, x: 0, w: 0, depth: 0 };
-}
-
-/** Adds a "not attributed" child for the part of a node its children do not cover. */
-export function withRest(n: FlameNode, what: string, title?: string): FlameNode {
-  const covered = n.children.reduce((a, c) => a + c.value, 0);
-  if (n.value - covered > 0 && n.children.length > 0) {
-    const rest = node(what, "rest", n.value - covered);
-    rest.title = title;
-    n.children.push(rest);
-  }
-  return n;
 }
 
 /** What GCC's lists of passes are, and groups in them, whose names do not say so. */

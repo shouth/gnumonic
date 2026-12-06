@@ -7,7 +7,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { BarTree, useTree } from "../components/BarTree";
 import { Table } from "../components/Table";
 import { CppName, Fact, Name, NotFound, PageHead, Section } from "../components/ui";
-import { layout, node, withParents, withRest, type FlameNode } from "../data/flame";
+import { layout, node, withParents, type FlameNode } from "../data/flame";
 import { dur, functionParts, pathParts, pct, plural } from "../format";
 import { query, setQuery } from "../route";
 import { Tree, useBuiltTree } from "./CompileTree";
@@ -161,13 +161,12 @@ function Times({ f, units, compile, time }: { f: FunctionRow; units: FunctionUni
           .filter((u) => u.passes_ns > 0)
           .map((u) => {
             const n = unitNode(u, u.passes_ns);
-            n.load = () => functionPasses(u.unit, f.function).then((p) => withRest(node("", "part", u.passes_ns, undefined, p), "not attributed to passes").children);
+            n.load = () => functionPasses(u.unit, f.function);
             return n;
           })
           .sort((a, b) => b.value - a.value);
       } else {
         optimization.children = await functionPasses("", f.function);
-        withRest(optimization, "not attributed to passes");
       }
       // Sums over units, as all below them.
       for (const n of [parsing, optimization]) n.summed = true;

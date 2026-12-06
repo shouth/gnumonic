@@ -16,8 +16,8 @@ order by phase_order;
 -- name: compile_parts
 -- What of the compile time no file of the source is the cause of, by phase
 -- ('parse', 'optimization'): reading files (preprocessing, of the project's files and
--- the others), garbage collection, gnumonic's own, what samples do not divide,
--- and passes on whole units.
+-- the others), garbage collection, gnumonic's own, and passes on whole
+-- units.
 -- Of one unit ($unit), or of all the report's ('').
 with picked as (select unit from scope_units where $unit is null or unit = $unit),
 read as (
@@ -44,9 +44,6 @@ union all
 select phase, 'garbage collection', sum(gc_ns), count(distinct case when gc_ns > 0 then unit end) from phases group by phase
 union all
 select phase, 'gnumonic', sum(overhead_ns), count(distinct case when overhead_ns > 0 then unit end) from phases group by phase
-union all
-select 'parse', 'not divided', sum(r.undivided_ns), count(distinct case when r.undivided_ns > 0 then r.unit end)
-from units r join picked s on s.unit = r.unit
 union all
 select 'optimization', 'passes on whole units', sum(ns), count(distinct unit) from whole where ns > 0
 order by 1, 2;

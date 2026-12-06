@@ -51,8 +51,6 @@ export function PassPage({ pass, unit, compile }: { pass: string; unit: string; 
         n.link = `#/functions/${f.function}`;
         return n;
       });
-    const listed = fns.reduce((a, f) => a + f.ns, 0);
-    if (total > listed) children.push(node("not attributed to any function", "rest", total - listed));
     return withParents(node(of.get(pass)?.name ?? "?", "pass", total, undefined, children));
   }, [fns, total, of, pass]);
   if (!pipeline || !units) return <div className="splash loading muted">Loading…</div>;

@@ -89,12 +89,6 @@ export function Flame({ root, selected, onSelect, hovered, onHover, version = 0 
       }}
     >
       <svg width={width} height={height} role="img" aria-label="Flame chart of measured time">
-        <defs>
-          <pattern id="fl-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-            <rect width="6" height="6" className="fl-rest-bg" />
-            <line x1="0" y1="0" x2="0" y2="6" className="fl-rest-line" />
-          </pattern>
-        </defs>
         {blocks.map(({ n, x0, x1 }, i) => {
           const w = x1 - x0;
           const chars = Math.floor((w - 8) / CHAR);
@@ -113,7 +107,7 @@ export function Flame({ root, selected, onSelect, hovered, onHover, version = 0 
               onMouseMove={(e) => pointer.point(e, n)}
               onMouseEnter={() => onHover(n)}
             >
-              <rect x={x0} y={n.depth * ROW - shownTop} width={Math.max(w - 1, 0.5)} height={ROW - 1} fill={n.kind === "rest" ? "url(#fl-hatch)" : undefined} />
+              <rect x={x0} y={n.depth * ROW - shownTop} width={Math.max(w - 1, 0.5)} height={ROW - 1} />
               {text && (
                 <text x={x0 + 4} y={n.depth * ROW - shownTop + 14}>
                   {text}
@@ -177,7 +171,6 @@ export function colorClass(n: FlameNode): string {
   if (!n.parent && n.kind !== "phase") return "fl-root";
   switch (n.kind) {
     case "root": return "fl-root";
-    case "rest": return "fl-rest";
     case "phase": return n.ref === "preprocessing" ? "fl-pre" : n.ref === "parsing" ? "fl-parse" : n.ref === "optimization" ? "fl-optimization" : "fl-other";
     // That of the phase it is in.
     case "part":

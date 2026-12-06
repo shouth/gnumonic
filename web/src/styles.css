@@ -25,7 +25,6 @@
   --fl-c0: #ce8545; --fl-c1: #c27a39; --fl-c2: #da9050;
   --fl-p0: #ab5331; --fl-p1: #9e4725; --fl-p2: #b85f3d;
   --fl-text: #eef1f4;
-  --fl-rest: #22272d; --fl-rest-line: #2f363e;
   --fl-omit: #2c3238;
   --fl-gc: #353c44;
   --im-ground-l: 0.285; --im-external: #e07aa6; --im-mark-l: 0.1;
@@ -209,11 +208,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .fl-c0 { --fill: var(--fl-c0); }
 .fl-c1 { --fill: var(--fl-c1); }
 .fl-c2 { --fill: var(--fl-c2); }
-.fl-rest { --fill: var(--fl-rest); }
 .fl-block rect { fill: var(--fill); }
-.fl-rest text { fill: var(--muted); }
-.fl-rest-bg { fill: var(--fl-rest); }
-.fl-rest-line { stroke: var(--fl-rest-line); stroke-width: 3; }
 
 /* Bar tree */
 .bar-tree { border-top: 1px solid var(--line); font-size: 13px; }
@@ -243,7 +238,6 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 24px 80px; }
 .bt-name .twisty:disabled { cursor: default; }
 .bt-bars { display: flex; align-items: center; gap: 8px; padding-right: 8px; min-width: 0; }
 .bt-bar { height: 14px; min-width: 2px; border-radius: 2px; background: var(--fill); flex: none; }
-.bt-row.rest .bt-bar { background: repeating-linear-gradient(45deg, var(--fl-rest), var(--fl-rest) 3px, var(--fl-rest-line) 3px, var(--fl-rest-line) 5px); }
 .bt-bar.hatched { background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--fill) 20%, transparent), color-mix(in srgb, var(--fill) 20%, transparent) 3px, color-mix(in srgb, var(--fill) 70%, transparent) 3px, color-mix(in srgb, var(--fill) 70%, transparent) 5px); }
 .bt-value { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .bt-value .muted { margin-left: 6px; }

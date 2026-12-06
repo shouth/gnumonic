@@ -192,17 +192,8 @@ pub const WHAT: &[(&str, &str)] = &[
          a tenth or so of a compile in all (GCC's timers it turns on, sampling, GCC calling it after every pass), which is in the other blocks",
     ),
     (
-        "undivided",
-        "What is left of parsing but function bodies; no samples tell what it is",
-    ),
-    (
         "whole",
         "Time in passes that work on a unit as a whole, like interprocedural analysis, not on one function",
-    ),
-    ("parse_rest", "What is not told apart"),
-    (
-        "optimization_rest",
-        "Time in these phases that no pass accounts for",
     ),
     (
         "list",
@@ -840,7 +831,7 @@ impl Flames {
         match n.what.as_str() {
             "root" => phases(d),
             "parsing" => front_end(d, n.ns),
-            "optimization" => optimization(d, n.ns),
+            "optimization" => optimization(d),
             "preprocessing" => includes(d, &n.id),
             "whole" => pass_blocks(d, &d.whole, &n.id),
             "file_parse" | "file_optimization" => {
@@ -896,7 +887,7 @@ struct Slot {
 fn is_work(kind: &str) -> bool {
     matches!(
         kind,
-        "root" | "phase" | "part" | "list" | "whole" | "rest" | "gc"
+        "root" | "phase" | "part" | "list" | "whole" | "gc"
     )
 }
 
@@ -1015,7 +1006,6 @@ fn part_node(d: &UnitData, at: &str, p: &PartRow) -> Node {
     let (kind, what) = match p.part.as_str() {
         "garbage collection" => ("gc", "gc"),
         "gnumonic" => ("gc", "gnumonic"),
-        "not divided" => ("rest", "undivided"),
         "passes on whole units" => ("whole", "whole"),
         "project headers" => ("part", "project_headers"),
         _ => ("part", "outside_headers"),
@@ -1067,7 +1057,7 @@ fn front_end(d: &UnitData, ns: i64) -> Vec<Node> {
                     && p.ns > 0
                     && matches!(
                         p.part.as_str(),
-                        "garbage collection" | "gnumonic" | "not divided"
+                        "garbage collection" | "gnumonic"
                     )
             })
             .map(|p| part_node(d, "parse", p)),
@@ -1083,11 +1073,10 @@ fn front_end(d: &UnitData, ns: i64) -> Vec<Node> {
         kids[i].ns += left;
     }
     listed_of("parse", &mut kids);
-    with_rest(ns, &mut kids, "parse/rest", "not attributed", "parse_rest");
     kids
 }
 
-fn optimization(d: &UnitData, ns: i64) -> Vec<Node> {
+fn optimization(d: &UnitData) -> Vec<Node> {
     let mut kids = files(d, "optimization");
     kids.extend(
         d.parts
@@ -1096,13 +1085,6 @@ fn optimization(d: &UnitData, ns: i64) -> Vec<Node> {
             .map(|p| part_node(d, "optimization", p)),
     );
     listed_of("optimization", &mut kids);
-    with_rest(
-        ns,
-        &mut kids,
-        "optimization/rest",
-        "outside any pass",
-        "optimization_rest",
-    );
     kids
 }
 
@@ -1635,7 +1617,7 @@ fn includes(d: &UnitData, at: &str) -> Vec<Node> {
 /// of a node together, the items into a list of their own: the kinds of
 /// work are told whatever their time, the items by time.
 fn listed_of(at: &str, kids: &mut Vec<Node>) {
-    let apart = |k: &Node| matches!(k.kind, "part" | "list" | "whole" | "rest" | "gc");
+    let apart = |k: &Node| matches!(k.kind, "part" | "list" | "whole" | "gc");
     if !kids.iter().any(|k| matches!(k.kind, "part" | "whole")) {
         return;
     }
@@ -1665,23 +1647,15 @@ fn listed_of(at: &str, kids: &mut Vec<Node>) {
         ..list
     };
     // Before other lists, like the files from outside; what is of no item
-    // (collecting garbage, gnumonic's own, what is not divided) after all.
+    // (collecting garbage, gnumonic's own) after all.
     let (lists, work): (Vec<Node>, Vec<Node>) = work.into_iter().partition(|k| k.kind == "list");
     let (last, work): (Vec<Node>, Vec<Node>) = work
         .into_iter()
-        .partition(|k| matches!(k.kind, "gc" | "rest"));
+        .partition(|k| k.kind == "gc");
     kids.extend(work);
     kids.push(list);
     kids.extend(lists);
     kids.extend(last);
-}
-
-/// A node for the part of `ns` the children do not cover.
-fn with_rest(ns: i64, kids: &mut Vec<Node>, id: &str, label: &str, what: &str) {
-    let covered: i64 = kids.iter().map(|k| k.ns).sum();
-    if ns - covered > 0 && !kids.is_empty() {
-        kids.push(node(id.to_owned(), label, "rest", what, ns - covered));
-    }
 }
 
 /// An id of the database, checked to be one before it goes into SQL.

@@ -15,22 +15,19 @@ import { Fact, Icon, CppName, Name, SelectionBar } from "./ui";
 const STEP = 5;
 
 /**
- * Children in display order: phases as GCC runs them, the rest by time; what
- * is not attributed, or not in the report, always shows, last.
- */
-/**
  * The children of a node: kinds of work (parts) first and always, as they come; then the items (files, functions,
- * lines...) by time, of which the largest are listed; then what is attributed to none.
+ * lines...) by time, of which the largest are listed; then, always and last, what is of no item (collecting garbage,
+ * gnumonic's own) and what the report left out.
  */
-function orderedChildren(n: FlameNode): { parts: FlameNode[]; kids: FlameNode[]; unattributed: FlameNode[] } {
-  if (n.inOrder) return { parts: [], kids: n.children, unattributed: [] };
-  const last = (c: FlameNode) => c.kind === "rest" || c.kind === "omitted" || c.kind === "gc";
+function orderedChildren(n: FlameNode): { parts: FlameNode[]; kids: FlameNode[]; apart: FlameNode[] } {
+  if (n.inOrder) return { parts: [], kids: n.children, apart: [] };
+  const last = (c: FlameNode) => c.kind === "omitted" || c.kind === "gc";
   // Lists of items come after the kinds of work, in their order.
   const part = (c: FlameNode) => c.kind === "part" || c.kind === "whole" || c.kind === "list";
   return {
     parts: n.children.filter(part),
     kids: n.children.filter((c) => !last(c) && !part(c)).sort((a, b) => b.value - a.value),
-    unattributed: n.children.filter(last),
+    apart: n.children.filter(last),
   };
 }
 
@@ -214,17 +211,17 @@ export function BarTree({ tree, linkOf: pageOf, facts, partition = true }: Props
     if (n !== root && !isOpen(openRows, n)) return;
     // What is below it comes when opened; where part of it came with it, that is shown till the rest is asked for.
     if (n.load && n.children.length === 0) return void rows.push({ kind: "loading", depth: depth + 1 });
-    const { parts, kids, unattributed } = orderedChildren(n);
+    const { parts, kids, apart } = orderedChildren(n);
     parts.forEach((c) => walk(c, depth + 1));
     const limit = shown.get(n) ?? STEP;
     kids.slice(0, limit).forEach((c) => walk(c, depth + 1));
     // With those not here yet ("N others", asked for when shown): one row. Where they are not to be had, they are told apart.
-    const later = n.load ? unattributed.filter((c) => c.count !== undefined) : [];
+    const later = n.load ? apart.filter((c) => c.count !== undefined) : [];
     const more = [...kids.slice(limit), ...later];
     const count = more.reduce((a, c) => a + (c.count ?? 1), 0);
     const fewer = limit > STEP && kids.length > STEP;
     if (count || fewer) rows.push({ kind: "more", parent: n, depth: depth + 1, count, fewer, value: more.reduce((a, c) => a + c.value, 0), samples: more.every((c) => c.samples !== undefined) ? more.reduce((a, c) => a + c.samples!, 0) : undefined });
-    unattributed.filter((c) => !later.includes(c)).forEach((c) => walk(c, depth + 1));
+    apart.filter((c) => !later.includes(c)).forEach((c) => walk(c, depth + 1));
   };
   walk(root, 0);
 
@@ -318,7 +315,7 @@ export function BarTree({ tree, linkOf: pageOf, facts, partition = true }: Props
               className={
                 "bt-row " +
                 colorClass(n) +
-                (n.kind === "rest" ? " rest" : n.kind === "omitted" || n.kind === "gc" ? " omitted" : n.kind === "list" ? " list" : "") +
+                (n.kind === "omitted" || n.kind === "gc" ? " omitted" : n.kind === "list" ? " list" : "") +
                 (r.depth === 0 || n.kind === "phase" ? " top" : "") +
                 (n === selected && n !== root ? " selected" : "") +
                 (n === hovered ? " hovered" : "")
