@@ -403,6 +403,41 @@ fn check_capture(cxx: &Path) {
         "{text}"
     );
 
+    // Asked at once by several processes (an agent does), its database is
+    // made once, by one of them, and all get the same answer.
+    fs::remove_dir_all(dir.join("session/db")).unwrap();
+    let asks: Vec<_> = (0..4)
+        .map(|_| {
+            gnumonic(&dir.join("cache"))
+                .current_dir(dir)
+                .args([
+                    "query",
+                    "select count(*) as n from units",
+                    "--format",
+                    "csv",
+                    "--session",
+                    "session",
+                ])
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let answers: Vec<String> = asks
+        .into_iter()
+        .map(|child| {
+            let out = child.wait_with_output().unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8(out.stdout).unwrap()
+        })
+        .collect();
+    assert!(answers.iter().all(|a| a == &answers[0]), "{answers:?}");
+
     // The session's data, queried.
     let query = |sql: &str| -> String {
         let out = run(gnumonic(&dir.join("cache")).current_dir(dir).args([

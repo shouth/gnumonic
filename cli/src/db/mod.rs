@@ -28,6 +28,8 @@ use serde::{Deserialize, Serialize};
 pub const SCHEMA: &str = "gnumonic.db/9";
 const DIR: &str = "db";
 const STAMP: &str = "stamp.json";
+/// Held by the one process that makes the database, for the others to wait.
+const LOCK: &str = "db.lock";
 
 /// What a database was made of and by, to tell whether it is still that of
 /// its session.
@@ -54,16 +56,35 @@ impl Stamp {
 pub fn ensure(session: &Path) -> Result<PathBuf> {
     let dir = session.join(DIR);
     let stamp = Stamp::now(session)?;
-    let made: Option<Stamp> = fs::read(dir.join(STAMP))
-        .ok()
-        .and_then(|data| serde_json::from_slice(&data).ok());
-    if made.as_ref() == Some(&stamp) {
+    let made = |dir: &Path| {
+        fs::read(dir.join(STAMP))
+            .ok()
+            .and_then(|data| serde_json::from_slice::<Stamp>(&data).ok())
+            .is_some_and(|made| made == stamp)
+    };
+    if made(&dir) {
+        return Ok(dir);
+    }
+    // One process makes it at a time (gnumonic run twice at once, as an
+    // agent does): the others wait, and find it made. Released when the
+    // file is closed.
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(session.join(LOCK))
+        .with_context(|| format!("cannot open {}", session.join(LOCK).display()))?;
+    lock.lock()
+        .with_context(|| format!("cannot lock {}", session.join(LOCK).display()))?;
+    if made(&dir) {
         return Ok(dir);
     }
     let info = crate::summary::load_info(session)?;
     let _shown = crate::progress::start("reading the session");
     crate::progress::stage("making its tables", stamp.records);
-    let tmp = session.join(format!("{DIR}.tmp-{}", std::process::id()));
+    // Only the holder of the lock writes here: what a process that died
+    // left is made again.
+    let tmp = session.join(format!("{DIR}.tmp"));
     if tmp.exists() {
         fs::remove_dir_all(&tmp)?;
     }
