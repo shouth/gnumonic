@@ -84,6 +84,8 @@ enum Cmd {
     },
     /// Query the session's data with SQL (see `gnumonic schema`).
     ///
+    /// The SQL is run by Apache DataFusion.
+    ///
     /// Example: gnumonic query "select name, own_ns, units from function_cost
     /// order by own_ns desc limit 10"
     Query {
@@ -98,8 +100,7 @@ enum Cmd {
     /// Describe the tables and views that `gnumonic query` reads.
     Schema,
     /// Serve the HTML report from this machine, to open in a browser: its
-    /// pages ask for what they show as they are opened, and you can query the
-    /// data with SQL there.
+    /// pages ask for what they show as they are opened.
     Serve {
         /// The port to listen on (default: any free one).
         #[arg(long, default_value_t = 0)]

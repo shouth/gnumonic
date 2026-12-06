@@ -12,7 +12,9 @@
 -- parse_* the rest of GCC's frontend phase (parsing, semantic analysis,
 -- instantiating templates), passes_* what the optimization passes took,
 -- optimization_* the phases of optimization (the passes, collecting garbage,
--- and what is between them). est_* is estimated from samples.
+-- and what is between them). est_ns is the part of a row's time (its ns,
+-- parse_ns) estimated from samples: it is in that time, not to be added to
+-- it; other *_est_ns (self_est_ns) are times all estimated from samples.
 
 -- Whether a file is in the paths the report is of and not in those it leaves
 -- out: of every file.
@@ -350,7 +352,7 @@ join scope_units s on s.unit = t.unit
 group by t.unit, t.file;
 
 -- Headers the project includes (by a unit's source or a file of the project),
--- by their own time: reading them (preprocess_ns, without what they
+-- its own and from outside of it (project_files tells), by their own time: reading them (preprocess_ns, without what they
 -- include), what file_itself has of them (parse_ns, est_ns of it estimated
 -- from samples; passes_ns), and all of it (own_ns); summed over the report's
 -- units; in how many units; their size. Rows do not overlap.

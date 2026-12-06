@@ -554,13 +554,13 @@ fn rows(unit: i32, r: &Invocation, build_start: u64, share_ns: i64) -> Rows {
     );
     let rest = crate::requests::rest_ns(r);
     let sampled_outside: u64 = req.map_or(0, |q| q.nodes.iter().map(|n| n.4).sum());
-    w.front_rest_ns.push(ns(rest));
+    w.parse_rest_ns.push(ns(rest));
     w.undivided_ns
         .push(if sampled_outside == 0 { ns(rest) } else { 0 });
     w.samples.push(req.map_or(0, |q| ns(q.samples)));
     w.samples_lexing_ns.push(req.map_or(0, |q| ns(q.lexing_ns)));
     w.samples_lost_ns.push(req.map_or(0, |q| ns(q.lost_ns)));
-    w.front_scale.push(scale);
+    w.sample_scale.push(scale);
 
     // Phases and what is not in them.
     let bounds = r.phase_bounds();

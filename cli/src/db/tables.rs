@@ -4,9 +4,10 @@
 //
 // Rules that every table keeps:
 // - Times are nanoseconds. `*_ns` is measured; `*_est_ns` is estimated from
-//   the front end's samples (scaled to the unit's measured front end) and
-//   comes with how many samples it is of. Times of a unit are from the start
-//   of the build.
+//   samples of GCC's frontend phase (scaled to its measured time) and comes
+//   with how many samples it is of. Points in time of a unit (start_ns,
+//   end_ns) are from the start of the build, whose own start is
+//   build.started_at, in seconds since the Unix epoch.
 // - Fact tables have times that add up: a row's time is its own, not with
 //   what is below it. Where a table has both, `self_*` is without what is
 //   below and `incl_*` with it.
@@ -126,7 +127,7 @@ table! {
         /// Garbage collection of GCC's heap in it.
         gc_ns: i64,
         /// Whether the plugin recorded how templates came to be processed (C++):
-        /// without, the front end is not told by files and places.
+        /// without, parsing is not told by files and places.
         requests: bool,
         /// Its share of the build's wall time: each instant divided among the
         /// units compiling then.
@@ -134,21 +135,20 @@ table! {
         /// GCC's timevars: "read", "none" (not collected) or "unread" (a format
         /// gnumonic does not know).
         timevar_status: String,
-        /// The front end's time that is in no function body, no preprocessing, no
-        /// garbage collection and not gnumonic's own: what request_nodes'
-        /// outside_est_ns divide. When no samples tell of it, all of it is
-        /// undivided_ns.
-        front_rest_ns: i64,
+        /// Parsing's time that is in no function body, no garbage collection and
+        /// not gnumonic's own: what request_nodes' outside_est_ns divide. When no
+        /// samples tell of it, all of it is undivided_ns.
+        parse_rest_ns: i64,
         undivided_ns: i64,
-        /// Samples taken of the front end, every millisecond of its CPU time.
+        /// Samples taken of GCC's frontend phase, every millisecond of its CPU time.
         samples: i64,
         /// CPU time of the samples taken while preprocessing, and of those not kept.
         samples_lexing_ns: i64,
         samples_lost_ns: i64,
-        /// From the samples' CPU time to the measured time of the front end
-        /// (without garbage collection and gnumonic's own time): `*_est_ns` are
-        /// the samples' CPU time times this.
-        front_scale: f64,
+        /// From the samples' CPU time to the measured time of GCC's frontend
+        /// phase (without garbage collection and gnumonic's own time): `*_est_ns`
+        /// are the samples' CPU time times this.
+        sample_scale: f64,
     }
 }
 
@@ -393,7 +393,7 @@ table! {
         /// The part of passes_ns in all_passes, where GCC optimizes and generates
         /// a function's code after looking at the whole unit.
         main_ns: i64,
-        /// The front end's time in its body, without the bodies processed while
+        /// Parsing's time in its body, without the bodies processed while
         /// this one was and garbage collection; null without a body.
         self_body_ns: Option<i64>,
         /// With those bodies.
@@ -518,7 +518,7 @@ table! {
     /// How templates came to be processed in each unit, as GCC tells in errors
     /// ("required from here"): trees of requests, each of what the one above
     /// needed, from places in the source. GCC tells only the first to need an
-    /// instance. With the front end's samples taken at each.
+    /// instance. With the samples of GCC's frontend phase taken at each.
     RequestNodes "request_nodes" {
         unit: i32,
         node: i32,
@@ -539,7 +539,7 @@ table! {
         cpu_ns: i64,
         est_ns: i64,
         /// The part of those taken while no function body was being processed, and
-        /// the time estimated from them: of the unit's front_rest_ns, so that it
+        /// the time estimated from them: of the unit's parse_rest_ns, so that it
         /// adds up with the measured bodies.
         outside_samples: i64,
         outside_cpu_ns: i64,
