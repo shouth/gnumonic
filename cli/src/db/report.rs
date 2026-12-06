@@ -201,7 +201,7 @@ pub fn data(db: &Db, scope: Option<crate::scope::Named>, top: usize) -> Result<D
     let s = Rows::of(
         db,
         "select coalesce(sum(case when parse_units > 1 then parse_ns else 0 end) \
-                + sum(case when passes_units > 1 then passes_ns else 0 end), 0) as several_ns, \
+                + sum(case when early_units > 1 then early_ns else 0 end) + sum(case when output_units > 1 then output_ns else 0 end), 0) as several_ns, \
                 coalesce(sum(repeat_ns), 0) as repeat_ns from repeated_functions",
     )?;
     let d = Rows::of(db, "select * from data_health")?;
