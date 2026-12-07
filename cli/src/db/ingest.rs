@@ -183,6 +183,9 @@ pub fn ingest(session: &Path, info: &SessionInfo, out: &Path) -> Result<Ingested
     r.options = (0..r.unit.len())
         .map(|i| crate::summary::options_of(&r.cwd[i], &r.argv[i], &project))
         .collect();
+    r.output_dir = (0..r.unit.len())
+        .map(|i| crate::summary::output_dir(&r.cwd[i], &r.argv[i]))
+        .collect();
     r.variant = vec![None; r.unit.len()];
     for (&i, v) in builds.iter().zip(variants) {
         r.variant[i] = v;

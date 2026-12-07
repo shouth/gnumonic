@@ -242,6 +242,19 @@ fn all_distinct(labels: &[String]) -> bool {
     set.len() == labels.len()
 }
 
+/// The directory where the build puts a compile's output: its dump directory
+/// (`-dumpdir`), which the GCC driver derives from the output file, absolute
+/// and without a trailing slash. None when the compiler was not given one
+/// (before GCC 11).
+pub fn output_dir(cwd: &str, argv: &[String]) -> Option<String> {
+    let dir = argv
+        .iter()
+        .position(|a| a == "-dumpdir")
+        .and_then(|i| argv.get(i + 1))?;
+    let dir = crate::paths::normalize(&Path::new(cwd).join(dir));
+    Some(dir.to_string_lossy().trim_end_matches('/').to_owned())
+}
+
 /// The components of the compile's dump directory (`-dumpdir`), which the
 /// GCC driver derives from the output file.
 fn dump_dir(argv: &[String]) -> Vec<String> {
@@ -515,6 +528,23 @@ pub(crate) mod tests {
                 Some("-isystem third/inc -std=c++20".into()),
             ]
         );
+    }
+
+    #[test]
+    fn the_output_directory_is_the_dump_directory_from_the_compilers_directory() {
+        let argv = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            output_dir(
+                "/b/build",
+                &argv(&["cc1plus", "-dumpdir", "Source/CMakeFiles/Lib.dir/", "x.cxx"])
+            ),
+            Some("/b/build/Source/CMakeFiles/Lib.dir".to_owned())
+        );
+        assert_eq!(
+            output_dir("/b", &argv(&["cc1plus", "-dumpdir", "../o/"])),
+            Some("/o".to_owned())
+        );
+        assert_eq!(output_dir("/b", &argv(&["cc1plus", "x.cxx"])), None);
     }
 
     #[test]

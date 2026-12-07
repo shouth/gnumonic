@@ -134,6 +134,12 @@ table! {
         /// compilation (the options the others do not have, or else its
         /// object's directory). Null otherwise.
         variant: Option<String>,
+        /// The directory where the build puts its output, absolute: the dump
+        /// directory (-dumpdir) that GCC's driver derives from the object
+        /// file's path. Build systems put the objects of one target in one
+        /// directory (CMake: .../CMakeFiles/<target>.dir), so it tells targets
+        /// apart. Null when the compiler was not given one (before GCC 11).
+        output_dir: Option<String>,
         /// The compiler (compilers.compiler).
         compiler: i64,
         /// GCC's name of the language, for example "GNU C++17".

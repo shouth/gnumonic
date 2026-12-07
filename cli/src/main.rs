@@ -99,7 +99,9 @@ enum Cmd {
     ///   by unit_cost.source_path in SQL instead.
     /// - Most views identify files, functions and units by id. Join `files`
     ///   for a path (`files.path`); functions views already have `name`.
-    ///   unit_cost has the source path and variant of each unit.
+    ///   unit_cost has the source path and variant of each unit, and its
+    ///   output directory, which tells the targets of a build apart
+    ///   (filter with `output_dir like '%/MyTarget.dir%'` for CMake).
     /// - Ids of files, functions, templates, instances and passes are hashes
     ///   of what they are, so they are equal in two sessions of the same
     ///   build: compare sessions by id. Unit numbers differ between sessions;

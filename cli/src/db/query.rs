@@ -746,11 +746,15 @@ mod tests {
         assert_eq!(docs["x"], "The x.");
         assert_eq!(docs["y"], "The y, and more.");
         assert_eq!(docs["z"], "The z.");
-        let sql = "select count(*) as n,\n                    -- How many.\n  max(a) as m; -- The most.";
+        let sql =
+            "select count(*) as n,\n                    -- How many.\n  max(a) as m; -- The most.";
         let docs = column_docs(sql);
         assert_eq!(docs["n"], "How many.");
         assert_eq!(docs["m"], "The most.");
-        assert_eq!(views("create view v as select 1 as m; -- The most.\n").len(), 1);
+        assert_eq!(
+            views("create view v as select 1 as m; -- The most.\n").len(),
+            1
+        );
     }
 
     #[test]

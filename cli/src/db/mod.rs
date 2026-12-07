@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-pub const SCHEMA: &str = "gnumonic.db/10";
+pub const SCHEMA: &str = "gnumonic.db/11";
 const DIR: &str = "db";
 const STAMP: &str = "stamp.json";
 /// Held by the one process that makes the database, for the others to wait.

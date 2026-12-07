@@ -132,6 +132,8 @@ select r.unit,                                      -- The unit (units.unit).
        f.path as source_path,                       -- The path of its source file.
        r.variant,                                   -- What distinguishes this compilation when the same source is
                                                     -- compiled more than once (units.variant); otherwise null.
+       r.output_dir,                                -- Where the build puts its output (units.output_dir). Tells
+                                                    -- apart the targets of a build system.
        r.start_ns,                                  -- When it started, from the start of the build.
        r.end_ns,                                    -- When it ended, from the start of the build.
        r.end_ns - r.start_ns as wall_ns,            -- Its wall time.
