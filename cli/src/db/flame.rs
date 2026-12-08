@@ -859,7 +859,7 @@ impl Flames {
                     .unwrap()
                     .get(&(d.unit.clone(), phase, file, line))
                     .cloned();
-                rows.map_or_else(Vec::new, |rows| ways(d, phase, n, &rows))
+                rows.map_or_else(Vec::new, |rows| ways(d, n, &rows))
             }
             "body_optimization" => {
                 let Some(f) = n.function.clone() else {
@@ -1448,7 +1448,7 @@ fn instance_name(name: Option<&str>, arguments: Option<&str>) -> String {
 }
 
 /// What a line requests, by the way to it.
-fn ways(d: &UnitData, phase: &'static str, line: &Node, rows: &[WayRow]) -> Vec<Node> {
+fn ways(d: &UnitData, line: &Node, rows: &[WayRow]) -> Vec<Node> {
     let paths: HashSet<&str> = rows.iter().map(|r| r.path.as_str()).collect();
     let mut below: HashMap<Option<&str>, Vec<usize>> = HashMap::new();
     for (i, r) in rows.iter().enumerate() {
@@ -1457,7 +1457,6 @@ fn ways(d: &UnitData, phase: &'static str, line: &Node, rows: &[WayRow]) -> Vec<
     }
     fn build(
         d: &UnitData,
-        phase: &'static str,
         rows: &[WayRow],
         below: &HashMap<Option<&str>, Vec<usize>>,
         i: usize,
@@ -1469,7 +1468,7 @@ fn ways(d: &UnitData, phase: &'static str, line: &Node, rows: &[WayRow]) -> Vec<
             .get(&Some(r.path.as_str()))
             .into_iter()
             .flatten()
-            .filter_map(|&c| build(d, phase, rows, below, c, &id))
+            .filter_map(|&c| build(d, rows, below, c, &id))
             .collect();
         let ns = r.ns + kids.iter().map(|k| k.ns).sum::<i64>();
         if ns <= 0 {
@@ -1500,7 +1499,7 @@ fn ways(d: &UnitData, phase: &'static str, line: &Node, rows: &[WayRow]) -> Vec<
         .get(&None)
         .into_iter()
         .flatten()
-        .filter_map(|&i| build(d, phase, rows, &below, i, &line.id))
+        .filter_map(|&i| build(d, rows, &below, i, &line.id))
         .collect()
 }
 
